@@ -32,3 +32,11 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# SQLite database
+*.db
+*.db-shm
+*.db-wal
+
+# Encryption key for stored database passwords
+*.key

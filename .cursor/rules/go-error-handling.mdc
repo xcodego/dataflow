@@ -1,0 +1,44 @@
+---
+description: Go 错误处理规范：禁止忽略错误，合理包装与返回
+globs: **/*.go
+alwaysApply: false
+---
+
+# Go 错误处理
+
+## 基本要求
+
+- 所有错误必须得到合理处理，禁止无理由忽略。
+- 不随意使用 `_` 丢弃有实际意义的错误。
+- 错误在合适的层级处理，避免同一错误被多层重复处理或重复打印。
+- 不用 `panic` 处理正常业务错误；仅在程序无法继续运行的不可恢复场景使用。
+- 返回的错误要清楚说明失败原因，便于排查。
+
+## 包装错误
+
+- 需要补充上下文时使用 `fmt.Errorf` 并配合 `%w` 保留错误链。
+- 不重复包装同一个错误，不添加没有信息量的前缀。
+- 错误信息遵循 Go 惯例：小写开头、不以标点结尾。
+
+```go
+// ❌ BAD：忽略错误
+data, _ := os.ReadFile(path)
+
+// ✅ GOOD：处理并补充上下文
+data, err := os.ReadFile(path)
+if err != nil {
+	return nil, fmt.Errorf("read config %s: %w", path, err)
+}
+```
+
+## 判断错误
+
+- 需要判断具体错误类型时使用 `errors.Is` 与 `errors.As`，不要比较错误字符串。
+
+```go
+// ❌ BAD
+if err.Error() == "not found" {}
+
+// ✅ GOOD
+if errors.Is(err, sql.ErrNoRows) {}
+```

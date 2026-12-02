@@ -1,0 +1,187 @@
+package server
+
+import "strings"
+
+// token.kind: w 关键字/标识符，i 反引号标识符，s 字符串，n 数字，v 变量(@ / @@)，y 符号
+type token struct {
+	kind byte
+	text string
+}
+
+func isWordByte(b byte) bool {
+	return b == '_' || b == '$' || b >= 0x80 || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+func tokenize(s string) ([]token, error) {
+	var toks []token
+	for i := 0; i < len(s); {
+		ch := s[i]
+		switch {
+		case ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r':
+			i++
+		case ch == '#' || ch == '-' && strings.HasPrefix(s[i:], "--") && (i+2 >= len(s) || s[i+2] == ' ' || s[i+2] == '\t' || s[i+2] == '\n'):
+			end := strings.IndexByte(s[i:], '\n')
+			if end < 0 {
+				i = len(s)
+			} else {
+				i += end + 1
+			}
+		case strings.HasPrefix(s[i:], "/*"):
+			end := strings.Index(s[i+2:], "*/")
+			if end < 0 {
+				return nil, syntaxErr("/*")
+			}
+			i += end + 4
+		case ch >= '0' && ch <= '9' || ch == '.' && i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '9':
+			j := i
+			for j < len(s) && (s[j] >= '0' && s[j] <= '9' || s[j] == '.') {
+				j++
+			}
+			toks = append(toks, token{'n', s[i:j]})
+			i = j
+		case isWordByte(ch):
+			j := i
+			for j < len(s) && isWordByte(s[j]) {
+				j++
+			}
+			toks = append(toks, token{'w', s[i:j]})
+			i = j
+		case ch == '`':
+			var sb strings.Builder
+			j := i + 1
+			closed := false
+			for j < len(s) {
+				if s[j] == '`' {
+					if j+1 < len(s) && s[j+1] == '`' {
+						sb.WriteByte('`')
+						j += 2
+						continue
+					}
+					closed = true
+					j++
+					break
+				}
+				sb.WriteByte(s[j])
+				j++
+			}
+			if !closed {
+				return nil, syntaxErr(s[i:])
+			}
+			toks = append(toks, token{'i', sb.String()})
+			i = j
+		case ch == '\'' || ch == '"':
+			var sb strings.Builder
+			j := i + 1
+			closed := false
+			for j < len(s) {
+				b := s[j]
+				switch {
+				case b == '\\' && j+1 < len(s):
+					j++
+					switch s[j] {
+					case 'n':
+						sb.WriteByte('\n')
+					case 't':
+						sb.WriteByte('\t')
+					case 'r':
+						sb.WriteByte('\r')
+					case 'b':
+						sb.WriteByte('\b')
+					case '0':
+						sb.WriteByte(0)
+					case 'Z':
+						sb.WriteByte(26)
+					default:
+						sb.WriteByte(s[j])
+					}
+					j++
+					continue
+				case b == ch && j+1 < len(s) && s[j+1] == ch:
+					sb.WriteByte(ch)
+					j += 2
+					continue
+				case b == ch:
+					closed = true
+				default:
+					sb.WriteByte(b)
+				}
+				j++
+				if closed {
+					break
+				}
+			}
+			if !closed {
+				return nil, syntaxErr(s[i:])
+			}
+			toks = append(toks, token{'s', sb.String()})
+			i = j
+		case ch == '@':
+			j := i
+			for j < len(s) && s[j] == '@' {
+				j++
+			}
+			for j < len(s) && (isWordByte(s[j]) || s[j] == '.') {
+				j++
+			}
+			toks = append(toks, token{'v', s[i:j]})
+			i = j
+		case ch == ':' && i+1 < len(s) && s[i+1] == '=':
+			toks = append(toks, token{'y', ":="})
+			i += 2
+		default:
+			toks = append(toks, token{'y', string(ch)})
+			i++
+		}
+	}
+	return toks, nil
+}
+
+type parser struct {
+	toks []token
+	pos  int
+}
+
+func (p *parser) peek() token {
+	if p.pos < len(p.toks) {
+		return p.toks[p.pos]
+	}
+	return token{}
+}
+
+func (p *parser) next() token {
+	t := p.peek()
+	if p.pos < len(p.toks) {
+		p.pos++
+	}
+	return t
+}
+
+func (p *parser) done() bool { return p.pos >= len(p.toks) }
+
+// kw 若下一个 token 是给定关键字之一则消费并返回 true。
+func (p *parser) kw(words ...string) bool {
+	t := p.peek()
+	if t.kind != 'w' {
+		return false
+	}
+	for _, w := range words {
+		if strings.EqualFold(t.text, w) {
+			p.pos++
+			return true
+		}
+	}
+	return false
+}
+
+func (p *parser) sym(s string) bool {
+	t := p.peek()
+	if t.kind == 'y' && t.text == s {
+		p.pos++
+		return true
+	}
+	return false
+}
+
+func syntaxErr(near string) error {
+	return newErr(1064, "42000", "You have an error in your SQL syntax near '%s'", near)
+}

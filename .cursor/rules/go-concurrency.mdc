@@ -1,0 +1,42 @@
+---
+description: Go 并发与线程安全规范：锁、goroutine 生命周期与 channel 责任
+globs: **/*.go
+alwaysApply: false
+---
+
+# Go 并发与线程安全
+
+## 共享数据
+
+- 共享数据必须保证并发安全，根据场景选择 `sync.Mutex`、`sync.RWMutex`、`sync.Once`、`atomic` 或 channel。
+- 不为形式上的并发安全添加不必要的锁；锁粒度适中，减少锁竞争。
+- 不在持有锁时执行不必要的耗时操作（如 IO、网络请求、长时间计算）。
+
+```go
+// ❌ BAD：持锁期间发起网络请求
+mu.Lock()
+resp, err := client.Get(url)
+cache[key] = resp
+mu.Unlock()
+
+// ✅ GOOD：锁内只做内存读写
+resp, err := client.Get(url)
+if err != nil {
+	return err
+}
+mu.Lock()
+cache[key] = resp
+mu.Unlock()
+```
+
+- 涉及并发修改时，考虑操作的原子性和数据一致性，防止状态不一致与重复执行。
+
+## Goroutine
+
+- 不随意创建 goroutine，每个 goroutine 必须有明确用途。
+- 每个 goroutine 必须有明确的生命周期和退出机制（`ctx.Done()`、通道关闭等），避免泄漏。
+
+## Channel
+
+- 明确每个 channel 的读写关系和关闭责任。
+- 不在所有权不明确的情况下关闭 channel。

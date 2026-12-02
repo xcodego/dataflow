@@ -1,0 +1,463 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"dataflow/app"
+
+	"go.uber.org/zap"
+)
+
+// 只读变量不允许通过 SET 修改。
+var readOnlyVars = map[string]bool{
+	"version":                true,
+	"version_comment":        true,
+	"lower_case_table_names": true,
+	"lower_case_file_system": true,
+}
+
+// 全局开关变量只能通过 SET GLOBAL 修改（需要管理权限），值只能是 0 或 1，
+// 避免普通用户通过会话变量关闭审计。
+var globalSwitchVars = map[string]bool{
+	"audit_log": true,
+}
+
+// splitVar 解析 @@[scope.]name，scope 归一化为 global 或 session。
+func splitVar(text string) (scope, name string, ok bool) {
+	scope, name = "session", strings.ToLower(strings.TrimPrefix(text, "@@"))
+	if i := strings.IndexByte(name, '.'); i >= 0 {
+		scope, name = name[:i], name[i+1:]
+	}
+	switch scope {
+	case "local":
+		scope = "session"
+	case "global", "session":
+	default:
+		return "", "", false
+	}
+	return scope, name, name != ""
+}
+
+// ---------- 语句处理 ----------
+
+// getVar 读取变量：session 作用域优先使用会话覆盖值，否则读取全局值。
+func (c *conn) getVar(ctx context.Context, scope, name string) (string, error) {
+	if scope == "session" {
+		if v, ok := c.vars[name]; ok {
+			return v, nil
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+	var v string
+	err := app.Meta.QueryRowContext(ctx, `SELECT value FROM variables WHERE name = ?`, name).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", newErr(1193, "HY000", "Unknown system variable '%s'", name)
+	}
+	if err != nil {
+		return "", fmt.Errorf("query variable %s: %w", name, err)
+	}
+	return v, nil
+}
+
+func (c *conn) showStmt(ctx context.Context, p *parser) error {
+	if p.kw("GRANTS") {
+		return c.showGrants(ctx, p)
+	}
+	if p.kw("CREATE") {
+		if !p.kw("DATABASE", "SCHEMA") {
+			return newErr(1105, "HY000", "unsupported SHOW statement")
+		}
+		return c.showCreateDatabase(ctx, p)
+	}
+	if p.kw("DATABASE", "DATABASES", "SCHEMA", "SCHEMAS") {
+		if err := c.require(ctx, permRead); err != nil {
+			return err
+		}
+		pattern := "%"
+		if p.kw("LIKE") {
+			t := p.next()
+			if t.kind != 's' {
+				return syntaxErr(t.text)
+			}
+			pattern = t.text
+		}
+		if !p.done() {
+			return syntaxErr(p.peek().text)
+		}
+		// 列出 databases 表中的外部连接名称。Meta 只有一个连接，同 SHOW VARIABLES 一样先读完并关闭 rows 再写网络
+		qctx, cancel := context.WithTimeout(ctx, dbTimeout)
+		defer cancel()
+		dbRows, err := app.Meta.QueryContext(qctx, `SELECT name FROM databases WHERE name LIKE ? ESCAPE '\' ORDER BY name`, pattern)
+		if err != nil {
+			return fmt.Errorf("query databases: %w", err)
+		}
+		var rows [][]sql.NullString
+		for dbRows.Next() {
+			var name string
+			if err := dbRows.Scan(&name); err != nil {
+				dbRows.Close()
+				return fmt.Errorf("scan database: %w", err)
+			}
+			rows = append(rows, []sql.NullString{{String: name, Valid: true}})
+		}
+		err = dbRows.Err()
+		dbRows.Close()
+		if err != nil {
+			return fmt.Errorf("iterate databases: %w", err)
+		}
+		return c.writeResultSet([]string{"Database"}, rows)
+	}
+	full := p.kw("FULL")
+	if p.kw("TABLES") {
+		return c.showTables(ctx, p, full, false)
+	}
+	if !full && p.kw("TABLE") {
+		if !p.kw("STATUS") {
+			return newErr(1105, "HY000", "unsupported SHOW statement")
+		}
+		return c.showTables(ctx, p, false, true)
+	}
+	scope := "session"
+	if p.kw("GLOBAL") {
+		scope = "global"
+	} else {
+		p.kw("SESSION", "LOCAL")
+	}
+	if !p.kw("VARIABLES") {
+		return newErr(1105, "HY000", "unsupported SHOW statement")
+	}
+	if err := c.require(ctx, permRead); err != nil {
+		return err
+	}
+	pattern := "%"
+	if p.kw("LIKE") {
+		t := p.next()
+		if t.kind != 's' {
+			return syntaxErr(t.text)
+		}
+		pattern = t.text
+	}
+	if !p.done() {
+		return syntaxErr(p.peek().text)
+	}
+
+	// Meta 只有一个连接，必须先读完并关闭 rows 再写网络，避免慢客户端占住连接
+	qctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+	dbRows, err := app.Meta.QueryContext(qctx, `SELECT name, value FROM variables WHERE name LIKE ? ESCAPE '\' ORDER BY name`, pattern)
+	if err != nil {
+		return fmt.Errorf("query variables: %w", err)
+	}
+	var rows [][]sql.NullString
+	for dbRows.Next() {
+		var name, value string
+		if err := dbRows.Scan(&name, &value); err != nil {
+			dbRows.Close()
+			return fmt.Errorf("scan variable: %w", err)
+		}
+		if v, ok := c.vars[name]; ok && scope == "session" {
+			value = v
+		}
+		rows = append(rows, []sql.NullString{{String: name, Valid: true}, {String: value, Valid: true}})
+	}
+	err = dbRows.Err()
+	dbRows.Close()
+	if err != nil {
+		return fmt.Errorf("iterate variables: %w", err)
+	}
+	return c.writeResultSet([]string{"Variable_name", "Value"}, rows)
+}
+
+// tableStatusCols 是 SHOW TABLE STATUS 的列，用于不转发时返回空集合。
+var tableStatusCols = []string{"Name", "Engine", "Version", "Row_format", "Rows", "Avg_row_length",
+	"Data_length", "Max_data_length", "Index_length", "Data_free", "Auto_increment", "Create_time",
+	"Update_time", "Check_time", "Collation", "Checksum", "Create_options", "Comment"}
+
+// showTables 处理 SHOW [FULL] TABLES 和 SHOW TABLE STATUS，均可带 [FROM|IN name] [LIKE 'pattern']。
+// 默认返回空集合；name（缺省为当前库）是 mysql 类型的连接时，转发给该连接并原样返回结果。
+func (c *conn) showTables(ctx context.Context, p *parser, full, status bool) error {
+	if err := c.require(ctx, permRead); err != nil {
+		return err
+	}
+	name := c.db
+	if p.kw("FROM", "IN") {
+		t := p.next()
+		if t.kind != 'w' && t.kind != 'i' || t.text == "" {
+			return syntaxErr(t.text)
+		}
+		name = t.text
+	}
+	like, hasLike := "", false
+	if p.kw("LIKE") {
+		t := p.next()
+		if t.kind != 's' {
+			return syntaxErr(t.text)
+		}
+		like, hasLike = t.text, true
+	}
+	if !p.done() {
+		return syntaxErr(p.peek().text)
+	}
+
+	var db *app.Database
+	if name != "" {
+		if db = app.GetDatabase(strings.ToLower(name)); db == nil {
+			return newErr(1049, "42000", "Unknown database '%s'", name)
+		}
+	}
+	if db == nil || db.SQL == nil {
+		cols := tableStatusCols
+		if !status {
+			col := "Tables_in_" + name
+			if hasLike {
+				col += " (" + like + ")"
+			}
+			cols = []string{col}
+			if full {
+				cols = append(cols, "Table_type")
+			}
+		}
+		return c.writeResultSet(cols, nil)
+	}
+
+	query := "SHOW TABLES"
+	if full {
+		query = "SHOW FULL TABLES"
+	}
+	if status {
+		query = "SHOW TABLE STATUS"
+	}
+	if hasLike {
+		// SHOW 不支持占位符，pattern 作为字符串字面量拼入
+		query += " LIKE '" + strings.NewReplacer(`\`, `\\`, `'`, `''`).Replace(like) + "'"
+	}
+	// 先读完并关闭 rows 再写网络，避免慢客户端占住远端连接
+	qctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+	dbRows, err := db.SQL.QueryContext(qctx, query)
+	if err != nil {
+		return newErr(1105, "HY000", "show tables on database '%s': %s", db.Name, err.Error())
+	}
+	defer dbRows.Close()
+	cols, err := dbRows.Columns()
+	if err != nil {
+		return fmt.Errorf("columns of database %s: %w", db.Name, err)
+	}
+	var rows [][]sql.NullString
+	for dbRows.Next() {
+		row := make([]sql.NullString, len(cols))
+		dest := make([]any, len(cols))
+		for i := range row {
+			dest[i] = &row[i]
+		}
+		if err := dbRows.Scan(dest...); err != nil {
+			return fmt.Errorf("scan tables of database %s: %w", db.Name, err)
+		}
+		rows = append(rows, row)
+	}
+	if err := dbRows.Err(); err != nil {
+		return newErr(1105, "HY000", "show tables on database '%s': %s", db.Name, err.Error())
+	}
+	dbRows.Close()
+	return c.writeResultSet(cols, rows)
+}
+
+type assignment struct {
+	global bool
+	deflt  bool
+	name   string
+	value  string
+}
+
+func (c *conn) setStmt(ctx context.Context, p *parser) error {
+	if p.kw("PASSWORD") {
+		return c.setPassword(ctx, p)
+	}
+	var list []assignment
+	for {
+		if p.kw("NAMES") {
+			cs := p.next()
+			if cs.kind != 'w' && cs.kind != 'i' && cs.kind != 's' {
+				return syntaxErr(cs.text)
+			}
+			charset := cs.text
+			if cs.kind == 'w' && strings.EqualFold(charset, "DEFAULT") {
+				charset = "utf8mb4"
+			}
+			list = append(list,
+				assignment{name: "character_set_client", value: charset},
+				assignment{name: "character_set_connection", value: charset},
+				assignment{name: "character_set_results", value: charset})
+			if p.kw("COLLATE") {
+				co := p.next()
+				if co.kind != 'w' && co.kind != 'i' && co.kind != 's' {
+					return syntaxErr(co.text)
+				}
+				list = append(list, assignment{name: "collation_connection", value: co.text})
+			}
+		} else {
+			a, err := parseAssignment(p)
+			if err != nil {
+				return err
+			}
+			list = append(list, a)
+		}
+		if !p.sym(",") {
+			break
+		}
+	}
+	if !p.done() {
+		return syntaxErr(p.peek().text)
+	}
+	return c.applyAssignments(ctx, list)
+}
+
+func parseAssignment(p *parser) (assignment, error) {
+	var a assignment
+	t := p.next()
+	switch {
+	case t.kind == 'v':
+		scope, name, ok := splitVar(t.text)
+		if !ok || !strings.HasPrefix(t.text, "@@") || strings.HasPrefix(t.text, "@@@") {
+			return a, newErr(1193, "HY000", "Unknown system variable '%s'", strings.TrimLeft(t.text, "@"))
+		}
+		a.global, a.name = scope == "global", name
+	case t.kind == 'w' && (strings.EqualFold(t.text, "PERSIST") || strings.EqualFold(t.text, "PERSIST_ONLY")):
+		return a, newErr(1105, "HY000", "SET %s is not supported", strings.ToUpper(t.text))
+	case t.kind == 'w' || t.kind == 'i':
+		if t.kind == 'w' && strings.EqualFold(t.text, "GLOBAL") {
+			a.global = true
+			t = p.next()
+		} else if t.kind == 'w' && (strings.EqualFold(t.text, "SESSION") || strings.EqualFold(t.text, "LOCAL")) {
+			t = p.next()
+		}
+		if t.kind != 'w' && t.kind != 'i' {
+			return a, syntaxErr(t.text)
+		}
+		a.name = strings.ToLower(t.text)
+	default:
+		return a, syntaxErr(t.text)
+	}
+	if !p.sym("=") && !p.sym(":=") {
+		return a, syntaxErr(p.peek().text)
+	}
+	v := p.next()
+	neg := false
+	if v.kind == 'y' && v.text == "-" {
+		neg = true
+		v = p.next()
+		if v.kind != 'n' {
+			return a, syntaxErr(v.text)
+		}
+	}
+	switch v.kind {
+	case 's', 'n', 'i':
+		a.value = v.text
+	case 'w':
+		switch strings.ToUpper(v.text) {
+		case "ON", "TRUE":
+			a.value = "1"
+		case "OFF", "FALSE":
+			a.value = "0"
+		case "DEFAULT":
+			a.deflt = true
+		default:
+			a.value = v.text
+		}
+	default:
+		return a, syntaxErr(v.text)
+	}
+	if neg {
+		a.value = "-" + a.value
+	}
+	return a, nil
+}
+
+// applyAssignments 在一个事务内校验并写入全局变量；会话变量在提交成功后才生效。
+func (c *conn) applyAssignments(ctx context.Context, list []assignment) error {
+	for _, a := range list {
+		if !a.global {
+			continue
+		}
+		if err := c.require(ctx, permAdmin); err != nil {
+			return err
+		}
+		break
+	}
+	for _, a := range list {
+		if a.global && a.name == "audit_log" {
+			auditMu.Lock()
+			defer auditMu.Unlock()
+			break
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+	tx, err := app.Meta.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	for _, a := range list {
+		if readOnlyVars[a.name] {
+			return newErr(1238, "HY000", "Variable '%s' is a read only variable", a.name)
+		}
+		if globalSwitchVars[a.name] {
+			if !a.global {
+				return newErr(1229, "HY000", "Variable '%s' is a GLOBAL variable and should be set with SET GLOBAL", a.name)
+			}
+			if !a.deflt && a.value != "0" && a.value != "1" {
+				return newErr(1231, "42000", "Variable '%s' can't be set to the value of '%s'", a.name, a.value)
+			}
+		}
+		if a.global {
+			if a.deflt {
+				return newErr(1105, "HY000", "SET GLOBAL %s = DEFAULT is not supported", a.name)
+			}
+			res, err := tx.ExecContext(ctx, `UPDATE variables SET value = ?, update_time = CURRENT_TIMESTAMP WHERE name = ?`, a.value, a.name)
+			if err != nil {
+				return fmt.Errorf("update variable %s: %w", a.name, err)
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("update variable %s: %w", a.name, err)
+			}
+			if n == 0 {
+				return newErr(1193, "HY000", "Unknown system variable '%s'", a.name)
+			}
+			continue
+		}
+		var one int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM variables WHERE name = ?`, a.name).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return newErr(1193, "HY000", "Unknown system variable '%s'", a.name)
+		}
+		if err != nil {
+			return fmt.Errorf("query variable %s: %w", a.name, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit tx: %w", err)
+	}
+
+	for _, a := range list {
+		switch {
+		case a.global:
+			if a.name == "audit_log" {
+				auditOff.Store(a.value == "0")
+			}
+			app.Logger.Info("global variable changed", zap.String("user", c.user), zap.String("name", a.name), zap.String("value", a.value))
+		case a.deflt:
+			delete(c.vars, a.name)
+		default:
+			c.vars[a.name] = a.value
+		}
+	}
+	return c.writeOK(0)
+}

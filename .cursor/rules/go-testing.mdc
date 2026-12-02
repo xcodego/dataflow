@@ -1,0 +1,49 @@
+---
+description: Go 测试规范：核心逻辑单元测试、表驱动、竞态检测与真实结果汇报
+globs: **/*.go
+alwaysApply: false
+---
+
+# Go 测试规范
+
+## 测试要求
+
+- 核心业务逻辑编写必要的单元测试，优先使用表驱动测试。
+- 覆盖正常流程、异常情况和关键边界条件。
+- 测试应独立、稳定、可重复，不依赖执行顺序或外部状态。
+- 不编写仅为覆盖率而存在的无意义测试。
+- 不为了测试而过度抽象业务逻辑。
+
+```go
+// 假设被测函数为 ParseAge(s string) (int, error)
+func TestParseAge(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		want    int
+		wantErr bool
+	}{
+		{"valid", "18", 18, false},
+		{"empty", "", 0, true},
+		{"negative", "-1", 0, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ParseAge(tt.input)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ParseAge(%q) error = %v, wantErr %v", tt.input, err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Errorf("ParseAge(%q) = %d, want %d", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+```
+
+## 执行与汇报
+
+- 修改代码后运行相关测试，例如 `go test ./path/to/pkg/...`。
+- 并发逻辑使用 `go test -race` 验证。
+- 测试失败时分析原因并修复，不绕过或删除失败的测试。
+- 只能声称运行过的测试通过；未实际执行的测试必须明确说明。

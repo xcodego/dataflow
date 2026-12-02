@@ -1,0 +1,217 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+
+	"dataflow/app"
+
+	"go.uber.org/zap"
+)
+
+// dbTypes 是支持的外部数据库类型：默认端口、必填选项和可选选项（type 对所有类型必填，不列在内）。
+// 数值型可选项（超时、连接池等）登记在 app.DBIntOptions 中，这里不重复列出。
+// 新增类型时在这里登记，并在 app.openDatabase 中实现连接。
+var dbTypes = map[string]struct {
+	port     int
+	required []string
+	optional []string
+}{
+	"mysql":  {3306, []string{"host", "user", "database"}, []string{"port", "password"}},
+	"sredis": {6379, []string{"host"}, []string{"port", "user", "password", "database"}},
+	"credis": {6379, []string{"host"}, []string{"port", "user", "password", "host_from", "host_to"}},
+}
+
+// createDatabase 处理 CREATE DATABASE [IF NOT EXISTS] name WITH (key = value, ...)。
+// 它创建的是到外部数据库的连接，而不是 MySQL 语义下的库。
+// 可用选项因 type 而异，见 dbTypes。
+func (c *conn) createDatabase(ctx context.Context, p *parser) error {
+	ifNotExists := false
+	if p.kw("IF") {
+		if !p.kw("NOT") || !p.kw("EXISTS") {
+			return syntaxErr(p.peek().text)
+		}
+		ifNotExists = true
+	}
+	name := p.next()
+	if name.kind != 'w' && name.kind != 'i' || name.text == "" {
+		return syntaxErr(name.text)
+	}
+	if !p.kw("WITH") || !p.sym("(") {
+		return syntaxErr(p.peek().text)
+	}
+	opts := map[string]string{}
+	for {
+		k := p.next()
+		if k.kind != 'w' && k.kind != 'i' || !p.sym("=") {
+			return syntaxErr(k.text)
+		}
+		v := p.next()
+		if v.kind != 's' && v.kind != 'n' && v.kind != 'w' {
+			return syntaxErr(v.text)
+		}
+		key := strings.ToLower(k.text)
+		switch key {
+		case "type", "host", "port", "user", "password", "database", "host_from", "host_to",
+			"connect_timeout", "read_timeout", "write_timeout", "max_open_conns", "max_idle_conns",
+			"conn_max_lifetime", "conn_max_idle_time", "pool_size", "min_idle_conns", "max_retries":
+		default:
+			return newErr(1105, "HY000", "unknown option '%s'", k.text)
+		}
+		if _, dup := opts[key]; dup {
+			return newErr(1105, "HY000", "duplicate option '%s'", k.text)
+		}
+		opts[key] = v.text
+		if !p.sym(",") {
+			break
+		}
+	}
+	if !p.sym(")") || !p.done() {
+		return syntaxErr(p.peek().text)
+	}
+
+	cfg := app.DBConfig{
+		// lower_case_table_names=1，名称不区分大小写
+		Name:     strings.ToLower(name.text),
+		Type:     strings.ToLower(opts["type"]),
+		Host:     opts["host"],
+		Password: opts["password"],
+		User:     opts["user"],
+		Database: opts["database"],
+	}
+	spec, ok := dbTypes[cfg.Type]
+	if !ok {
+		return newErr(1105, "HY000", "unsupported database type '%s', supported: mysql, sredis, credis", opts["type"])
+	}
+	cfg.Port = spec.port
+	intOpts := app.DBIntOptions[cfg.Type]
+	for key := range opts {
+		_, isInt := intOpts[key]
+		if key != "type" && !slices.Contains(spec.required, key) && !slices.Contains(spec.optional, key) && !isInt {
+			return newErr(1105, "HY000", "option '%s' is not supported by type '%s'", key, cfg.Type)
+		}
+	}
+	for _, key := range spec.required {
+		if opts[key] == "" {
+			return newErr(1105, "HY000", "option '%s' is required", key)
+		}
+	}
+	if s, ok := opts["port"]; ok {
+		port, err := strconv.Atoi(s)
+		if err != nil || port < 1 || port > 65535 {
+			return newErr(1105, "HY000", "invalid port '%s'", s)
+		}
+		cfg.Port = port
+	}
+	if s := opts["database"]; cfg.Type == "sredis" && s != "" {
+		if n, err := strconv.Atoi(s); err != nil || n < 0 {
+			return newErr(1105, "HY000", "invalid redis database '%s', must be a non-negative integer", s)
+		}
+	}
+	// host_from / host_to 必须成对出现，都没填就不替换
+	if (opts["host_from"] == "") != (opts["host_to"] == "") {
+		return newErr(1105, "HY000", "options 'host_from' and 'host_to' must be used together")
+	}
+	if opts["host_from"] != "" {
+		cfg.Options = map[string]string{"host_from": opts["host_from"], "host_to": opts["host_to"]}
+	}
+	// 数值型选项：未指定的不保存，由 app 在连接时取默认值；指定的按整数规范化后保存（如 '050' 存为 '50'）
+	for _, key := range slices.Sorted(maps.Keys(intOpts)) {
+		s, ok := opts[key]
+		if !ok {
+			continue
+		}
+		o := intOpts[key]
+		n, err := strconv.Atoi(s)
+		if err != nil || n < o.Min || n > o.Max {
+			return newErr(1105, "HY000", "invalid %s '%s', must be an integer in [%d, %d]", key, s, o.Min, o.Max)
+		}
+		if cfg.Options == nil {
+			cfg.Options = map[string]string{}
+		}
+		cfg.Options[key] = strconv.Itoa(n)
+	}
+	if err := c.require(ctx, permAdmin); err != nil {
+		return err
+	}
+
+	err := app.AddDatabase(ctx, cfg)
+	switch {
+	case errors.Is(err, app.ErrDatabaseExists):
+		if ifNotExists {
+			return c.writeOK(0)
+		}
+		return newErr(1007, "HY000", "Can't create database '%s'; database exists", cfg.Name)
+	case errors.Is(err, app.ErrDatabaseConnect):
+		return newErr(1105, "HY000", "%s", err.Error())
+	case err != nil:
+		return err
+	}
+	app.Logger.Info("database created", zap.String("operator", c.user), zap.String("name", cfg.Name),
+		zap.String("type", cfg.Type), zap.String("host", cfg.Host), zap.Int("port", cfg.Port),
+		zap.String("user", cfg.User), zap.String("database", cfg.Database))
+	return c.writeOK(0)
+}
+
+// dropDatabase 处理 DROP DATABASE [IF EXISTS] name，关闭连接并删除记录。
+func (c *conn) dropDatabase(ctx context.Context, p *parser) error {
+	ifExists := false
+	if p.kw("IF") {
+		if !p.kw("EXISTS") {
+			return syntaxErr(p.peek().text)
+		}
+		ifExists = true
+	}
+	t := p.next()
+	if t.kind != 'w' && t.kind != 'i' || t.text == "" || !p.done() {
+		return syntaxErr(t.text)
+	}
+	name := strings.ToLower(t.text)
+	if err := c.require(ctx, permAdmin); err != nil {
+		return err
+	}
+
+	err := app.DropDatabase(ctx, name)
+	switch {
+	case errors.Is(err, app.ErrDatabaseNotFound):
+		if ifExists {
+			return c.writeOK(0)
+		}
+		return newErr(1008, "HY000", "Can't drop database '%s'; database doesn't exist", name)
+	case err != nil:
+		return err
+	}
+	app.Logger.Info("database dropped", zap.String("operator", c.user), zap.String("name", name))
+	return c.writeOK(0)
+}
+
+// showCreateDatabase 处理 SHOW CREATE DATABASE|SCHEMA name，返回创建时保存的 create_sql。
+func (c *conn) showCreateDatabase(ctx context.Context, p *parser) error {
+	if err := c.require(ctx, permRead); err != nil {
+		return err
+	}
+	t := p.next()
+	if t.kind != 'w' && t.kind != 'i' || t.text == "" || !p.done() {
+		return syntaxErr(t.text)
+	}
+	name := strings.ToLower(t.text)
+
+	qctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+	var createSQL string
+	err := app.Meta.QueryRowContext(qctx, `SELECT create_sql FROM databases WHERE name = ?`, name).Scan(&createSQL)
+	if errors.Is(err, sql.ErrNoRows) {
+		return newErr(1049, "42000", "Unknown database '%s'", name)
+	}
+	if err != nil {
+		return fmt.Errorf("query database %s: %w", name, err)
+	}
+	return c.writeResultSet([]string{"Database", "Create Database"},
+		[][]sql.NullString{{{String: name, Valid: true}, {String: createSQL, Valid: true}}})
+}

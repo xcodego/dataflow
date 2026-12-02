@@ -1,0 +1,49 @@
+---
+description: Go 性能与资源管理规范：减少分配、及时释放资源、设置超时
+globs: **/*.go
+alwaysApply: false
+---
+
+# Go 性能与资源管理
+
+## 性能
+
+- 避免不必要的内存分配、数据复制和临时对象创建。
+- 能明确预估容量时，设置 slice、map 的初始容量。
+- 注意指针与对象生命周期，避免不必要的引用导致内存无法回收。
+- 关注高频调用路径，避免其中的无意义闭包、重复计算和大量分配。
+- 不做没有实际收益的过早优化；性能优化以实际场景、数据或 benchmark 为依据。
+
+## 资源释放
+
+- 文件、数据库连接、网络连接、定时器等使用完毕后立即释放，优先使用 `defer`。
+- 注意 `defer` 在循环中会累积到函数返回时才执行，循环内的资源应在每次迭代结束时及时释放。
+
+```go
+// ❌ BAD：循环内 defer 直到函数返回才关闭
+for _, path := range paths {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+}
+
+// ✅ GOOD：使用完立即关闭
+for _, path := range paths {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(io.Discard, f)
+	f.Close()
+	if err != nil {
+		return err
+	}
+}
+```
+
+## 超时与停止
+
+- 网络请求、数据库操作及其他阻塞操作必须设置超时（如 `context.WithTimeout`）。
+- 长期运行的任务必须能被正常停止，不遗留无法退出的阻塞操作或后台任务。
