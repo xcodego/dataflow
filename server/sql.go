@@ -12,9 +12,20 @@ func isWordByte(b byte) bool {
 	return b == '_' || b == '$' || b >= 0x80 || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
+// tokenSpan 是 token 在原文中的字节范围 [start, end)。
+type tokenSpan struct{ start, end int }
+
 func tokenize(s string) ([]token, error) {
+	toks, _, err := tokenizeSpans(s)
+	return toks, err
+}
+
+// tokenizeSpans 同 tokenize，并返回每个 token 在 s 中的位置，与返回的 token 一一对应。
+func tokenizeSpans(s string) ([]token, []tokenSpan, error) {
 	var toks []token
+	var spans []tokenSpan
 	for i := 0; i < len(s); {
+		start, n := i, len(toks)
 		ch := s[i]
 		switch {
 		case ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r':
@@ -29,7 +40,7 @@ func tokenize(s string) ([]token, error) {
 		case strings.HasPrefix(s[i:], "/*"):
 			end := strings.Index(s[i+2:], "*/")
 			if end < 0 {
-				return nil, syntaxErr("/*")
+				return nil, nil, syntaxErr("/*")
 			}
 			i += end + 4
 		case ch >= '0' && ch <= '9' || ch == '.' && i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '9':
@@ -65,7 +76,7 @@ func tokenize(s string) ([]token, error) {
 				j++
 			}
 			if !closed {
-				return nil, syntaxErr(s[i:])
+				return nil, nil, syntaxErr(s[i:])
 			}
 			toks = append(toks, token{'i', sb.String()})
 			i = j
@@ -111,7 +122,7 @@ func tokenize(s string) ([]token, error) {
 				}
 			}
 			if !closed {
-				return nil, syntaxErr(s[i:])
+				return nil, nil, syntaxErr(s[i:])
 			}
 			toks = append(toks, token{'s', sb.String()})
 			i = j
@@ -132,8 +143,11 @@ func tokenize(s string) ([]token, error) {
 			toks = append(toks, token{'y', string(ch)})
 			i++
 		}
+		if len(toks) > n {
+			spans = append(spans, tokenSpan{start, i})
+		}
 	}
-	return toks, nil
+	return toks, spans, nil
 }
 
 type parser struct {

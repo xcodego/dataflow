@@ -396,6 +396,13 @@ func (c *conn) applyAssignments(ctx context.Context, list []assignment) error {
 			break
 		}
 	}
+	for _, a := range list {
+		if limitVars[a.name] != nil {
+			limitMu.Lock()
+			defer limitMu.Unlock()
+			break
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
 	tx, err := app.Meta.BeginTx(ctx, nil)
@@ -413,6 +420,14 @@ func (c *conn) applyAssignments(ctx context.Context, list []assignment) error {
 				return newErr(1229, "HY000", "Variable '%s' is a GLOBAL variable and should be set with SET GLOBAL", a.name)
 			}
 			if !a.deflt && a.value != "0" && a.value != "1" {
+				return newErr(1231, "42000", "Variable '%s' can't be set to the value of '%s'", a.name, a.value)
+			}
+		}
+		if l := limitVars[a.name]; l != nil {
+			if !a.global {
+				return newErr(1229, "HY000", "Variable '%s' is a GLOBAL variable and should be set with SET GLOBAL", a.name)
+			}
+			if _, ok := l.parse(a.value); !ok && !a.deflt {
 				return newErr(1231, "42000", "Variable '%s' can't be set to the value of '%s'", a.name, a.value)
 			}
 		}
@@ -451,6 +466,11 @@ func (c *conn) applyAssignments(ctx context.Context, list []assignment) error {
 		case a.global:
 			if a.name == "audit_log" {
 				auditOff.Store(a.value == "0")
+			}
+			if l := limitVars[a.name]; l != nil {
+				if n, ok := l.parse(a.value); ok {
+					l.cur.Store(n)
+				}
 			}
 			app.Logger.Info("global variable changed", zap.String("user", c.user), zap.String("name", a.name), zap.String("value", a.value))
 		case a.deflt:

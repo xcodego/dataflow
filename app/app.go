@@ -24,13 +24,6 @@ const defaultPort = 3206
 // Config 是 config.yaml 的缓存，由 Init 读取，之后只读。
 var Config struct {
 	Port int `yaml:"port"`
-	DB   struct {
-		Host     string `yaml:"host"`
-		Port     int    `yaml:"port"`
-		User     string `yaml:"user"`
-		Password string `yaml:"password"`
-		Database string `yaml:"database"`
-	} `yaml:"db"`
 }
 
 func Init(ctx context.Context) error {
@@ -194,6 +187,15 @@ func Init(ctx context.Context) error {
 			}
 		}
 		Logger.Info("initialized")
+	}
+	// 后加的变量也要补进已有的 meta.db，所以放在 needInit 之外
+	_, err = Meta.Exec(`
+		INSERT OR IGNORE INTO variables (name, value, description) VALUES
+		('max_query_limit', '10000', 'Maximum LIMIT allowed in SELECT, SELECT must have LIMIT'),
+		('max_query_offset', '1000000', 'Maximum OFFSET allowed in SELECT')
+	`)
+	if err != nil {
+		return err
 	}
 	return loadDatabases(ctx)
 }

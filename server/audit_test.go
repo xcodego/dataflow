@@ -81,8 +81,30 @@ func TestAudit(t *testing.T) {
 		t.Errorf("error entry = %v", m)
 	}
 	m = entries[2].ContextMap()
-	if m["sql"] != "CREATE USER u IDENTIFIED BY '' x" || m["error"] != "(hidden)" {
+	if m["sql"] != "CREATE USER u IDENTIFIED BY '' x" || m["error"] != "You have an error in your SQL syntax near '***'" {
 		t.Errorf("credential entry = %v", m)
+	}
+}
+
+func TestSecretValues(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{"no keyword", "SELECT 'a'", nil},
+		{"empty password", "CREATE DATABASE c WITH (type = 'sredis', password = '')", nil},
+		{"password", "CREATE DATABASE c WITH (password = 'p')", []string{"p", "p"}},
+		{"escaped", "CREATE USER u IDENTIFIED BY 'a''b'", []string{"a''b", "a'b"}},
+		{"host_from kept", "CREATE DATABASE c WITH (password = 'p', host_from = '10.0.0.1')", []string{"p", "p"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := secretValues(tt.in)
+			if fmt.Sprint(got) != fmt.Sprint(tt.want) {
+				t.Errorf("secretValues(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
 	}
 }
 

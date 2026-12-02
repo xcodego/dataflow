@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"context"
 	"database/sql"
 	"encoding/binary"
 	"errors"
@@ -9,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"dataflow/app"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -364,16 +367,21 @@ func TestForwardMySQL(t *testing.T) {
 		wantCols []string
 		wantRows [][]string
 	}{
-		{"select", "SELECT id, name FROM users", 'r', 0, []string{"id", "name"}, [][]string{{"1", "alice"}, {"2", "NULL"}}},
-		{"select semicolon", "select id, name from users;", 'r', 0, []string{"id", "name"}, [][]string{{"1", "alice"}, {"2", "NULL"}}},
+		{"select", "SELECT id, name FROM users LIMIT 10", 'r', 0, []string{"id", "name"}, [][]string{{"1", "alice"}, {"2", "NULL"}}},
+		{"select semicolon", "select id, name from users limit 10;", 'r', 0, []string{"id", "name"}, [][]string{{"1", "alice"}, {"2", "NULL"}}},
 		{"insert", "INSERT INTO users VALUES (1)", 0, 0, nil, nil},
-		{"remote error", "DELETE FROM users", 0xff, 1064, nil, nil},
+		{"remote error", "DELETE FROM users WHERE id = 1", 0xff, 1064, nil, nil},
+		{"select without limit", "SELECT id, name FROM users", 0xff, 1105, nil, nil},
+		{"select limit too large", "SELECT id, name FROM users LIMIT 10001", 0xff, 1105, nil, nil},
+		{"select offset too large", "SELECT id, name FROM users LIMIT 10 OFFSET 1000001", 0xff, 1105, nil, nil},
+		{"delete without where", "DELETE FROM users", 0xff, 1105, nil, nil},
+		{"update without where", "UPDATE users SET name = 'x'", 0xff, 1105, nil, nil},
 		{"remote create", "CREATE TABLE t (a INT)", 0xff, 1064, nil, nil},
 		{"redis command", "GET k", 0xff, 1064, nil, nil},
 		{"redis set", "SET k v", 0xff, 1064, nil, nil},
 		{"redis ping", "PING", 0xff, 1064, nil, nil},
-		{"multiple statements", "SELECT 1 FROM t; SELECT 2", 0xff, 1064, nil, nil},
-		{"unbalanced parentheses", "SELECT (1 FROM t", 0xff, 1064, nil, nil},
+		{"multiple statements", "SELECT 1 FROM t LIMIT 1; SELECT 2", 0xff, 1064, nil, nil},
+		{"unbalanced parentheses", "SELECT (1 FROM t LIMIT 1", 0xff, 1064, nil, nil},
 		{"unclosed quote", "SELECT 'abc FROM t", 0xff, 1064, nil, nil},
 	}
 	for _, tt := range tests {
@@ -389,8 +397,278 @@ func TestForwardMySQL(t *testing.T) {
 	}
 
 	c.user = "nobody"
-	if got := run(t, c, buf, "SELECT id FROM users"); got.kind != 0xff || got.code != 1227 {
+	if got := run(t, c, buf, "SELECT id FROM users LIMIT 1"); got.kind != 0xff || got.code != 1227 {
 		t.Errorf("no privilege: kind=%v code=%d, want 1227", got.kind, got.code)
 	}
 	c.user = "root"
+}
+
+func TestCheckSQLRules(t *testing.T) {
+	tests := []struct {
+		sql     string
+		wantErr bool
+	}{
+		{"SELECT * FROM t LIMIT 10", false},
+		{"select * from t limit 10000", false},
+		{"SELECT * FROM t LIMIT 0", false},
+		{"SELECT * FROM t LIMIT 10 OFFSET 1000000", false},
+		{"SELECT * FROM t LIMIT 1000000, 10", false},
+		{"SELECT * FROM t WHERE a IN (SELECT a FROM u LIMIT 99999) LIMIT 5", false},
+		{"SELECT * FROM t UNION SELECT * FROM u LIMIT 5", false},
+		{"SELECT * FROM t LIMIT 10 FOR UPDATE", false},
+		{"SELECT * FROM t", true},
+		{"SELECT * FROM t LIMIT 10001", true},
+		{"SELECT * FROM t LIMIT 99999999999999999999999", true},
+		{"SELECT * FROM t LIMIT 10 OFFSET 1000001", true},
+		{"SELECT * FROM t LIMIT 1000001, 10", true},
+		{"SELECT * FROM t LIMIT 5, 10001", true},
+		{"SELECT * FROM t LIMIT ?", true},
+		{"SELECT * FROM t LIMIT 1.5", true},
+		{"SELECT * FROM t LIMIT", true},
+		{"SELECT * FROM t LIMIT 10 OFFSET", true},
+		{"SELECT * FROM (SELECT * FROM t LIMIT 5) x", true},
+		{"SELECT * FROM t WHERE a = 'limit 5'", true},
+		{"SELECT * FROM t LIMIT 10 /*! ,99999999 */", true},
+		{"WITH x AS (SELECT 1 LIMIT 1) SELECT * FROM x", true},
+		{"WITH x AS (SELECT 1 LIMIT 1) SELECT * FROM x LIMIT 5", false},
+		{"UPDATE t SET a = 1 WHERE b = 2", false},
+		{"UPDATE t SET a = 1 WHERE b = 2 LIMIT 100000", false},
+		{"DELETE FROM t WHERE id IN (SELECT id FROM u)", false},
+		{"UPDATE t SET a = 1", true},
+		{"DELETE FROM t", true},
+		{"DELETE FROM t LIMIT 10", true},
+		{"UPDATE t SET a = (SELECT b FROM u WHERE c = 1)", true},
+		{"UPDATE t SET a = 1 /*! WHERE b = 2 */", true},
+		{"WITH x AS (SELECT 1 WHERE 1) DELETE FROM t", true},
+		{"WITH x AS (SELECT 1) DELETE FROM t WHERE a = 1", false},
+		{"INSERT INTO t SELECT * FROM u", false},
+		{"SHOW COLUMNS FROM t", false},
+		{"DROP TABLE t", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.sql, func(t *testing.T) {
+			toks, err := tokenize(tt.sql)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = checkSQLRules(tt.sql, toks)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("checkSQLRules(%q) = %v, wantErr %v", tt.sql, err, tt.wantErr)
+			}
+			if err != nil && errCode(err) != 1105 && errCode(err) != 1064 {
+				t.Errorf("checkSQLRules(%q) code = %d, want 1105 or 1064", tt.sql, errCode(err))
+			}
+		})
+	}
+}
+
+// TestSQLLimitVars 修改变量后立即生效，并在重启（重新加载）后从 sqlite 恢复。
+func TestSQLLimitVars(t *testing.T) {
+	c, buf := newTestConn(t)
+	if got, want := maxLimit.cur.Load(), int64(10000); got != want {
+		t.Fatalf("default max_query_limit = %d, want %d", got, want)
+	}
+	if got, want := maxOffset.cur.Load(), int64(1000000); got != want {
+		t.Fatalf("default max_query_offset = %d, want %d", got, want)
+	}
+
+	tests := []struct {
+		name     string
+		sql      string
+		wantCode uint16
+	}{
+		{"session not allowed", "SET max_query_limit = 5", 1229},
+		{"zero limit", "SET GLOBAL max_query_limit = 0", 1231},
+		{"negative offset", "SET GLOBAL max_query_offset = -1", 1231},
+		{"not a number", "SET GLOBAL max_query_limit = 'abc'", 1231},
+		{"default not supported", "SET GLOBAL max_query_limit = DEFAULT", 1105},
+		{"set limit", "SET GLOBAL max_query_limit = 5", 0},
+		{"set offset", "SET GLOBAL max_query_offset = 0", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := run(t, c, buf, tt.sql)
+			if got.code != tt.wantCode {
+				t.Fatalf("%q: code=%d, want %d", tt.sql, got.code, tt.wantCode)
+			}
+		})
+	}
+	if got := maxLimit.cur.Load(); got != 5 {
+		t.Errorf("max_query_limit = %d, want 5", got)
+	}
+	if got := maxOffset.cur.Load(); got != 0 {
+		t.Errorf("max_query_offset = %d, want 0", got)
+	}
+
+	check := func(sql string, wantErr bool) {
+		t.Helper()
+		toks, err := tokenize(sql)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := checkSQLRules(sql, toks); (err != nil) != wantErr {
+			t.Errorf("checkSQLRules(%q) = %v, wantErr %v", sql, err, wantErr)
+		}
+	}
+	check("SELECT * FROM t LIMIT 5", false)
+	check("SELECT * FROM t LIMIT 6", true)
+	check("SELECT * FROM t LIMIT 5 OFFSET 0", false)
+	check("SELECT * FROM t LIMIT 5 OFFSET 1", true)
+
+	maxLimit.cur.Store(1)
+	maxOffset.cur.Store(1)
+	if err := loadSQLLimits(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if maxLimit.cur.Load() != 5 || maxOffset.cur.Load() != 0 {
+		t.Errorf("after reload limit=%d offset=%d, want 5 and 0", maxLimit.cur.Load(), maxOffset.cur.Load())
+	}
+
+	// 变量缺失或无效时回到默认值，拦截不会失效
+	if _, err := app.Meta.Exec(`DELETE FROM variables WHERE name = 'max_query_limit'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Meta.Exec(`UPDATE variables SET value = 'bad' WHERE name = 'max_query_offset'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := loadSQLLimits(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if maxLimit.cur.Load() != 10000 || maxOffset.cur.Load() != 1000000 {
+		t.Errorf("fallback limit=%d offset=%d, want defaults", maxLimit.cur.Load(), maxOffset.cur.Load())
+	}
+}
+
+// TestDBQualifiers 只识别表名位置上的库名限定，列引用与字符串中的点号不算。
+func TestDBQualifiers(t *testing.T) {
+	tests := []struct {
+		sql  string
+		want []string
+	}{
+		{"SELECT * FROM `db`.`t` LIMIT 10", []string{"db"}},
+		{"select * from db.t limit 10", []string{"db"}},
+		{"SELECT * FROM t LIMIT 10", nil},
+		{"SELECT u.id FROM users u LIMIT 10", nil},
+		{"SELECT a.id FROM db1.a JOIN db2.b ON a.id = b.id LIMIT 10", []string{"db1", "db2"}},
+		{"SELECT * FROM DB.t, db.u LIMIT 10", []string{"DB", "db"}},
+		{"SELECT * FROM a, db2.b LIMIT 10", []string{"db2"}},
+		{"SELECT * FROM a AS x, db2.b LIMIT 10", []string{"db2"}},
+		{"SELECT * FROM t WHERE id IN (SELECT id FROM db3.u LIMIT 1) LIMIT 10", []string{"db3"}},
+		{"SELECT db.t.id FROM t LIMIT 10", nil},
+		{"SELECT * FROM t WHERE a = 'db.x' LIMIT 10", nil},
+		{"SELECT * FROM t ORDER BY a DESC, db4.b LIMIT 10", nil},
+		{"UPDATE db5.t SET a = b.c WHERE id = 1", []string{"db5"}},
+		{"DELETE FROM db6.t WHERE id = 1", []string{"db6"}},
+		{"INSERT INTO db7.t SELECT * FROM db7.u LIMIT 1", []string{"db7", "db7"}},
+		{"DESC db8.t", []string{"db8"}},
+		{"SHOW COLUMNS FROM db9.t", []string{"db9"}},
+		{"DROP TABLE IF EXISTS db10.t", []string{"db10"}},
+		{"WITH x AS (SELECT 1 FROM db11.t LIMIT 1) SELECT * FROM x LIMIT 1", []string{"db11"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.sql, func(t *testing.T) {
+			toks, err := tokenize(tt.sql)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, i := range dbQualifiers(toks) {
+				got = append(got, toks[i].text)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("dbQualifiers(%q) = %v, want %v", tt.sql, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestRewriteDBQualifiers 库名限定替换为真实库名，其余文本（包括别名、列引用、字符串）不变。
+func TestRewriteDBQualifiers(t *testing.T) {
+	tests := []struct {
+		sql, schema, want string
+	}{
+		{
+			"SELECT * FROM `Qm`.`users` a JOIN qm.x b ON a.id = b.id WHERE a.name = 'qm.y' LIMIT 1",
+			"shop",
+			"SELECT * FROM `shop`.`users` a JOIN `shop`.x b ON a.id = b.id WHERE a.name = 'qm.y' LIMIT 1",
+		},
+		{"SELECT * FROM qm.t LIMIT 1", "a`b", "SELECT * FROM `a``b`.t LIMIT 1"},
+		{"SELECT * FROM t LIMIT 1", "shop", "SELECT * FROM t LIMIT 1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.sql, func(t *testing.T) {
+			toks, spans, err := tokenizeSpans(tt.sql)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := rewriteDBQualifiers(tt.sql, spans, dbQualifiers(toks), tt.schema)
+			if got != tt.want {
+				t.Errorf("rewrite = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestForwardRewritesSchema 网关库名与外部库的真实库名不同时，转发给 MySQL 的语句使用真实库名。
+// 假 MySQL 对 UPDATE 返回 1064，错误信息中带有收到的语句，据此检查改写结果。
+func TestForwardRewritesSchema(t *testing.T) {
+	c, buf := newTestConn(t)
+	port := itoa(startFakeMySQL(t))
+	if got := run(t, c, buf, "CREATE DATABASE qs WITH (type='mysql', host='127.0.0.1', port="+port+", user='u', password='p', database='shop_real')"); got.kind != 0 {
+		t.Fatalf("create: %+v", got)
+	}
+	// 没有 USE，语句中的库名决定目标
+	err := c.query(context.Background(), "UPDATE `qs`.`users` SET name = 'x' WHERE id = 1")
+	var me *mysqlError
+	if !errors.As(err, &me) {
+		t.Fatalf("err = %v, want mysql error", err)
+	}
+	if want := "UPDATE `shop_real`.`users` SET name = 'x' WHERE id = 1"; !strings.Contains(me.msg, want) {
+		t.Errorf("forwarded %q, want it to contain %q", me.msg, want)
+	}
+}
+
+// TestForwardQualifiedDB 语句中的 db.table 决定转发目标，忽略 USE 选中的库。
+func TestForwardQualifiedDB(t *testing.T) {
+	c, buf := newTestConn(t)
+	mysqlPort := itoa(startFakeMySQL(t))
+	redisPort := itoa(startFakeRedis(t, "", ""))
+	if got := run(t, c, buf, "CREATE DATABASE qm WITH (type='mysql', host='127.0.0.1', port="+mysqlPort+", user='u', password='p', database='shop')"); got.kind != 0 {
+		t.Fatalf("create mysql: %+v", got)
+	}
+	if got := run(t, c, buf, "CREATE DATABASE qr WITH (type='sredis', host='127.0.0.1', port="+redisPort+")"); got.kind != 0 {
+		t.Fatalf("create redis: %+v", got)
+	}
+
+	tests := []struct {
+		name     string
+		use      string
+		sql      string
+		wantKind byte
+		wantCode uint16
+	}{
+		// 当前库是 redis，语句指定了 mysql 库：发给 mysql
+		{"redis use, mysql qualified", "qr", "SELECT id, name FROM `qm`.`users` LIMIT 10", 'r', 0},
+		// 当前库是 mysql，语句指定了 redis 库：SQL 不能发给 redis
+		{"mysql use, redis qualified", "qm", "SELECT id FROM qr.users LIMIT 10", 0xff, 1064},
+		// 语句指定的库不存在：与 USE 不存在的库一样返回 1049
+		{"unknown qualified", "qm", "SELECT id FROM nope.users LIMIT 10", 0xff, 1049},
+		// 一条语句不能跨库
+		{"cross database", "qm", "SELECT a.id FROM qm.users a JOIN qr.x b LIMIT 1", 0xff, 1105},
+		// 没有库名限定的表仍由 USE 选中的库处理
+		{"unqualified table", "qm", "SELECT u.id FROM users u LIMIT 10", 'r', 0},
+		// 没有库名限定时，USE 选中 redis 库仍把 SQL 拒绝
+		{"unqualified redis", "qr", "SELECT id FROM users LIMIT 10", 0xff, 1064},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := run(t, c, buf, "USE "+tt.use); got.kind != 0 {
+				t.Fatalf("use: %+v", got)
+			}
+			got := run(t, c, buf, tt.sql)
+			if got.kind != tt.wantKind || got.code != tt.wantCode {
+				t.Fatalf("%q: kind=%v code=%d, want kind=%v code=%d", tt.sql, got.kind, got.code, tt.wantKind, tt.wantCode)
+			}
+		})
+	}
 }

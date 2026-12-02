@@ -125,6 +125,7 @@ SET NAMES charset [COLLATE collation];
 - 变量存放在 `meta.db` 的 `variables` 表，`SET GLOBAL` 需要 `ADMIN`；一条 `SET` 中的多个赋值要么全部生效，要么全部不生效。
 - 只读变量：`version`、`version_comment`、`lower_case_table_names`、`lower_case_file_system`。
 - `audit_log`（0 或 1）只能通过 `SET GLOBAL` 修改，控制是否记录执行的 SQL。
+- `max_query_limit`（默认 10000，≥ 1）与 `max_query_offset`（默认 1000000，≥ 0）控制转发 SQL 的拦截阈值，见 [转发](#转发)。只能通过 `SET GLOBAL` 修改，值必须是整数，否则返回 1231。两个值缓存在内存中，转发时不读 `meta.db`，修改后立即生效，重启时从 `meta.db` 恢复；缺失或无效时使用默认值。已有的 `meta.db` 启动时会自动补上这两个变量。
 
 ### 其他
 
@@ -138,6 +139,8 @@ SET NAMES charset [COLLATE collation];
 
 `USE name` 选中外部库后，网关自己处理的语句之外的语句都原样转发给该库，目标由库的 `type` 决定。未选库时返回 1046。
 
+SQL 语句中表名带库名（如 `` SELECT * FROM `db`.`t` ``）时，语句转发给 `db` 这个库，忽略 `USE` 选中的库，因此可以不选库。库名按网关中的名字查找，不存在返回 1049。库名只在表名位置识别（`FROM`、`JOIN`、`UPDATE`、`INTO`、`TABLE`，以及 `FROM` 子句中逗号之后），列引用如 `t.id` 不算。同一条语句引用多个库时返回 1105。转发前，库名限定会改写为该库的真实库名（`database` 选项，如 `` `shop_real`.`t` ``），因此网关库名与 MySQL 中的库名可以不同；`database` 为空时不改写。
+
 - **mysql**：语句发给 MySQL 执行，结果集或影响行数原样返回，错误码与 SQLSTATE 也原样返回。转发前做本地预检：必须是单条语句，首个关键字为下表之一，括号配对。其余语法由 MySQL 服务端判断。不转发事务语句（`BEGIN`、`COMMIT` 等）和非网关形式的 `SET`，返回 1064。
 
   | 首个关键字 | 所需权限 |
@@ -145,6 +148,11 @@ SET NAMES charset [COLLATE collation];
   | `SELECT`、`SHOW`、`DESC`、`DESCRIBE`、`EXPLAIN` | `READ` |
   | `INSERT`、`UPDATE`、`DELETE`、`REPLACE`、`WITH` | `WRITE` |
   | `CREATE`、`ALTER`、`DROP`、`TRUNCATE` | `ADMIN` |
+
+  通过预检后还会拦截危险语句，违反时返回 1105，语句不会发给 MySQL。只检查最外层的子句，子查询里的 `LIMIT`、`WHERE` 不算；`WITH` 语句按其主语句（`SELECT` / `UPDATE` / `DELETE`）检查：
+  - `SELECT` 必须带 `LIMIT`，`LIMIT` 不能超过 `max_query_limit`，`OFFSET` 不能超过 `max_query_offset`。`LIMIT` 的数字必须是字面量，三种写法 `LIMIT n`、`LIMIT offset, n`、`LIMIT n OFFSET offset` 都会检查。因此 `SELECT COUNT(*) FROM t` 这类聚合查询也要写 `LIMIT`；
+  - `UPDATE`、`DELETE` 必须带 `WHERE`（不判断条件是否恒真）；
+  - 语句含 `/*! ... */`、`/*M! ... */` 时拒绝，MySQL 会执行其中的内容，绕过上面的检查。
 
 - **sredis / credis**：按空白切分命令，支持 `"..."` 与 `'...'` 引号。转发前检查：
   - 首个词是上表中的 SQL 关键字时返回 1064（SQL 不能发给 redis）；

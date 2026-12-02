@@ -86,6 +86,9 @@ func newTestConn(t *testing.T) (*conn, *bytes.Buffer) {
 	if err := loadAuditSwitch(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	if err := loadSQLLimits(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		app.Stop()
 		if err := os.Chdir(wd); err != nil {

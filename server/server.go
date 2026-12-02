@@ -55,6 +55,10 @@ func Run(ctx context.Context) error {
 		cancel()
 		return err
 	}
+	if err := loadSQLLimits(ctx); err != nil {
+		cancel()
+		return err
+	}
 
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", app.Config.Port))
 	if err != nil {

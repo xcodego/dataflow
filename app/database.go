@@ -191,10 +191,12 @@ func (c DBConfig) durOpt(key string) time.Duration {
 //	mysql         -> SQL
 //	sredis, credis -> Redis（sredis 实际是 *redis.Client，credis 是 *redis.ClusterClient）
 type Database struct {
-	Name  string
-	Type  string
-	SQL   *sql.DB
-	Redis redis.UniversalClient
+	Name string
+	Type string
+	// Schema 是外部库中的库名（DBConfig.Database），语句中以网关库名限定的表会改写为它。为空时不改写。
+	Schema string
+	SQL    *sql.DB
+	Redis  redis.UniversalClient
 	// cmds 缓存 redis 服务端的 COMMAND 表，首次成功读取后不再变化。
 	cmds atomic.Pointer[map[string]*redis.CommandInfo]
 }
@@ -248,7 +250,7 @@ func (d *Database) Ping(ctx context.Context) error {
 
 // openDatabase 创建客户端，不会立即建立网络连接。
 func openDatabase(c DBConfig) (*Database, error) {
-	d := &Database{Name: c.Name, Type: c.Type}
+	d := &Database{Name: c.Name, Type: c.Type, Schema: c.Database}
 	addr := net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
 	switch c.Type {
 	case "mysql":

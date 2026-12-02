@@ -28,7 +28,7 @@ var (
 )
 
 // redactSQL 清空 IDENTIFIED / PASSWORD 之后的字符串字面量（host_from / host_to 除外）并截断过长的语句，
-// secret 表示语句含凭据，此时错误信息（可能回显密码）也不应记录。
+// secret 表示语句含凭据。
 func redactSQL(s string) (out string, secret bool) {
 	if loc := secretKeywordRe.FindStringIndex(s); loc != nil {
 		s = s[:loc[0]] + redactLiterals(s[loc[0]:])
@@ -60,6 +60,29 @@ func loadAuditSwitch(ctx context.Context) error {
 	return nil
 }
 
+// secretValues 返回 s 中 IDENTIFIED / PASSWORD 之后会被 redactLiterals 清空的字面量内容（去掉引号，忽略空值），
+// 用于从错误信息中脱敏，而不是整条隐藏错误信息。
+func secretValues(s string) []string {
+	loc := secretKeywordRe.FindStringIndex(s)
+	if loc == nil {
+		return nil
+	}
+	tail := s[loc[0]:]
+	var vals []string
+	for _, m := range literalRe.FindAllStringIndex(tail, -1) {
+		if plainOptionRe.MatchString(tail[:m[0]]) {
+			continue
+		}
+		v := strings.Trim(tail[m[0]:m[1]], `'"`)
+		if v == "" {
+			continue
+		}
+		// 错误信息中的字面量可能是转义前或转义后的形式
+		vals = append(vals, v, strings.ReplaceAll(v, "''", "'"))
+	}
+	return vals
+}
+
 // redactLiterals 把 s 中的字符串字面量替换为 ”，但紧跟在 host_from = / host_to = 之后的保留。
 func redactLiterals(s string) string {
 	var b strings.Builder
@@ -79,7 +102,8 @@ func redactLiterals(s string) string {
 
 // audit 记录一条客户端执行的 SQL 及其结果，无论成功或失败。
 func (c *conn) audit(text string, start time.Time, err error) {
-	text, secret := redactSQL(text)
+	raw := text
+	text, _ = redactSQL(text)
 	fields := []zap.Field{
 		zap.Uint32("conn_id", c.id),
 		zap.String("user", c.user),
@@ -97,8 +121,9 @@ func (c *conn) audit(text string, start time.Time, err error) {
 	if errors.As(err, &me) {
 		code, msg = me.code, me.msg
 	}
-	if secret {
-		msg = "(hidden)"
+	// 错误信息可能回显凭据：只替换其中的凭据值，保留其余内容便于排查
+	for _, v := range secretValues(raw) {
+		msg = strings.ReplaceAll(msg, v, "***")
 	}
 	app.Logger.Info("sql audit", append(fields, zap.String("status", "error"), zap.Uint16("error_code", code), zap.String("error", msg))...)
 }
