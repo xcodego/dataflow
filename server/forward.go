@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +21,36 @@ import (
 
 // forwardTimeout 是转发单条语句的超时时间，包括执行与取回全部结果。
 const forwardTimeout = 30 * time.Second
+
+// useRawRe 匹配 USE name 语句：name 为裸标识符或反引号标识符，其后的部分是转发的语句。
+var useRawRe = regexp.MustCompile("(?is)^\\s*USE\\s+(`(?:[^`]|``)+`|\\w+)\\s+(.*)$")
+
+// forwardOnce 处理 USE name 语句：语句只作用于这一条，固定转发给 name 指定的外部库，不改变会话的当前库。
+// 不解析、不改写表名中的库名限定，语句文本原样发出；语法预检、权限与拦截规则与 forward 相同。
+func (c *conn) forwardOnce(ctx context.Context, ident, text string) error {
+	name := ident
+	if strings.HasPrefix(ident, "`") {
+		name = strings.ReplaceAll(ident[1:len(ident)-1], "``", "`")
+	}
+	db := app.GetDatabase(strings.ToLower(name))
+	if db == nil {
+		return newErr(1049, "42000", "Unknown database '%s'", name)
+	}
+	if db.Redis != nil {
+		return c.forwardRedis(ctx, db, text)
+	}
+	toks, err := tokenize(text)
+	if err != nil {
+		return err
+	}
+	for len(toks) > 0 && toks[len(toks)-1].kind == 'y' && toks[len(toks)-1].text == ";" {
+		toks = toks[:len(toks)-1]
+	}
+	if len(toks) == 0 {
+		return newErr(1065, "42000", "Query was empty")
+	}
+	return c.forwardSQL(ctx, db, text, toks)
+}
 
 // forward 把语句转发给外部库，按目标类型做语法预检后执行。
 // SQL 语句中带库名的表（如 `db`.`t`）转发给该库，忽略 USE 选中的库；否则转发给 USE 选中的库。
@@ -181,11 +214,45 @@ func checkSQL(toks []token) (sqlStmt, error) {
 	return stmt, nil
 }
 
-// redisBanned 是会改变连接状态或阻塞连接的命令。连接池中的连接被多个请求复用，执行这些命令会影响其他请求。
+// redisBanned 是屏蔽的命令，无论账号权限都返回 1105。分三类：
+// 会改变或阻塞连接状态的命令（连接池中的连接被多个请求复用，执行这些命令会影响其他请求）；
+// KEYS 会遍历整个键空间阻塞服务端，应使用 SCAN；管理命令对服务端全局生效，不对外提供。
+// 服务端 COMMAND 表中带 admin 标记的命令也会屏蔽，见 checkRedis。
 var redisBanned = map[string]bool{
 	"AUTH": true, "HELLO": true, "MULTI": true, "EXEC": true, "DISCARD": true,
 	"WATCH": true, "UNWATCH": true, "MONITOR": true, "QUIT": true, "RESET": true,
 	"SUBSCRIBE": true, "PSUBSCRIBE": true, "SSUBSCRIBE": true,
+	"KEYS": true,
+	"ACL":  true, "BGREWRITEAOF": true, "BGSAVE": true, "CLIENT": true, "CONFIG": true,
+	"DEBUG": true, "FAILOVER": true, "FLUSHALL": true, "FLUSHDB": true, "MODULE": true,
+	"PSYNC": true, "REPLICAOF": true, "SAVE": true, "SHUTDOWN": true, "SLAVEOF": true,
+	"SLOWLOG": true, "SYNC": true,
+	// 阻塞命令：会长时间占用连接池中的连接
+	"BLPOP": true, "BRPOP": true, "BRPOPLPUSH": true, "BLMOVE": true, "BLMPOP": true,
+	"BZPOPMIN": true, "BZPOPMAX": true, "BZMPOP": true, "WAIT": true, "WAITAOF": true,
+}
+
+// isRedisBlocking 判断 XREAD、XREADGROUP 是否带 BLOCK 选项；这两个命令不带 BLOCK 时不阻塞，可以放行。
+// 选项位于 STREAMS 之前，之后是 key 和 id，其中可能有名为 block 的 key，不能当作选项。
+func isRedisBlocking(args []string) bool {
+	switch strings.ToUpper(args[0]) {
+	case "XREAD", "XREADGROUP":
+	default:
+		return false
+	}
+	for i := 1; i < len(args); i++ {
+		switch strings.ToUpper(args[i]) {
+		case "BLOCK":
+			return true
+		case "STREAMS":
+			return false
+		case "GROUP": // GROUP group consumer
+			i += 2
+		case "COUNT":
+			i++
+		}
+	}
+	return false
 }
 
 // checkRedis 检查 redis 命令：命令名必须存在，参数个数须符合 COMMAND 表中的 arity，并返回所需权限。
@@ -198,7 +265,7 @@ func checkRedis(args []string, cmds map[string]*redis.CommandInfo) (perm, error)
 	if !isRedisName(name) {
 		return perm{}, syntaxErr(name)
 	}
-	if redisBanned[strings.ToUpper(name)] {
+	if redisBanned[strings.ToUpper(name)] || isRedisBlocking(args) {
 		return perm{}, newErr(1105, "HY000", "command '%s' is not supported", name)
 	}
 	if cmds == nil {
@@ -208,18 +275,151 @@ func checkRedis(args []string, cmds map[string]*redis.CommandInfo) (perm, error)
 	if info == nil {
 		return perm{}, newErr(1064, "42000", "unknown redis command '%s'", name)
 	}
+	// 服务端标记为 admin 的命令（包括 redisBanned 之外新增的管理命令）同样屏蔽
+	if slices.Contains(info.Flags, "admin") {
+		return perm{}, newErr(1105, "HY000", "command '%s' is not supported", name)
+	}
 	// arity 为正数时参数个数必须相等，为负数时表示最少参数个数（含命令名）
 	n := len(args)
 	if (info.Arity > 0 && n != int(info.Arity)) || (info.Arity < 0 && n < int(-info.Arity)) {
 		return perm{}, newErr(1064, "42000", "wrong number of arguments for '%s' command", name)
 	}
-	if slices.Contains(info.Flags, "admin") || slices.Contains(info.Flags, "dangerous") {
+	if slices.Contains(info.Flags, "dangerous") {
 		return permAdmin, nil
 	}
 	if slices.Contains(info.Flags, "write") {
 		return permWrite, nil
 	}
 	return permRead, nil
+}
+
+// checkRedisLimit 在执行前检查会返回大量数据的命令，元素数不能超过 max_redis_count：
+//   - MGET、HMGET：请求的 key、field 个数；
+//   - HGETALL、SMEMBERS：先用 HLEN、SCARD 取元素数；
+//   - LRANGE、ZRANGE、ZREVRANGE：start、stop 都不是负数时直接计算请求的范围，否则先用 LLEN、ZCARD 取长度；
+//   - ZRANGEBYSCORE 等按分数（或字典序）取值的命令：LIMIT 的 count 在上限内则放行，否则用 ZCOUNT、ZLEXCOUNT 取匹配数；
+//   - SCAN、HSCAN、SSCAN、ZSCAN：COUNT 不能超过上限，不带 COUNT 时服务端默认为 10。
+//
+// 参数个数不足或数字无法解析时不检查，由服务端返回错误。args 非空。
+func checkRedisLimit(ctx context.Context, db *app.Database, args []string) error {
+	cmd := strings.ToUpper(args[0])
+	var n int64
+	var err error
+	switch {
+	case cmd == "MGET":
+		n = int64(len(args) - 1)
+	case cmd == "HMGET":
+		n = int64(len(args) - 2)
+	case cmd == "HGETALL" && len(args) == 2:
+		n, err = redisLen(ctx, db, "HLEN", args[1])
+	case cmd == "SMEMBERS" && len(args) == 2:
+		n, err = redisLen(ctx, db, "SCARD", args[1])
+	case cmd == "LRANGE" && len(args) == 4:
+		n, err = redisRangeCount(ctx, db, "LLEN", args[1], args[2], args[3])
+	case cmd == "ZREVRANGE" && len(args) >= 4:
+		n, err = redisRangeCount(ctx, db, "ZCARD", args[1], args[2], args[3])
+	case cmd == "ZRANGEBYSCORE" && len(args) >= 4:
+		n, err = redisMatchCount(ctx, db, "ZCOUNT", args[1], args[2], args[3], args[4:])
+	case cmd == "ZREVRANGEBYSCORE" && len(args) >= 4:
+		// 参数顺序为 max min
+		n, err = redisMatchCount(ctx, db, "ZCOUNT", args[1], args[3], args[2], args[4:])
+	case cmd == "ZRANGE" && len(args) >= 4:
+		// ZRANGE 的选项决定按排名、分数还是字典序取值，REV 对分数和字典序区间的顺序为 max min
+		lenCmd, byMatch, rev := "ZCARD", false, false
+		for _, a := range args[4:] {
+			switch strings.ToUpper(a) {
+			case "BYSCORE":
+				lenCmd, byMatch = "ZCOUNT", true
+			case "BYLEX":
+				lenCmd, byMatch = "ZLEXCOUNT", true
+			case "REV":
+				rev = true
+			}
+		}
+		switch {
+		case !byMatch:
+			n, err = redisRangeCount(ctx, db, lenCmd, args[1], args[2], args[3])
+		case rev:
+			n, err = redisMatchCount(ctx, db, lenCmd, args[1], args[3], args[2], args[4:])
+		default:
+			n, err = redisMatchCount(ctx, db, lenCmd, args[1], args[2], args[3], args[4:])
+		}
+	case cmd == "SCAN" && len(args) >= 3, (cmd == "HSCAN" || cmd == "SSCAN" || cmd == "ZSCAN") && len(args) >= 4:
+		// SCAN cursor [选项]，其余为 key cursor [选项]
+		opts := args[2:]
+		if cmd != "SCAN" {
+			opts = args[3:]
+		}
+		for i := 0; i < len(opts); i++ {
+			switch strings.ToUpper(opts[i]) {
+			case "COUNT":
+				if i+1 < len(opts) {
+					if v, err := strconv.ParseInt(opts[i+1], 10, 64); err == nil {
+						n = max(n, v)
+					}
+				}
+				i++
+			case "MATCH", "TYPE":
+				i++
+			}
+		}
+	}
+	if err != nil {
+		return newErr(1105, "HY000", "%s", err.Error())
+	}
+	if limit := maxRedisCount.cur.Load(); n > limit {
+		return newErr(1105, "HY000", "%s requests %d elements, exceeds the maximum allowed %d (max_redis_count)", cmd, n, limit)
+	}
+	return nil
+}
+
+// redisLen 执行 HLEN、SCARD、LLEN、ZCARD 一类取元素数的命令，key 不存在时为 0。
+func redisLen(ctx context.Context, db *app.Database, cmd string, args ...any) (int64, error) {
+	return db.Redis.Do(ctx, append([]any{cmd}, args...)...).Int64()
+}
+
+// redisRangeCount 计算 LRANGE、ZRANGE 一类按下标取值的命令返回的元素数。
+// start、stop 都不是负数时直接计算请求的范围；否则先用 lenCmd 取长度，把负数下标换算为正数并截到长度内。
+func redisRangeCount(ctx context.Context, db *app.Database, lenCmd, key, start, stop string) (int64, error) {
+	s, err1 := strconv.ParseInt(start, 10, 64)
+	e, err2 := strconv.ParseInt(stop, 10, 64)
+	if err1 != nil || err2 != nil {
+		return 0, nil
+	}
+	if s < 0 || e < 0 {
+		size, err := redisLen(ctx, db, lenCmd, key)
+		if err != nil {
+			return 0, err
+		}
+		if s < 0 {
+			s = max(s+size, 0)
+		}
+		if e < 0 {
+			e += size
+		}
+		e = min(e, size-1)
+	}
+	if e < s {
+		return 0, nil
+	}
+	if e-s == math.MaxInt64 {
+		return math.MaxInt64, nil
+	}
+	return e - s + 1, nil
+}
+
+// redisMatchCount 计算 ZRANGEBYSCORE 一类按区间取值的命令返回的元素数。
+// opts 中 LIMIT 的 count 在上限内时不用查询（count 为负数表示不限）；否则用 countCmd（ZCOUNT、ZLEXCOUNT）取区间内的元素数。
+func redisMatchCount(ctx context.Context, db *app.Database, countCmd, key, lo, hi string, opts []string) (int64, error) {
+	for i, o := range opts {
+		if !strings.EqualFold(o, "LIMIT") || i+2 >= len(opts) {
+			continue
+		}
+		if count, err := strconv.ParseInt(opts[i+2], 10, 64); err == nil && count >= 0 && count <= maxRedisCount.cur.Load() {
+			return count, nil
+		}
+	}
+	return redisLen(ctx, db, countCmd, key, lo, hi)
 }
 
 // isRedisName 判断是否为合法的 redis 命令名（只含字母和下划线）。
@@ -237,7 +437,11 @@ func isRedisName(s string) bool {
 }
 
 // forwardRedis 把 redis 命令转发给 sredis 或 credis 类型的外部库。
-// 结果统一为单列 result：数组每个元素占一行，其它应答为一行，nil 为 NULL。
+// 结果统一为单列 result：数组每个元素占一行，其它应答为一行；应答整体为 nil（如 key 不存在）时返回零行。
+// HGETALL、HMGET、MGET 例外，结果为 key、value 两列，且省略 value 为 NULL 的行（见 redisPairRows、redisFieldRows）；
+// SMISMEMBER 同为 key、value 两列，key 为请求的成员，value 为 1（存在）或 0（不存在）；
+// ZRANGE、ZRANGEBYSCORE 带 WITHSCORES 时同为 key、value 两列，key 为成员，value 为分数（见 redisMemberScoreRows）；
+// HSCAN、ZSCAN 结果为 cursor、key、value 三列（见 redisScanRows）。
 func (c *conn) forwardRedis(ctx context.Context, db *app.Database, text string) error {
 	args, err := splitRedisArgs(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(text), ";")))
 	if err != nil {
@@ -261,18 +465,147 @@ func (c *conn) forwardRedis(ctx context.Context, db *app.Database, text string) 
 	if err := c.require(ctx, need); err != nil {
 		return err
 	}
+	if err := checkRedisLimit(qctx, db, args); err != nil {
+		return err
+	}
 	cmdArgs := make([]any, len(args))
 	for i, a := range args {
 		cmdArgs[i] = a
 	}
 	v, err := db.Redis.Do(qctx, cmdArgs...).Result()
 	if errors.Is(err, redis.Nil) {
-		v, err = nil, nil
+		// key 不存在：返回零行结果集，与 SQL 查询无匹配行一致（MGET、HMGET 中缺失的元素仍是结果里的 NULL，不走这里）
+		return c.writeResultSet([]string{"result"}, nil)
 	}
 	if err != nil {
 		return newErr(1105, "HY000", "%s", err.Error())
 	}
+	switch strings.ToUpper(args[0]) {
+	case "HGETALL":
+		return c.writeResultSet([]string{"key", "value"}, redisPairRows(v))
+	case "HMGET", "SMISMEMBER":
+		return c.writeResultSet([]string{"key", "value"}, redisFieldRows(args[2:], v))
+	case "MGET":
+		return c.writeResultSet([]string{"key", "value"}, redisFieldRows(args[1:], v))
+	case "HSCAN", "ZSCAN":
+		return c.writeResultSet([]string{"cursor", "key", "value"}, redisScanRows(v))
+	case "SCAN", "SSCAN":
+		return c.writeResultSet([]string{"cursor", "value"}, redisScanValueRows(v))
+	case "ZRANGE", "ZRANGEBYSCORE":
+		// 只有带 WITHSCORES 时才是成员、分数对；选项位于 key 及两个下标或区间参数之后，即 args[4:]
+		if len(args) >= 5 && slices.ContainsFunc(args[4:], func(a string) bool { return strings.EqualFold(a, "WITHSCORES") }) {
+			return c.writeResultSet([]string{"key", "value"}, redisMemberScoreRows(v))
+		}
+	}
 	return c.writeResultSet([]string{"result"}, redisRows(v))
+}
+
+// redisMemberScoreRows 把 ZRANGE、ZRANGEBYSCORE 带 WITHSCORES 的应答转为 (key, value) 行：key 为成员，value 为分数。
+// RESP2 为扁平数组 [m1, s1, m2, s2, ...]；RESP3（go-redis 默认协议）为嵌套的 [[m1, s1], [m2, s2], ...]，分数为 float64。
+func redisMemberScoreRows(v any) [][]sql.NullString {
+	list, _ := v.([]any)
+	rows := make([][]sql.NullString, 0, len(list)/2)
+	if len(list) > 0 {
+		if _, nested := list[0].([]any); nested {
+			for _, e := range list {
+				pair, _ := e.([]any)
+				if len(pair) != 2 {
+					continue
+				}
+				rows = append(rows, []sql.NullString{redisCell(pair[0]), redisCell(pair[1])})
+			}
+			return rows
+		}
+	}
+	for i := 0; i+1 < len(list); i += 2 {
+		rows = append(rows, []sql.NullString{redisCell(list[i]), redisCell(list[i+1])})
+	}
+	return rows
+}
+
+// redisScanValueRows 把 SCAN、SSCAN 的应答 [cursor, [k1, k2, ...]] 转为 (cursor, value) 行，每个元素占一行，元素放在 value 列。
+// 与 redisScanRows 相同，每行都带本次应答的游标；本页没有元素时仍返回一行，value 为 NULL，保证游标不丢失。
+func redisScanValueRows(v any) [][]sql.NullString {
+	list, _ := v.([]any)
+	if len(list) != 2 {
+		return nil
+	}
+	cursor := redisCell(list[0])
+	items, _ := list[1].([]any)
+	if len(items) == 0 {
+		return [][]sql.NullString{{cursor, {}}}
+	}
+	rows := make([][]sql.NullString, 0, len(items))
+	for _, e := range items {
+		rows = append(rows, []sql.NullString{cursor, redisCell(e)})
+	}
+	return rows
+}
+
+// redisScanRows 把 HSCAN、ZSCAN 的应答 [cursor, [k1, v1, k2, v2, ...]] 转为 (cursor, key, value) 行。
+// 每行都带本次应答的游标，便于客户端取到游标后继续翻页；本页没有字段时仍返回一行，key、value 为 NULL，保证游标不丢失。
+func redisScanRows(v any) [][]sql.NullString {
+	list, _ := v.([]any)
+	if len(list) != 2 {
+		return nil
+	}
+	cursor := redisCell(list[0])
+	items, _ := list[1].([]any)
+	if len(items) == 0 {
+		return [][]sql.NullString{{cursor, {}, {}}}
+	}
+	rows := make([][]sql.NullString, 0, len(items)/2)
+	for i := 0; i+1 < len(items); i += 2 {
+		rows = append(rows, []sql.NullString{cursor, redisCell(items[i]), redisCell(items[i+1])})
+	}
+	return rows
+}
+
+// redisPairRows 把 HGETALL 的应答转为 (key, value) 行。RESP2 为扁平数组 [k1, v1, k2, v2, ...]，
+// RESP3（go-redis 默认协议）为 map，没有固定顺序，此时按字段名排序。value 为 NULL 的行不返回。
+func redisPairRows(v any) [][]sql.NullString {
+	switch x := v.(type) {
+	case []any:
+		rows := make([][]sql.NullString, 0, len(x)/2)
+		for i := 0; i+1 < len(x); i += 2 {
+			if x[i+1] == nil {
+				continue
+			}
+			rows = append(rows, []sql.NullString{redisCell(x[i]), redisCell(x[i+1])})
+		}
+		return rows
+	case map[any]any:
+		rows := make([][]sql.NullString, 0, len(x))
+		for k, val := range x {
+			if val == nil {
+				continue
+			}
+			rows = append(rows, []sql.NullString{redisCell(k), redisCell(val)})
+		}
+		slices.SortFunc(rows, func(a, b []sql.NullString) int {
+			return strings.Compare(a[0].String, b[0].String)
+		})
+		return rows
+	}
+	return nil
+}
+
+// redisFieldRows 把 HMGET、MGET、SMISMEMBER 的应答转为 (key, value) 行：key 取自请求的字段名、key 或成员，与应答按位置一一对应。
+// value 为 NULL（字段或 key 不存在，或 MGET 的值不是字符串）的行不返回。
+func redisFieldRows(fields []string, v any) [][]sql.NullString {
+	list, _ := v.([]any)
+	rows := make([][]sql.NullString, 0, len(fields))
+	for i, f := range fields {
+		var val any
+		if i < len(list) {
+			val = list[i]
+		}
+		if val == nil {
+			continue
+		}
+		rows = append(rows, []sql.NullString{{String: f, Valid: true}, redisCell(val)})
+	}
+	return rows
 }
 
 // redisRows 把 redis 应答转为结果行。

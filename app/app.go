@@ -192,7 +192,8 @@ func Init(ctx context.Context) error {
 	_, err = Meta.Exec(`
 		INSERT OR IGNORE INTO variables (name, value, description) VALUES
 		('max_query_limit', '10000', 'Maximum LIMIT allowed in SELECT, SELECT must have LIMIT'),
-		('max_query_offset', '1000000', 'Maximum OFFSET allowed in SELECT')
+		('max_query_offset', '1000000', 'Maximum OFFSET allowed in SELECT'),
+		('max_redis_count', '1000', 'Maximum number of elements a redis command may return or request')
 	`)
 	if err != nil {
 		return err

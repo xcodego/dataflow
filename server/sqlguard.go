@@ -24,12 +24,13 @@ type sqlLimit struct {
 }
 
 var (
-	// maxLimit 是 SELECT 的 LIMIT 上限，maxOffset 是 OFFSET 上限。
-	maxLimit  = sqlLimit{name: "max_query_limit", min: 1, deflt: 10000}
-	maxOffset = sqlLimit{name: "max_query_offset", min: 0, deflt: 1000000}
+	// maxLimit 是 SELECT 的 LIMIT 上限，maxOffset 是 OFFSET 上限，maxRedisCount 是 redis 命令一次返回的元素数上限。
+	maxLimit      = sqlLimit{name: "max_query_limit", min: 1, deflt: 10000}
+	maxOffset     = sqlLimit{name: "max_query_offset", min: 0, deflt: 1000000}
+	maxRedisCount = sqlLimit{name: "max_redis_count", min: 1, deflt: 1000}
 
 	// limitVars 是只能通过 SET GLOBAL 修改的拦截变量，避免普通用户通过会话变量放开限制。
-	limitVars = map[string]*sqlLimit{maxLimit.name: &maxLimit, maxOffset.name: &maxOffset}
+	limitVars = map[string]*sqlLimit{maxLimit.name: &maxLimit, maxOffset.name: &maxOffset, maxRedisCount.name: &maxRedisCount}
 
 	// limitMu 保证修改拦截变量时 sqlite 与内存的最终值一致。
 	limitMu sync.Mutex
@@ -38,6 +39,7 @@ var (
 func init() {
 	maxLimit.cur.Store(maxLimit.deflt)
 	maxOffset.cur.Store(maxOffset.deflt)
+	maxRedisCount.cur.Store(maxRedisCount.deflt)
 }
 
 // parse 解析并校验变量值。
@@ -50,7 +52,7 @@ func (l *sqlLimit) parse(value string) (int64, bool) {
 func loadSQLLimits(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
-	rows, err := app.Meta.QueryContext(ctx, `SELECT name, value FROM variables WHERE name IN (?, ?)`, maxLimit.name, maxOffset.name)
+	rows, err := app.Meta.QueryContext(ctx, `SELECT name, value FROM variables WHERE name IN (?, ?, ?)`, maxLimit.name, maxOffset.name, maxRedisCount.name)
 	if err != nil {
 		return fmt.Errorf("query sql limit variables: %w", err)
 	}

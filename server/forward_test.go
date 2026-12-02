@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net"
 	"reflect"
 	"strings"
@@ -16,13 +17,32 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// fakeCommandReply 是 COMMAND 的应答，只包含测试用到的命令：get(2)、set(-3)、keys(2)、del(-2)、ping(-1)。
-const fakeCommandReply = "*5\r\n" +
+// fakeCommandReply 是 COMMAND 的应答，只包含测试用到的命令：get(2)、set(-3)、keys(2)、del(-2)、ping(-1)、hgetall(2)、hmget(-3)，
+// 以及检查数量上限的只读命令（见 fakeReadCmds）。
+var fakeCommandReply = fmt.Sprintf("*%d\r\n", 7+len(fakeReadCmds)) +
 	"*6\r\n$3\r\nget\r\n:2\r\n*1\r\n$8\r\nreadonly\r\n:1\r\n:1\r\n:1\r\n" +
 	"*6\r\n$3\r\nset\r\n:-3\r\n*1\r\n$5\r\nwrite\r\n:1\r\n:1\r\n:1\r\n" +
 	"*6\r\n$4\r\nkeys\r\n:2\r\n*1\r\n$8\r\nreadonly\r\n:0\r\n:0\r\n:0\r\n" +
 	"*6\r\n$3\r\ndel\r\n:-2\r\n*1\r\n$5\r\nwrite\r\n:1\r\n:-1\r\n:1\r\n" +
-	"*6\r\n$4\r\nping\r\n:-1\r\n*1\r\n$4\r\nfast\r\n:0\r\n:0\r\n:0\r\n"
+	"*6\r\n$4\r\nping\r\n:-1\r\n*1\r\n$4\r\nfast\r\n:0\r\n:0\r\n:0\r\n" +
+	"*6\r\n$7\r\nhgetall\r\n:2\r\n*1\r\n$8\r\nreadonly\r\n:1\r\n:1\r\n:1\r\n" +
+	"*6\r\n$5\r\nhmget\r\n:-3\r\n*1\r\n$8\r\nreadonly\r\n:1\r\n:1\r\n:1\r\n" +
+	fakeReadCmdsReply()
+
+// fakeReadCmds 是 COMMAND 应答中额外的只读命令及其 arity。
+var fakeReadCmds = map[string]int{
+	"mget": -2, "lrange": 4, "smembers": 2, "smismember": -3, "zrange": -4, "zrevrange": -4,
+	"zrangebyscore": -4, "zrevrangebyscore": -4,
+	"scan": -2, "hscan": -3, "sscan": -3, "zscan": -3,
+}
+
+func fakeReadCmdsReply() string {
+	var b strings.Builder
+	for name, arity := range fakeReadCmds {
+		fmt.Fprintf(&b, "*6\r\n$%d\r\n%s\r\n:%d\r\n*1\r\n$8\r\nreadonly\r\n:1\r\n:1\r\n:1\r\n", len(name), name, arity)
+	}
+	return b.String()
+}
 
 // startFakeMySQL 启动最小的 MySQL 协议服务，接受任意账号。
 // SELECT 返回两行（第二行 name 为 NULL），INSERT 返回影响 3 行，其它语句返回 1064，用于验证转发的结果与错误。
@@ -258,7 +278,9 @@ func TestCheckRedis(t *testing.T) {
 		{"SET k", cmds, perm{}, 1064},
 		{"DEL a b c", cmds, permWrite, 0},
 		{"PING", cmds, permRead, 0},
-		{"CONFIG GET x", cmds, permAdmin, 0},
+		{"CONFIG GET x", cmds, perm{}, 1105},
+		{"KEYS *", cmds, perm{}, 1105},
+		{"FLUSHALL", cmds, perm{}, 1105},
 		{"NOPE k", cmds, perm{}, 1064},
 		{"SELECT * FROM t", cmds, perm{}, 1064},
 		{"INSERT INTO t VALUES (1)", cmds, perm{}, 1064},
@@ -268,6 +290,19 @@ func TestCheckRedis(t *testing.T) {
 		{"NOPE k", nil, permAdmin, 0},
 		{"GET k", nil, permAdmin, 0},
 		{"SELECT * FROM t", nil, perm{}, 1064},
+		// 屏蔽的命令不依赖 COMMAND 表
+		{"KEYS *", nil, perm{}, 1105},
+		{"SHUTDOWN", nil, perm{}, 1105},
+		// 阻塞命令
+		{"BLPOP k 0", nil, perm{}, 1105},
+		{"blmpop 0 1 k LEFT", nil, perm{}, 1105},
+		{"BZPOPMIN k 0", nil, perm{}, 1105},
+		{"WAIT 1 0", nil, perm{}, 1105},
+		{"XREAD COUNT 1 BLOCK 0 STREAMS s $", nil, perm{}, 1105},
+		{"XREADGROUP GROUP g c block 0 STREAMS s >", nil, perm{}, 1105},
+		// 不带 BLOCK 的 XREAD 不阻塞；STREAMS 之后和 GROUP 名称中的 block 不是选项
+		{"XREAD COUNT 1 STREAMS block $", nil, permAdmin, 0},
+		{"XREADGROUP GROUP block c STREAMS s >", nil, permAdmin, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.cmd, func(t *testing.T) {
@@ -303,8 +338,10 @@ func TestForwardRedis(t *testing.T) {
 		{"ping", "PING", 'r', 0, [][]string{{"PONG"}}},
 		{"ping with semicolon", "ping ;", 'r', 0, [][]string{{"PONG"}}},
 		{"set", `SET k "v v"`, 'r', 0, [][]string{{"OK"}}},
-		{"get nil", "GET k", 'r', 0, [][]string{{"NULL"}}},
-		{"keys array", "KEYS *", 'r', 0, [][]string{{"a"}, {"b"}}},
+		{"get nil", "GET k", 'r', 0, nil},
+		{"keys banned", "KEYS *", 0xff, 1105, nil},
+		{"admin banned", "CONFIG GET maxmemory", 0xff, 1105, nil},
+		{"flushall banned", "FLUSHALL", 0xff, 1105, nil},
 		{"sql select", "SELECT * FROM t", 0xff, 1064, nil},
 		{"sql insert", "INSERT INTO t VALUES (1)", 0xff, 1064, nil},
 		{"sql show", "SHOW COLUMNS FROM t", 0xff, 1064, nil},
@@ -403,6 +440,300 @@ func TestForwardMySQL(t *testing.T) {
 	c.user = "root"
 }
 
+// TestForwardOnce USE name 语句：固定转发给 name 指定的库，只作用于这一条语句，不改变会话的当前库，
+// 不受表名中库名限定的影响；语法预检与权限判断与普通转发相同。
+func TestForwardOnce(t *testing.T) {
+	c, buf := newTestConn(t)
+	mysqlPort := itoa(startFakeMySQL(t))
+	redisPort := itoa(startFakeRedis(t, "", ""))
+	if got := run(t, c, buf, "CREATE DATABASE om WITH (type='mysql', host='127.0.0.1', port="+mysqlPort+", user='u', password='p', database='shop')"); got.kind != 0 {
+		t.Fatalf("create mysql: %+v", got)
+	}
+	if got := run(t, c, buf, "CREATE DATABASE orr WITH (type='sredis', host='127.0.0.1', port="+redisPort+")"); got.kind != 0 {
+		t.Fatalf("create redis: %+v", got)
+	}
+	// 会话当前库是 redis，验证 USE name 语句不改变它
+	if got := run(t, c, buf, "USE orr"); got.kind != 0 {
+		t.Fatalf("use: %+v", got)
+	}
+
+	selectRows := [][]string{{"1", "alice"}, {"2", "NULL"}}
+	tests := []struct {
+		name     string
+		sql      string
+		wantKind byte
+		wantCode uint16
+		wantRows [][]string
+	}{
+		{"mysql select", "USE om SELECT id, name FROM users LIMIT 10", 'r', 0, selectRows},
+		{"mysql select semicolon", "use om select id, name from users limit 10;", 'r', 0, selectRows},
+		{"mysql backtick name", "USE `OM` SELECT id FROM users LIMIT 10", 'r', 0, selectRows},
+		{"mysql insert", "USE om INSERT INTO users VALUES (1)", 0, 0, nil},
+		// 表名中的库名限定不影响目标：发给 om，而不是 orr
+		{"mysql qualified to redis name", "USE om SELECT id FROM orr.users LIMIT 10", 'r', 0, selectRows},
+		{"redis with mysql qualified", "USE orr SELECT id FROM om.users LIMIT 10", 0xff, 1064, nil},
+		// 转发前的语法预检
+		{"mysql unbalanced parentheses", "USE om SELECT (1 FROM t LIMIT 1", 0xff, 1064, nil},
+		{"mysql multiple statements", "USE om SELECT 1 FROM t LIMIT 1; SELECT 2", 0xff, 1064, nil},
+		{"mysql unknown statement", "USE om CALL p()", 0xff, 1064, nil},
+		{"mysql unclosed quote", "USE om SELECT 'abc FROM t", 0xff, 1064, nil},
+		{"mysql redis command", "USE om GET k", 0xff, 1064, nil},
+		{"mysql only semicolon comment", "USE om /* x */ ;", 0xff, 1065, nil},
+		// 拦截规则
+		{"mysql without limit", "USE om SELECT id FROM users", 0xff, 1105, nil},
+		{"mysql delete without where", "USE om DELETE FROM users", 0xff, 1105, nil},
+		{"redis set", `USE orr SET k "v v"`, 'r', 0, [][]string{{"OK"}}},
+		{"redis get", "USE orr get k", 'r', 0, nil},
+		{"redis unknown command", "USE orr NOPE k", 0xff, 1064, nil},
+		{"redis wrong arity", "USE orr GET", 0xff, 1064, nil},
+		{"redis banned", "USE orr AUTH x", 0xff, 1105, nil},
+		{"redis keys banned", "USE orr KEYS *", 0xff, 1105, nil},
+		{"redis sql", "USE orr SELECT * FROM t", 0xff, 1064, nil},
+		{"redis unclosed quote", `USE orr SET k "v`, 0xff, 1064, nil},
+		{"unknown database", "USE nope SELECT id FROM users LIMIT 1", 0xff, 1049, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := run(t, c, buf, tt.sql)
+			if got.kind != tt.wantKind || got.code != tt.wantCode {
+				t.Fatalf("%q: kind=%v code=%d, want kind=%v code=%d", tt.sql, got.kind, got.code, tt.wantKind, tt.wantCode)
+			}
+			if tt.wantKind == 'r' && !reflect.DeepEqual(got.rows, tt.wantRows) {
+				t.Errorf("%q: rows=%v, want %v", tt.sql, got.rows, tt.wantRows)
+			}
+		})
+	}
+
+	// 会话当前库仍是 redis：普通 SQL 被拒绝
+	if got := run(t, c, buf, "SELECT id FROM users LIMIT 10"); got.kind != 0xff || got.code != 1064 {
+		t.Errorf("current database changed: kind=%v code=%d, want 1064", got.kind, got.code)
+	}
+
+	// 库名限定不改写，语句文本原样发给 MySQL（假 MySQL 的错误信息中带有收到的语句）
+	err := c.query(context.Background(), "USE om DELETE FROM `orr`.`users` WHERE id = 1")
+	var me *mysqlError
+	if !errors.As(err, &me) {
+		t.Fatalf("err = %v, want mysql error", err)
+	}
+	if want := "DELETE FROM `orr`.`users` WHERE id = 1"; !strings.Contains(me.msg, want) {
+		t.Errorf("forwarded %q, want it to contain %q", me.msg, want)
+	}
+
+	// 权限：只读账号可以查询，不能写
+	for _, q := range []string{"CREATE USER ro IDENTIFIED BY 'x'", "GRANT READ ON *.* TO ro"} {
+		if got := run(t, c, buf, q); got.kind != 0 {
+			t.Fatalf("%q: %+v", q, got)
+		}
+	}
+	c.user = "ro"
+	perms := []struct {
+		name     string
+		sql      string
+		wantKind byte
+		wantCode uint16
+	}{
+		{"mysql read", "USE om SELECT id FROM users LIMIT 1", 'r', 0},
+		{"mysql write", "USE om INSERT INTO users VALUES (1)", 0xff, 1227},
+		{"mysql admin", "USE om DROP TABLE users", 0xff, 1227},
+		{"redis read", "USE orr GET k", 'r', 0},
+		{"redis write", "USE orr SET k v", 0xff, 1227},
+	}
+	for _, tt := range perms {
+		t.Run("perm "+tt.name, func(t *testing.T) {
+			got := run(t, c, buf, tt.sql)
+			if got.kind != tt.wantKind || got.code != tt.wantCode {
+				t.Errorf("%q: kind=%v code=%d, want kind=%v code=%d", tt.sql, got.kind, got.code, tt.wantKind, tt.wantCode)
+			}
+		})
+	}
+	c.user = "nobody"
+	if got := run(t, c, buf, "USE om SELECT id FROM users LIMIT 1"); got.kind != 0xff || got.code != 1227 {
+		t.Errorf("no privilege: kind=%v code=%d, want 1227", got.kind, got.code)
+	}
+	c.user = "root"
+}
+
+// TestForwardRedisPrivilege 只读账号可以执行读命令，写命令（SET、DEL）被拒绝；普通转发与 USE name 语句权限一致。
+func TestForwardRedisPrivilege(t *testing.T) {
+	c, buf := newTestConn(t)
+	port := itoa(startFakeRedis(t, "", ""))
+	if got := run(t, c, buf, "CREATE DATABASE pr WITH (type='sredis', host='127.0.0.1', port="+port+")"); got.kind != 0 {
+		t.Fatalf("create: %+v", got)
+	}
+	for _, q := range []string{"CREATE USER ro IDENTIFIED BY 'x'", "GRANT READ ON *.* TO ro"} {
+		if got := run(t, c, buf, q); got.kind != 0 {
+			t.Fatalf("%q: %+v", q, got)
+		}
+	}
+	if got := run(t, c, buf, "USE pr"); got.kind != 0 {
+		t.Fatalf("use: %+v", got)
+	}
+
+	tests := []struct {
+		name     string
+		sql      string
+		wantKind byte
+		wantCode uint16
+	}{
+		{"read", "GET k", 'r', 0},
+		{"keys banned", "KEYS *", 0xff, 1105},
+		{"config banned", "CONFIG GET maxmemory", 0xff, 1105},
+		{"write set", "SET k v", 0xff, 1227},
+		{"write del", "DEL k", 0xff, 1227},
+		{"write set via use", "USE pr SET k v", 0xff, 1227},
+		{"read via use", "USE pr GET k", 'r', 0},
+	}
+	c.user = "ro"
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := run(t, c, buf, tt.sql)
+			if got.kind != tt.wantKind || got.code != tt.wantCode {
+				t.Errorf("%q: kind=%v code=%d, want kind=%v code=%d", tt.sql, got.kind, got.code, tt.wantKind, tt.wantCode)
+			}
+		})
+	}
+	c.user = "root"
+}
+
+// TestForwardRedisHash HGETALL、HMGET、MGET 的结果为 (key, value) 两列，value 为 NULL 的行不返回；HSCAN、ZSCAN 的结果为 (cursor, key, value) 三列；SCAN、SSCAN 的结果为 (cursor, value) 两列；语法错误与其它命令一致。
+func TestForwardRedisHash(t *testing.T) {
+	c, buf := newTestConn(t)
+	port := itoa(startFakeRedis(t, "", ""))
+	if got := run(t, c, buf, "CREATE DATABASE h WITH (type='sredis', host='127.0.0.1', port="+port+")"); got.kind != 0 {
+		t.Fatalf("create: %+v", got)
+	}
+	if got := run(t, c, buf, "USE h"); got.kind != 0 {
+		t.Fatalf("use: %+v", got)
+	}
+
+	kv := []string{"key", "value"}
+	cks := []string{"cursor", "key", "value"}
+	ck := []string{"cursor", "value"}
+	tests := []struct {
+		name     string
+		sql      string
+		wantKind byte
+		wantCode uint16
+		wantCols []string
+		wantRows [][]string
+	}{
+		// RESP2 扁平数组，按服务端返回的顺序
+		{"hgetall", "HGETALL h", 'r', 0, kv, [][]string{{"b", "2"}, {"a", "1"}}},
+		{"hgetall semicolon", "hgetall h;", 'r', 0, kv, [][]string{{"b", "2"}, {"a", "1"}}},
+		{"hgetall via use", "USE h HGETALL h", 'r', 0, kv, [][]string{{"b", "2"}, {"a", "1"}}},
+		// HMGET、MGET 的列为 key、value，value 为 NULL 的行不返回
+		{"hmget", "HMGET h a b", 'r', 0, kv, [][]string{{"a", "1"}}},
+		{"hmget single", "HMGET h b", 'r', 0, kv, nil},
+		{"hmget via use", "USE h HMGET h a", 'r', 0, kv, [][]string{{"a", "1"}}},
+		{"mget", "MGET a b", 'r', 0, kv, [][]string{{"a", "1"}}},
+		{"mget single", "MGET b", 'r', 0, kv, nil},
+		{"mget via use", "USE h MGET a", 'r', 0, kv, [][]string{{"a", "1"}}},
+		// SMISMEMBER 的 key 为请求的成员，value 为 1 或 0，不存在的成员同样返回（value 为 0 而非 NULL）
+		{"smismember", "SMISMEMBER s a b", 'r', 0, kv, [][]string{{"a", "1"}, {"b", "0"}}},
+		{"smismember single", "SMISMEMBER s b", 'r', 0, kv, [][]string{{"b", "0"}}},
+		{"smismember via use", "USE h SMISMEMBER s a", 'r', 0, kv, [][]string{{"a", "1"}}},
+		{"smismember wrong arity", "SMISMEMBER s", 0xff, 1064, nil, nil},
+		// HSCAN 每行带本次应答的游标；空页仍返回一行，游标不丢失
+		{"hscan", "HSCAN h 0", 'r', 0, cks, [][]string{{"7", "f", "1"}, {"7", "g", "2"}}},
+		{"hscan options", "HSCAN h 0 MATCH f* COUNT 100", 'r', 0, cks, [][]string{{"7", "f", "1"}, {"7", "g", "2"}}},
+		{"hscan via use", "USE h HSCAN h 0", 'r', 0, cks, [][]string{{"7", "f", "1"}, {"7", "g", "2"}}},
+		{"hscan empty page", "HSCAN h 7", 'r', 0, cks, [][]string{{"0", "NULL", "NULL"}}},
+		{"hscan wrong arity", "HSCAN h", 0xff, 1064, nil, nil},
+		// ZSCAN 与 HSCAN 相同：(cursor, key, value)，key 为成员，value 为分数
+		{"zscan", "ZSCAN z 0", 'r', 0, cks, [][]string{{"7", "f", "1"}, {"7", "g", "2"}}},
+		{"zscan via use", "USE h ZSCAN z 0", 'r', 0, cks, [][]string{{"7", "f", "1"}, {"7", "g", "2"}}},
+		{"zscan empty page", "ZSCAN z 7", 'r', 0, cks, [][]string{{"0", "NULL", "NULL"}}},
+		{"zscan wrong arity", "ZSCAN z", 0xff, 1064, nil, nil},
+		// SCAN、SSCAN 的结果为 (cursor, value) 两列，每个元素占一行，每行带游标；空页仍返回一行，value 为 NULL
+		{"scan", "SCAN 0", 'r', 0, ck, [][]string{{"7", "a"}, {"7", "b"}}},
+		{"scan via use", "USE h SCAN 0 MATCH a*", 'r', 0, ck, [][]string{{"7", "a"}, {"7", "b"}}},
+		{"scan empty page", "SCAN 7", 'r', 0, ck, [][]string{{"0", "NULL"}}},
+		{"scan wrong arity", "SCAN", 0xff, 1064, nil, nil},
+		{"sscan", "SSCAN s 0", 'r', 0, ck, [][]string{{"7", "a"}, {"7", "b"}}},
+		{"sscan empty page", "SSCAN s 7", 'r', 0, ck, [][]string{{"0", "NULL"}}},
+		{"sscan wrong arity", "SSCAN s", 0xff, 1064, nil, nil},
+		// ZRANGE 带 WITHSCORES 时为 (key, value) 两列，key 为成员，value 为分数；不带时仍为单列 result
+		{"zrange withscores", "ZRANGE z 0 -1 WITHSCORES", 'r', 0, kv, [][]string{{"a", "1"}, {"b", "2.5"}}},
+		{"zrange withscores lowercase", "zrange z 0 -1 withscores", 'r', 0, kv, [][]string{{"a", "1"}, {"b", "2.5"}}},
+		{"zrange withscores via use", "USE h ZRANGE z 0 -1 WITHSCORES", 'r', 0, kv, [][]string{{"a", "1"}, {"b", "2.5"}}},
+		{"zrange without withscores", "ZRANGE z 0 -1", 'r', 0, []string{"result"}, [][]string{{"a"}, {"b"}}},
+		// ZRANGEBYSCORE 同样：带 WITHSCORES 为 (key, value)，选项可在 LIMIT 前后
+		{"zrangebyscore withscores", "ZRANGEBYSCORE z -inf +inf WITHSCORES", 'r', 0, kv, [][]string{{"a", "1"}, {"b", "2.5"}}},
+		{"zrangebyscore withscores limit", "ZRANGEBYSCORE z -inf +inf WITHSCORES LIMIT 0 10", 'r', 0, kv, [][]string{{"a", "1"}, {"b", "2.5"}}},
+		{"zrangebyscore withscores via use", "USE h ZRANGEBYSCORE z -inf +inf WITHSCORES", 'r', 0, kv, [][]string{{"a", "1"}, {"b", "2.5"}}},
+		{"zrangebyscore without withscores", "ZRANGEBYSCORE z -inf +inf", 'r', 0, []string{"result"}, [][]string{{"a"}, {"b"}}},
+		{"hgetall wrong arity", "HGETALL", 0xff, 1064, nil, nil},
+		{"hmget wrong arity", "HMGET h", 0xff, 1064, nil, nil},
+		{"mget wrong arity", "MGET", 0xff, 1064, nil, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := run(t, c, buf, tt.sql)
+			if got.kind != tt.wantKind || got.code != tt.wantCode {
+				t.Fatalf("%q: kind=%v code=%d, want kind=%v code=%d", tt.sql, got.kind, got.code, tt.wantKind, tt.wantCode)
+			}
+			if tt.wantKind == 'r' && (!reflect.DeepEqual(got.cols, tt.wantCols) || !reflect.DeepEqual(got.rows, tt.wantRows)) {
+				t.Errorf("%q: cols=%v rows=%v, want %v %v", tt.sql, got.cols, got.rows, tt.wantCols, tt.wantRows)
+			}
+		})
+	}
+	c.user = "root"
+}
+
+// TestRedisMemberScoreRows 覆盖 ZRANGE WITHSCORES 的 RESP3 嵌套应答（go-redis 默认协议），假 redis 只返回 RESP2 的扁平形式。
+func TestRedisMemberScoreRows(t *testing.T) {
+	want := [][]sql.NullString{
+		{{String: "a", Valid: true}, {String: "1", Valid: true}},
+		{{String: "b", Valid: true}, {String: "2.5", Valid: true}},
+	}
+	tests := []struct {
+		name string
+		v    any
+		want [][]sql.NullString
+	}{
+		{"resp2 flat", []any{"a", "1", "b", "2.5"}, want},
+		{"resp3 nested", []any{[]any{"a", 1.0}, []any{"b", 2.5}}, want},
+		{"empty", []any{}, [][]sql.NullString{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := redisMemberScoreRows(tt.v); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("redisMemberScoreRows(%v) = %v, want %v", tt.v, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestRedisPairRows 覆盖 RESP3 的 map 应答（go-redis 默认协议），测试环境中的假 redis 只返回 RESP2。
+func TestRedisPairRows(t *testing.T) {
+	tests := []struct {
+		name string
+		v    any
+		want [][]sql.NullString
+	}{
+		{"resp2 flat", []any{"b", "2", "a", "1"}, [][]sql.NullString{
+			{{String: "b", Valid: true}, {String: "2", Valid: true}},
+			{{String: "a", Valid: true}, {String: "1", Valid: true}},
+		}},
+		{"resp3 map sorted by field", map[any]any{"b": "2", "a": "1", "c": nil}, [][]sql.NullString{
+			{{String: "a", Valid: true}, {String: "1", Valid: true}},
+			{{String: "b", Valid: true}, {String: "2", Valid: true}},
+		}},
+		{"resp2 flat skips null value", []any{"b", nil, "a", "1"}, [][]sql.NullString{
+			{{String: "a", Valid: true}, {String: "1", Valid: true}},
+		}},
+		{"empty", []any{}, [][]sql.NullString{}},
+		{"empty map", map[any]any{}, [][]sql.NullString{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := redisPairRows(tt.v); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("redisPairRows(%v) = %v, want %v", tt.v, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCheckSQLRules(t *testing.T) {
 	tests := []struct {
 		sql     string
@@ -459,6 +790,100 @@ func TestCheckSQLRules(t *testing.T) {
 				t.Errorf("checkSQLRules(%q) code = %d, want 1105 or 1064", tt.sql, errCode(err))
 			}
 		})
+	}
+}
+
+// TestCheckRedisLimit 数量上限检查：假 redis 中 key big 的元素数为 5000，其余 key 为 5。上限设为 100。
+func TestCheckRedisLimit(t *testing.T) {
+	c, buf := newTestConn(t)
+	port := itoa(startFakeRedis(t, "", ""))
+	if got := run(t, c, buf, "CREATE DATABASE lr WITH (type='sredis', host='127.0.0.1', port="+port+")"); got.kind != 0 {
+		t.Fatalf("create: %+v", got)
+	}
+	if got := run(t, c, buf, "USE lr"); got.kind != 0 {
+		t.Fatalf("use: %+v", got)
+	}
+	if got := run(t, c, buf, "SET GLOBAL max_redis_count = 100"); got.kind != 0 {
+		t.Fatalf("set limit: %+v", got)
+	}
+	keys := func(n int) string { return strings.Repeat(" k", n) }
+
+	tests := []struct {
+		name     string
+		sql      string
+		wantCode uint16
+	}{
+		{"mget at limit", "MGET" + keys(100), 0},
+		{"mget over limit", "MGET" + keys(101), 1105},
+		{"hmget at limit", "HMGET h" + keys(100), 0},
+		{"hmget over limit", "HMGET h" + keys(101), 1105},
+		{"hgetall small", "HGETALL h", 0},
+		{"hgetall big", "HGETALL big", 1105},
+		{"smembers small", "SMEMBERS s", 0},
+		{"smembers big", "SMEMBERS big", 1105},
+
+		{"lrange at limit", "LRANGE l 0 99", 0},
+		{"lrange over limit", "LRANGE l 0 100", 1105},
+		{"lrange offset", "LRANGE l 1000 1099", 0},
+		{"lrange huge stop", "LRANGE l 0 9223372036854775807", 1105},
+		{"lrange all small", "LRANGE l 0 -1", 0},
+		{"lrange all big", "LRANGE big 0 -1", 1105},
+		{"lrange tail small", "LRANGE big -50 -1", 0},
+		{"lrange tail big", "LRANGE big -101 -1", 1105},
+		{"lrange empty", "LRANGE l 5 1", 0},
+		{"lrange not integer", "LRANGE l a b", 0},
+		{"zrange at limit", "ZRANGE z 0 99", 0},
+		{"zrange over limit", "ZRANGE z 0 100 WITHSCORES", 1105},
+		{"zrange all big", "ZRANGE big 0 -1", 1105},
+		{"zrange rev all big", "ZRANGE big 0 -1 REV", 1105},
+		{"zrevrange over limit", "ZREVRANGE z 0 100", 1105},
+		{"zrevrange all small", "ZREVRANGE z 0 -1", 0},
+		{"zrevrange all big", "ZREVRANGE big 0 -1", 1105},
+
+		{"zrangebyscore small", "ZRANGEBYSCORE z -inf +inf", 0},
+		{"zrangebyscore big", "ZRANGEBYSCORE big -inf +inf", 1105},
+		{"zrangebyscore limit ok", "ZRANGEBYSCORE big -inf +inf LIMIT 0 100", 0},
+		{"zrangebyscore limit over", "ZRANGEBYSCORE big -inf +inf LIMIT 0 101", 1105},
+		{"zrangebyscore limit all", "ZRANGEBYSCORE big -inf +inf WITHSCORES LIMIT 0 -1", 1105},
+		{"zrevrangebyscore big", "ZREVRANGEBYSCORE big +inf -inf", 1105},
+		{"zrevrangebyscore limit ok", "ZREVRANGEBYSCORE big +inf -inf LIMIT 0 10", 0},
+		{"zrange byscore small", "ZRANGE z -inf +inf BYSCORE", 0},
+		{"zrange byscore big", "ZRANGE big -inf +inf BYSCORE", 1105},
+		{"zrange byscore rev big", "ZRANGE big +inf -inf BYSCORE REV", 1105},
+		{"zrange byscore limit ok", "ZRANGE big -inf +inf BYSCORE LIMIT 0 100", 0},
+		{"zrange bylex big", "ZRANGE big - + BYLEX", 1105},
+
+		{"scan default", "SCAN 0", 0},
+		{"scan count at limit", "SCAN 0 MATCH a* COUNT 100", 0},
+		{"scan count over limit", "SCAN 0 MATCH a* COUNT 101", 1105},
+		{"scan count lowercase", "scan 0 count 1000", 1105},
+		{"scan count after type", "SCAN 0 TYPE string COUNT 101", 1105},
+		{"scan match value is count", "SCAN 0 MATCH count", 0},
+		{"scan match count value", "SCAN 0 MATCH count COUNT 10", 0},
+		{"scan repeated count", "SCAN 0 COUNT 10 COUNT 1000", 1105},
+		{"hscan count over limit", "HSCAN h 0 COUNT 101", 1105},
+		{"hscan ok", "HSCAN h 0 MATCH f* COUNT 100", 0},
+		{"sscan count over limit", "SSCAN s 0 COUNT 101", 1105},
+		{"zscan count over limit", "ZSCAN z 0 COUNT 101", 1105},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := run(t, c, buf, tt.sql)
+			if got.code != tt.wantCode {
+				t.Fatalf("%q: code=%d, want %d", tt.sql, got.code, tt.wantCode)
+			}
+		})
+	}
+
+	// 上限修改后立即生效
+	if got := run(t, c, buf, "SET GLOBAL max_redis_count = 6000"); got.kind != 0 {
+		t.Fatalf("set limit: %+v", got)
+	}
+	if got := run(t, c, buf, "HGETALL big"); got.kind != 'r' {
+		t.Errorf("after raising limit: %+v", got)
+	}
+	if got := run(t, c, buf, "SET GLOBAL max_redis_count = 0"); got.code != 1231 {
+		t.Errorf("zero limit: code=%d, want 1231", got.code)
 	}
 }
 

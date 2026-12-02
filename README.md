@@ -125,7 +125,7 @@ SET NAMES charset [COLLATE collation];
 - 变量存放在 `meta.db` 的 `variables` 表，`SET GLOBAL` 需要 `ADMIN`；一条 `SET` 中的多个赋值要么全部生效，要么全部不生效。
 - 只读变量：`version`、`version_comment`、`lower_case_table_names`、`lower_case_file_system`。
 - `audit_log`（0 或 1）只能通过 `SET GLOBAL` 修改，控制是否记录执行的 SQL。
-- `max_query_limit`（默认 10000，≥ 1）与 `max_query_offset`（默认 1000000，≥ 0）控制转发 SQL 的拦截阈值，见 [转发](#转发)。只能通过 `SET GLOBAL` 修改，值必须是整数，否则返回 1231。两个值缓存在内存中，转发时不读 `meta.db`，修改后立即生效，重启时从 `meta.db` 恢复；缺失或无效时使用默认值。已有的 `meta.db` 启动时会自动补上这两个变量。
+- `max_query_limit`（默认 10000，≥ 1）与 `max_query_offset`（默认 1000000，≥ 0）控制转发 SQL 的拦截阈值，`max_redis_count`（默认 1000，≥ 1）控制 redis 命令一次返回的元素数上限，见 [转发](#转发)。只能通过 `SET GLOBAL` 修改，值必须是整数，否则返回 1231。这些值缓存在内存中，转发时不读 `meta.db`，修改后立即生效，重启时从 `meta.db` 恢复；缺失或无效时使用默认值。已有的 `meta.db` 启动时会自动补上这些变量。
 
 ### 其他
 
@@ -134,10 +134,21 @@ SET NAMES charset [COLLATE collation];
 | `SELECT expr [AS alias], ...` | 仅支持不带 `FROM` 的查询：变量、字面量、`VERSION()`、`DATABASE()`、`USER()`、`CURRENT_USER()`、`CONNECTION_ID()`，可带 `LIMIT`。带 `FROM` 的查询转发给当前库。需要 `READ` |
 | `SHOW DATABASES` | 列出所有外部连接的名称（`Database` 列），按名称排序，数据来自 `meta.db` 的 `databases` 表。需要 `READ` |
 | `USE name` | 修改会话的当前库名，`DATABASE()` 会返回它。不校验是否存在，转发时若库不存在返回 1049 |
+| `USE name <语句>` | 只对这一条语句生效：语句原样转发给 `name` 指定的库，不改变会话的当前库，见 [转发](#转发) |
 
 ### 转发
 
 `USE name` 选中外部库后，网关自己处理的语句之外的语句都原样转发给该库，目标由库的 `type` 决定。未选库时返回 1046。
+
+`USE name <语句>` 是一次性转发：`<语句>` 固定转发给 `name` 指定的库，只作用于这一条语句，不影响会话的当前库，也不受表名中库名限定的影响（不解析、不改写，语句文本原样发出）。例如：
+
+```sql
+USE db SELECT * FROM x_user LIMIT 100;   -- 发给 db，即使写成 xxx.x_user 也不改变目标，原样发出
+USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-cli 中执行 SET test 1 1
+```
+
+- `name` 为裸标识符或反引号标识符，不区分大小写；库不存在返回 1049。
+- 转发前的语法预检、权限与拦截规则与普通转发完全相同（见下文各类型的说明）：mysql 的首个关键字、单条语句、括号配对、`LIMIT` / `WHERE` 规则，redis 的命令名、参数个数与禁用命令，权限按语句类型区分 `READ` / `WRITE` / `ADMIN`。
 
 SQL 语句中表名带库名（如 `` SELECT * FROM `db`.`t` ``）时，语句转发给 `db` 这个库，忽略 `USE` 选中的库，因此可以不选库。库名按网关中的名字查找，不存在返回 1049。库名只在表名位置识别（`FROM`、`JOIN`、`UPDATE`、`INTO`、`TABLE`，以及 `FROM` 子句中逗号之后），列引用如 `t.id` 不算。同一条语句引用多个库时返回 1105。转发前，库名限定会改写为该库的真实库名（`database` 选项，如 `` `shop_real`.`t` ``），因此网关库名与 MySQL 中的库名可以不同；`database` 为空时不改写。
 
@@ -158,9 +169,33 @@ SQL 语句中表名带库名（如 `` SELECT * FROM `db`.`t` ``）时，语句�
   - 首个词是上表中的 SQL 关键字时返回 1064（SQL 不能发给 redis）；
   - 命令名必须存在于服务端的 `COMMAND` 表，参数个数须符合 arity，否则返回 1064；
   - `AUTH`、`HELLO`、`MULTI`、`EXEC`、`WATCH`、`MONITOR`、`SUBSCRIBE` 等会改变或阻塞连接状态的命令返回 1105，连接池中的连接会被多个请求复用；
-  - 权限按 `COMMAND` 的 flags：`admin`、`dangerous` 需要 `ADMIN`，`write` 需要 `WRITE`，其余需要 `READ`。服务端禁用 `COMMAND` 时跳过 arity 检查，权限统一要求 `ADMIN`。
-  
-  结果统一为单列 `result`：数组的每个元素占一行，`nil` 为 `NULL`，其它应答占一行。`SET` 有两种形式：`SET NAMES ...`、`SET PASSWORD ...`、`SET [GLOBAL | SESSION | LOCAL] name = ...`、`SET @@var = ...` 由网关处理，其余（如 `SET key value`）转发。`SELECT` 不带 `FROM` 时始终由网关处理，不转发给 redis（库序号使用 `database` 选项指定）。
+  - 阻塞命令返回 1105：`BLPOP`、`BRPOP`、`BRPOPLPUSH`、`BLMOVE`、`BLMPOP`、`BZPOPMIN`、`BZPOPMAX`、`BZMPOP`、`WAIT`、`WAITAOF`，以及带 `BLOCK` 选项的 `XREAD`、`XREADGROUP`；
+  - 屏蔽的命令返回 1105，与权限无关，包括：`KEYS`（请使用 `SCAN`），以及管理命令 `ACL`、`CONFIG`、`CLIENT`、`DEBUG`、`FLUSHALL`、`FLUSHDB`、`SHUTDOWN`、`SAVE`、`BGSAVE`、`BGREWRITEAOF`、`REPLICAOF`、`SLAVEOF`、`SYNC`、`PSYNC`、`FAILOVER`、`MODULE`、`SLOWLOG`。`COMMAND` 中带 `admin` flag 的其它命令同样屏蔽；
+  - 权限按 `COMMAND` 的 flags：`dangerous` 需要 `ADMIN`，`write` 需要 `WRITE`，其余需要 `READ`。服务端禁用 `COMMAND` 时跳过 arity 检查，权限统一要求 `ADMIN`；
+  - 会返回大量数据的命令在执行前检查元素数，超过 `max_redis_count` 返回 1105，不发给服务端：
+
+    | 命令 | 执行前如何判断 |
+    | --- | --- |
+    | `MGET` | 参数中的 key 数量 |
+    | `HMGET` | 请求的 field 数量 |
+    | `HGETALL` | `HLEN key` |
+    | `SMEMBERS` | `SCARD key` |
+    | `LRANGE` | 由 start、stop 计算；两者都不是负数时直接按请求的范围计算（不看实际长度），否则先 `LLEN key` 换算 |
+    | `ZRANGE`、`ZREVRANGE` | 同 `LRANGE`，长度用 `ZCARD key`；`ZRANGE` 带 `BYSCORE`、`BYLEX` 时按下一行处理 |
+    | `ZRANGEBYSCORE`、`ZREVRANGEBYSCORE` | `LIMIT` 的 count 在上限内则放行（负数表示不限），否则 `ZCOUNT key min max`（`BYLEX` 为 `ZLEXCOUNT`）取匹配数量 |
+    | `SCAN`、`HSCAN`、`SSCAN`、`ZSCAN` | `COUNT` 不能超过上限，不带 `COUNT` 时服务端默认为 10 |
+
+    参数个数不足或下标、`COUNT` 不是整数时不检查，由服务端返回错误。检查与执行之间集合可能变化，所以上限是软限制。
+
+  结果统一为单列 `result`：数组的每个元素占一行，其它应答占一行；应答整体为 `nil`（如 `GET` 的 key 不存在）时返回零行结果集，与 SQL 查询无匹配行一致。`HGETALL`、`HMGET`、`MGET`、`SMISMEMBER` 与带 `WITHSCORES` 的 `ZRANGE`、`ZRANGEBYSCORE` 例外，结果为键值形式，列名为 `key`、`value`，且 `value` 为 `NULL` 的行不返回；`HSCAN`、`ZSCAN` 的结果为 `cursor`、`key`、`value` 三列，`SCAN`、`SSCAN` 的结果为 `cursor`、`value` 两列，见下文：
+  - `HGETALL key`：每个字段占一行，`key` 为字段名，`value` 为值。行序与服务端返回一致（RESP3 下按字段名排序）；
+  - `HMGET key field [field ...]`：列名为 `key`、`value`，每个请求的字段占一行，`key` 为请求中的字段名，`value` 为该字段的值；字段不存在时 `value` 为 `NULL`，这些行不返回；
+  - `MGET key [key ...]`：列名为 `key`、`value`，每个请求的 key 占一行，`key` 为请求中的 key，`value` 为该 key 的值；key 不存在或不是字符串时 `value` 为 `NULL`，这些行不返回；
+  - `SMISMEMBER key member [member ...]`：列名为 `key`、`value`，每个请求的成员占一行，`key` 为请求中的成员，`value` 为 `1`（是集合成员）或 `0`（不是），不存在的成员同样返回（`value` 为 `0`，不是 `NULL`）；
+  - `ZRANGE key start stop ... WITHSCORES`、`ZRANGEBYSCORE key min max ... WITHSCORES`：列名为 `key`、`value`，每个成员占一行，`key` 为成员，`value` 为分数。不带 `WITHSCORES` 时结果仍为单列 `result`；
+  - `SET` 有两种形式：`SET NAMES ...`、`SET PASSWORD ...`、`SET [GLOBAL | SESSION | LOCAL] name = ...`、`SET @@var = ...` 由网关处理，其余（如 `SET key value`）转发。`SELECT` 不带 `FROM` 时始终由网关处理，不转发给 redis（库序号使用 `database` 选项指定）。
+  - `HSCAN key cursor [MATCH pattern] [COUNT count]`、`ZSCAN key cursor [MATCH pattern] [COUNT count]`：列名为 `cursor`、`key`、`value`，每个字段（ZSCAN 为成员）占一行，`key` 为字段名或成员，`value` 为值（ZSCAN 为分数）。每行都带本次应答的下一游标 `cursor`，客户端取任意一行的 `cursor` 即可继续翻页，`cursor` 为 `0` 时遍历结束；本页没有元素时仍返回一行，`key`、`value` 为 `NULL`，保证游标不丢失；
+  - `SCAN cursor [MATCH pattern] [COUNT count]`、`SSCAN key cursor [MATCH pattern] [COUNT count]`：列名为 `cursor`、`value`，每个元素占一行，`value` 为键名或集合成员。与 `HSCAN` 相同，每行都带下一游标 `cursor`，本页没有元素时仍返回一行，`value` 为 `NULL`；
 - 不带 `FROM` 的 `SELECT` 始终由网关处理，即使当前库是外部库，因此 `SELECT NOW()` 在 mysql 库中会得到网关的函数不存在错误。
 
 不支持预处理语句（`COM_STMT_PREPARE`），请使用文本协议。

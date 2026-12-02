@@ -44,6 +44,10 @@ func (c *conn) dispatch(ctx context.Context, cmd byte, body []byte) error {
 // query 区分网关语句与转发语句：网关语句由网关处理，其余语句转发给 USE 选中的外部库。
 // tokenize 失败时无法判断语句归属，交给 forward 按目标库类型处理（redis 参数中的引号不是 SQL 语法）。
 func (c *conn) query(ctx context.Context, text string) error {
+	// USE name <语句>：只作用于这一条语句，原样转发，不参与下面的分类
+	if m := useRawRe.FindStringSubmatch(text); m != nil && strings.Trim(m[2], " \t\r\n;") != "" {
+		return c.forwardOnce(ctx, m[1], m[2])
+	}
 	toks, err := tokenize(text)
 	if err == nil {
 		for len(toks) > 0 && toks[len(toks)-1].kind == 'y' && toks[len(toks)-1].text == ";" {

@@ -406,6 +406,65 @@ func startFakeRedis(t *testing.T, password, slotsHost string) int {
 						resp = "*2\r\n$1\r\na\r\n$1\r\nb\r\n"
 					case cmd == "GET":
 						resp = "$-1\r\n"
+					case cmd == "HGETALL":
+						resp = "*4\r\n$1\r\nb\r\n$1\r\n2\r\n$1\r\na\r\n$1\r\n1\r\n"
+					case cmd == "ZRANGE" || cmd == "ZRANGEBYSCORE":
+						// 成员 a 分数为 1，成员 b 分数为 2.5；带 WITHSCORES 时为 RESP2 的扁平 [成员, 分数, ...]
+						resp = "*2\r\n$1\r\na\r\n$1\r\nb\r\n"
+						for _, a := range args[min(4, len(args)):] {
+							if strings.EqualFold(a, "WITHSCORES") {
+								resp = "*4\r\n$1\r\na\r\n$1\r\n1\r\n$1\r\nb\r\n$3\r\n2.5\r\n"
+							}
+						}
+					case cmd == "SCAN" || cmd == "SSCAN":
+						// 与 HSCAN 相同：游标 0 返回第一页（下一游标为 7），其余返回空的最后一页（下一游标为 0）
+						cur := args[1]
+						if cmd == "SSCAN" {
+							cur = args[2]
+						}
+						if cur == "0" {
+							resp = "*2\r\n$1\r\n7\r\n*2\r\n$1\r\na\r\n$1\r\nb\r\n"
+						} else {
+							resp = "*2\r\n$1\r\n0\r\n*0\r\n"
+						}
+					case cmd == "HSCAN" || cmd == "ZSCAN":
+						// 游标 0 返回第一页（下一游标为 7），游标 7 返回空的最后一页（下一游标为 0）
+						if args[2] == "0" {
+							resp = "*2\r\n$1\r\n7\r\n*4\r\n$1\r\nf\r\n$1\r\n1\r\n$1\r\ng\r\n$1\r\n2\r\n"
+						} else {
+							resp = "*2\r\n$1\r\n0\r\n*0\r\n"
+						}
+					case cmd == "HMGET" || cmd == "MGET":
+						// 字段（或 key）a 的值为 1，其余不存在
+						keys := args[1:]
+						if cmd == "HMGET" {
+							keys = args[2:]
+						}
+						resp = fmt.Sprintf("*%d\r\n", len(keys))
+						for _, f := range keys {
+							if f == "a" {
+								resp += "$1\r\n1\r\n"
+							} else {
+								resp += "$-1\r\n"
+							}
+						}
+					case cmd == "SMISMEMBER":
+						// 成员 a 存在，其余不存在
+						resp = fmt.Sprintf("*%d\r\n", len(args)-2)
+						for _, m := range args[2:] {
+							if m == "a" {
+								resp += ":1\r\n"
+							} else {
+								resp += ":0\r\n"
+							}
+						}
+					case cmd == "HLEN" || cmd == "SCARD" || cmd == "LLEN" || cmd == "ZCARD" || cmd == "ZCOUNT" || cmd == "ZLEXCOUNT":
+						// key big 有 5000 个元素，其余 5 个
+						if args[1] == "big" {
+							resp = ":5000\r\n"
+						} else {
+							resp = ":5\r\n"
+						}
 					case cmd == "CLUSTER" && slotsHost != "":
 						resp = fmt.Sprintf("*1\r\n*3\r\n:0\r\n:16383\r\n*3\r\n$%d\r\n%s\r\n:%d\r\n$4\r\nn001\r\n", len(slotsHost), slotsHost, port)
 					case cmd == "CLUSTER":
