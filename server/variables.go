@@ -191,6 +191,7 @@ var esStatusCols = []string{"Name", "Engine", "Rows", "Avg_row_length", "Data_le
 
 // showTables 处理 SHOW [FULL] TABLES 和 SHOW TABLE STATUS，均可带 [FROM|IN name] [LIKE 'pattern']。
 // 默认返回空集合；name（缺省为当前库）是 mysql 类型的连接时，转发给该连接并原样返回结果；
+// 是 rw 类型时，查 information_schema 列出表（见 showRWTables）；
 // 是 es 类型的连接时，把 index 当作表返回（见 showESIndices）；是 rmongo、smongo 类型的连接时，把集合当作表返回（见 showMongoCollections）。
 func (c *conn) showTables(ctx context.Context, p *parser, full, status bool) error {
 	if err := c.require(ctx, permRead); err != nil {
@@ -227,6 +228,9 @@ func (c *conn) showTables(ctx context.Context, p *parser, full, status bool) err
 	}
 	if db != nil && db.Mongo != nil {
 		return c.showMongoCollections(ctx, db, full, status, like, hasLike)
+	}
+	if db != nil && db.Type == "rw" {
+		return c.showRWTables(ctx, db, full, status, like, hasLike)
 	}
 	if db == nil || db.SQL == nil {
 		cols := tableStatusCols
@@ -282,6 +286,71 @@ func (c *conn) showTables(ctx context.Context, p *parser, full, status bool) err
 		return newErr(1105, "HY000", "show tables on database '%s': %s", db.Name, err.Error())
 	}
 	dbRows.Close()
+	return c.writeResultSet(cols, rows)
+}
+
+// showRWTables 处理 rw 库的 SHOW [FULL] TABLES / SHOW TABLE STATUS：查 information_schema，
+// 排除系统 schema；LIKE 在网关侧按 MySQL 规则匹配。列名与 mysql 的 SHOW TABLES 一致。
+func (c *conn) showRWTables(ctx context.Context, db *app.Database, full, status bool, like string, hasLike bool) error {
+	qctx, cancel := context.WithTimeout(ctx, forwardTimeout)
+	defer cancel()
+	const q = `SELECT table_name, CASE WHEN table_type = 'VIEW' THEN 'VIEW' ELSE 'BASE TABLE' END
+FROM information_schema.tables
+WHERE table_schema NOT IN ('information_schema', 'pg_catalog', 'rw_catalog', 'rw_internal')
+ORDER BY table_name`
+	dbRows, err := db.SQL.QueryContext(qctx, q)
+	if err != nil {
+		return newErr(1105, "HY000", "show tables on database '%s': %s", db.Name, err.Error())
+	}
+	defer dbRows.Close()
+	var re *regexp.Regexp
+	if hasLike {
+		re = likeRegexp(like)
+	}
+	var names []string
+	var types []string
+	for dbRows.Next() {
+		var name, typ string
+		if err := dbRows.Scan(&name, &typ); err != nil {
+			return fmt.Errorf("scan tables of database %s: %w", db.Name, err)
+		}
+		if re != nil && !re.MatchString(name) {
+			continue
+		}
+		names = append(names, name)
+		types = append(types, typ)
+	}
+	if err := dbRows.Err(); err != nil {
+		return newErr(1105, "HY000", "show tables on database '%s': %s", db.Name, err.Error())
+	}
+	dbRows.Close()
+
+	if status {
+		rows := make([][]sql.NullString, len(names))
+		for i, name := range names {
+			row := make([]sql.NullString, len(tableStatusCols))
+			row[0] = sql.NullString{String: name, Valid: true}
+			row[1] = sql.NullString{String: "RisingWave", Valid: true}
+			rows[i] = row
+		}
+		return c.writeResultSet(tableStatusCols, rows)
+	}
+	col := "Tables_in_" + db.Name
+	if hasLike {
+		col += " (" + like + ")"
+	}
+	cols := []string{col}
+	if full {
+		cols = append(cols, "Table_type")
+	}
+	rows := make([][]sql.NullString, len(names))
+	for i, name := range names {
+		row := []sql.NullString{{String: name, Valid: true}}
+		if full {
+			row = append(row, sql.NullString{String: types[i], Valid: true})
+		}
+		rows[i] = row
+	}
 	return c.writeResultSet(cols, rows)
 }
 

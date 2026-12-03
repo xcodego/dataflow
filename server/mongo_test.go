@@ -30,7 +30,16 @@ func TestMongoIntegration(t *testing.T) {
 	if rmongo != "" {
 		extra := ""
 		if rs := os.Getenv("DATAFLOW_TEST_RMONGO_REPLSET"); rs != "" {
-			extra = ", replica_set='" + rs + "', read_preference='primaryPreferred'"
+			extra += ", replica_set='" + rs + "', read_preference='primaryPreferred'"
+		}
+		if u := os.Getenv("DATAFLOW_TEST_RMONGO_USER"); u != "" {
+			extra += ", user='" + u + "'"
+		}
+		if p := os.Getenv("DATAFLOW_TEST_RMONGO_PASSWORD"); p != "" {
+			extra += ", password='" + p + "'"
+		}
+		if from, to := os.Getenv("DATAFLOW_TEST_RMONGO_HOST_FROM"), os.Getenv("DATAFLOW_TEST_RMONGO_HOST_TO"); from != "" && to != "" {
+			extra += ", host_from='" + from + "', host_to='" + to + "'"
 		}
 		t.Run("rmongo", func(t *testing.T) { mongoScenario(t, "rmongo", rmongo, extra) })
 	}
@@ -119,6 +128,13 @@ func mongoScenario(t *testing.T, typ, addr, extra string) {
 		t.Errorf("table status: %v", status)
 	}
 	run(t, c, buf, "USE m")
+	check("show collections", [][]string{{"logs"}})
+	if got := run(t, c, buf, "USE m show collections"); got.kind != 'r' || !reflect.DeepEqual(got.rows, [][]string{{"logs"}}) {
+		t.Errorf("USE m show collections: %+v", got)
+	}
+	if got := run(t, c, buf, "show collections x"); got.kind != 0xff || got.code != 1064 {
+		t.Errorf("show collections extra: %+v", got)
+	}
 	// mongo shell 原生命令：结果为 MySQL 多列结果集，对象/数组字段为 JSON 字符串
 	hello := run(t, c, buf, "db.adminCommand({ hello: 1 })")
 	if hello.kind != 'r' || len(hello.rows) != 1 || !slices.Contains(hello.cols, "ok") {
@@ -372,6 +388,20 @@ func mongoScenario(t *testing.T, typ, addr, extra string) {
 	if got := run(t, c, buf, `db.users.updateOne({ name: "shark" }, { $set: { age: 31, city: "Osaka" } })`); got.kind != 'r' || !reflect.DeepEqual(got.rows, [][]string{{"true", "0", "1", "0"}}) {
 		t.Errorf("updateOne unchanged: %+v", got)
 	}
+	// upsert：不存在则插入（带 upsertedId）；再次 upsert 匹配已有文档时只更新，无 upsertedId 列
+	ups := run(t, c, buf, `db.users.updateOne({ name: "Alice" }, { $set: { age: 26 } }, { upsert: true })`)
+	upsCols := []string{"acknowledged", "modifiedCount", "matchedCount", "upsertedCount", "upsertedId"}
+	if ups.kind != 'r' || !reflect.DeepEqual(ups.cols, upsCols) || len(ups.rows) != 1 ||
+		ups.rows[0][0] != "true" || ups.rows[0][1] != "0" || ups.rows[0][2] != "0" || ups.rows[0][3] != "1" || ups.rows[0][4] == "NULL" || ups.rows[0][4] == "" {
+		t.Errorf("updateOne upsert insert: %+v", ups)
+	}
+	aliceID := ups.rows[0][4]
+	check("SELECT name, age FROM users WHERE name = 'Alice' LIMIT 1", [][]string{{"Alice", "26"}})
+	ups2 := run(t, c, buf, `db.users.updateOne({ name: "Alice" }, { $set: { age: 27 } }, { upsert: true })`)
+	if ups2.kind != 'r' || !reflect.DeepEqual(ups2.cols, updCols) || !reflect.DeepEqual(ups2.rows, [][]string{{"true", "1", "1", "0"}}) {
+		t.Errorf("updateOne upsert match: %+v", ups2)
+	}
+	check("SELECT name, age FROM users WHERE _id = '"+aliceID+"' LIMIT 1", [][]string{{"Alice", "27"}})
 
 	// db.<coll>.insertMany：批量写入，重复 _id 返回 1062
 	insMany := run(t, c, buf, `db.users.insertMany([
@@ -393,7 +423,7 @@ func mongoScenario(t *testing.T, typ, addr, extra string) {
 	if cnt.kind != 'r' || !reflect.DeepEqual(cnt.cols, []string{"n"}) || !reflect.DeepEqual(cnt.rows, [][]string{{"3"}}) {
 		t.Errorf("countDocuments filter: %+v", cnt)
 	}
-	check("db.users.countDocuments()", [][]string{{"4"}})
+	check("db.users.countDocuments()", [][]string{{"5"}})
 	check("db.users.countDocuments({ status: 0 })", [][]string{{"1"}})
 	check("db.nousers.countDocuments()", [][]string{{"0"}})
 
@@ -409,17 +439,59 @@ func mongoScenario(t *testing.T, typ, addr, extra string) {
 		t.Errorf("updateMany no match: %+v", got)
 	}
 
-	// db.<coll>.replaceOne：整份文档替换匹配的第一个文档
+	// db.<coll>.replaceOne：整份文档替换匹配的第一个文档；结果集与 updateOne / 直连 mongo 一致
 	rep1 := run(t, c, buf, `db.users.replaceOne({ name: "Tom" }, { name: "Tom", age: 26, city: "Tokyo" })`)
-	if rep1.kind != 0 || rep1.affected != 1 {
+	if rep1.kind != 'r' || !reflect.DeepEqual(rep1.cols, updCols) || !reflect.DeepEqual(rep1.rows, [][]string{{"true", "1", "1", "0"}}) {
 		t.Errorf("replaceOne: %+v", rep1)
 	}
 	check("SELECT name, age, city FROM users WHERE _id = 'tom' LIMIT 1", [][]string{{"Tom", "26", "Tokyo"}})
 	if got := rows("SELECT status FROM users WHERE _id = 'tom' LIMIT 1"); len(got) != 1 || got[0][0] != "NULL" {
 		t.Errorf("replaceOne dropped status: %v", got)
 	}
-	if got := run(t, c, buf, `db.users.replaceOne({ name: "nobody" }, { name: "x" })`); got.kind != 0 || got.affected != 0 {
+	if got := run(t, c, buf, `db.users.replaceOne({ name: "nobody" }, { name: "x" })`); got.kind != 'r' || !reflect.DeepEqual(got.rows, [][]string{{"true", "0", "0", "0"}}) {
 		t.Errorf("replaceOne no match: %+v", got)
+	}
+
+	// db.<coll>.deleteOne / deleteMany：必须带非空条件；返回 acknowledged、deletedCount
+	delCols := []string{"acknowledged", "deletedCount"}
+	del1 := run(t, c, buf, `db.users.deleteOne({ name: "shark" })`)
+	if del1.kind != 'r' || !reflect.DeepEqual(del1.cols, delCols) || !reflect.DeepEqual(del1.rows, [][]string{{"true", "1"}}) {
+		t.Errorf("deleteOne: %+v", del1)
+	}
+	check("db.users.countDocuments({ name: 'shark' })", [][]string{{"0"}})
+	if got := run(t, c, buf, `db.users.deleteOne({ name: "nobody" })`); got.kind != 'r' || !reflect.DeepEqual(got.rows, [][]string{{"true", "0"}}) {
+		t.Errorf("deleteOne no match: %+v", got)
+	}
+	delMany := run(t, c, buf, "db.users.deleteMany({ status: 0 })")
+	if delMany.kind != 'r' || !reflect.DeepEqual(delMany.cols, delCols) || !reflect.DeepEqual(delMany.rows, [][]string{{"true", "1"}}) {
+		t.Errorf("deleteMany: %+v", delMany)
+	}
+	check("db.users.countDocuments({ status: 0 })", [][]string{{"0"}})
+	if got := run(t, c, buf, "db.users.deleteMany({ status: 0 })"); got.kind != 'r' || !reflect.DeepEqual(got.rows, [][]string{{"true", "0"}}) {
+		t.Errorf("deleteMany no match: %+v", got)
+	}
+	for _, sql := range []string{
+		"db.users.deleteOne({})",
+		"db.users.deleteMany({})",
+		"db.users.deleteOne()",
+		"db.users.deleteMany()",
+	} {
+		if got := run(t, c, buf, sql); got.kind != 0xff || got.code != 1064 {
+			t.Errorf("%q: %+v, want 1064", sql, got)
+		}
+	}
+
+	// db.<coll>.drop：删除集合；不存在返回 false（不是 1146），与 mongo 一致
+	drop1 := run(t, c, buf, "db.users.drop()")
+	if drop1.kind != 'r' || !reflect.DeepEqual(drop1.cols, []string{"ok"}) || !reflect.DeepEqual(drop1.rows, [][]string{{"true"}}) {
+		t.Errorf("drop: %+v", drop1)
+	}
+	check("show collections", [][]string{{"logs"}})
+	if got := run(t, c, buf, "db.users.drop()"); got.kind != 'r' || !reflect.DeepEqual(got.rows, [][]string{{"false"}}) {
+		t.Errorf("drop missing: %+v", got)
+	}
+	if got := run(t, c, buf, "db.users.drop({})"); got.kind != 0xff || got.code != 1064 {
+		t.Errorf("drop with arg: %+v", got)
 	}
 }
 

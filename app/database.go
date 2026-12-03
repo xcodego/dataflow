@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/redis/go-redis/v9"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -54,6 +56,14 @@ var DBIntOptions = map[string]map[string]DBIntOption{
 		"connect_timeout":    {5, 1, 300},
 		"read_timeout":       {30, 1, 3600},
 		"write_timeout":      {30, 1, 3600},
+		"max_open_conns":     {100, 1, 1000},
+		"max_idle_conns":     {50, 0, 1000},
+		"conn_max_lifetime":  {1800, 0, 86400},
+		"conn_max_idle_time": {300, 0, 86400},
+	},
+	// rw（RisingWave）走 PostgreSQL 协议：连接池参数与 mysql 相同；单次查询超时由转发 context 控制，没有独立的读写超时选项。
+	"rw": {
+		"connect_timeout":    {5, 1, 300},
 		"max_open_conns":     {100, 1, 1000},
 		"max_idle_conns":     {50, 0, 1000},
 		"conn_max_lifetime":  {1800, 0, 86400},
@@ -252,7 +262,7 @@ func (e *ESClient) do(ctx context.Context, method, path, contentType string, bod
 
 // Database 是一个已建立的外部数据库连接。按 Type 判断该用哪个客户端字段，其余字段为 nil：
 //
-//	mysql         -> SQL
+//	mysql, rw     -> SQL（rw 为 RisingWave，PostgreSQL 协议，*sql.DB 经 pgx/stdlib）
 //	sredis, credis -> Redis（sredis 实际是 *redis.Client，credis 是 *redis.ClusterClient）
 //	es            -> ES（Elasticsearch 的 HTTP 客户端）
 //	rmongo, smongo -> Mongo（rmongo 连副本集，smongo 连分片集群的 mongos，都是 *mongo.Client）
@@ -358,6 +368,23 @@ func openDatabase(c DBConfig) (*Database, error) {
 			return nil, err
 		}
 		d.SQL = sql.OpenDB(connector)
+		d.SQL.SetMaxOpenConns(c.intOpt("max_open_conns"))
+		d.SQL.SetMaxIdleConns(c.intOpt("max_idle_conns"))
+		d.SQL.SetConnMaxLifetime(c.durOpt("conn_max_lifetime"))
+		d.SQL.SetConnMaxIdleTime(c.durOpt("conn_max_idle_time"))
+		return d, nil
+	case "rw":
+		// RisingWave 兼容 PostgreSQL 协议；sslmode=disable 与本地/内网默认部署一致。
+		cfg, err := pgx.ParseConfig(fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=disable",
+			c.Host, c.Port, c.User, c.Database))
+		if err != nil {
+			return nil, err
+		}
+		cfg.Password = c.Password
+		cfg.ConnectTimeout = c.durOpt("connect_timeout")
+		// 简单协议转发任意 SQL，避免扩展协议对非常规语句（如 WITH connector 选项）不兼容。
+		cfg.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
+		d.SQL = stdlib.OpenDB(*cfg)
 		d.SQL.SetMaxOpenConns(c.intOpt("max_open_conns"))
 		d.SQL.SetMaxIdleConns(c.intOpt("max_idle_conns"))
 		d.SQL.SetConnMaxLifetime(c.durOpt("conn_max_lifetime"))

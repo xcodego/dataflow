@@ -194,6 +194,8 @@ func TestIsGatewayStmt(t *testing.T) {
 		{"SHOW CREATE TABLE t", false},
 		{"SHOW COLUMNS FROM t", false},
 		{"SHOW FULL COLUMNS FROM t", false},
+		{"SHOW COLLECTIONS", false},
+		{"show collections", false},
 		{"SELECT @@version", true},
 		{"SELECT 1", true},
 		{"SELECT * FROM t", false},
@@ -1022,14 +1024,17 @@ func TestDBQualifiers(t *testing.T) {
 func TestRewriteDBQualifiers(t *testing.T) {
 	tests := []struct {
 		sql, schema, want string
+		pg                bool
 	}{
 		{
 			"SELECT * FROM `Qm`.`users` a JOIN qm.x b ON a.id = b.id WHERE a.name = 'qm.y' LIMIT 1",
 			"shop",
 			"SELECT * FROM `shop`.`users` a JOIN `shop`.x b ON a.id = b.id WHERE a.name = 'qm.y' LIMIT 1",
+			false,
 		},
-		{"SELECT * FROM qm.t LIMIT 1", "a`b", "SELECT * FROM `a``b`.t LIMIT 1"},
-		{"SELECT * FROM t LIMIT 1", "shop", "SELECT * FROM t LIMIT 1"},
+		{"SELECT * FROM qm.t LIMIT 1", "a`b", "SELECT * FROM `a``b`.t LIMIT 1", false},
+		{"SELECT * FROM t LIMIT 1", "shop", "SELECT * FROM t LIMIT 1", false},
+		{"SELECT * FROM qm.t LIMIT 1", `a"b`, `SELECT * FROM "a""b".t LIMIT 1`, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.sql, func(t *testing.T) {
@@ -1037,7 +1042,7 @@ func TestRewriteDBQualifiers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := rewriteDBQualifiers(tt.sql, spans, dbQualifiers(toks), tt.schema)
+			got := rewriteDBQualifiers(tt.sql, spans, dbQualifiers(toks), tt.schema, tt.pg)
 			if got != tt.want {
 				t.Errorf("rewrite = %q, want %q", got, tt.want)
 			}

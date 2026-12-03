@@ -26,6 +26,7 @@ type mongoShell struct {
 	limit  *int64
 	skip   *int64
 	sort   bson.D
+	upsert bool // updateOne / updateMany 的 options.upsert
 }
 
 // forwardMongoShell 执行 mongo shell 语句。结果转为 MySQL 结果集：文档顶层字段为列，
@@ -51,6 +52,12 @@ func (c *conn) forwardMongoShell(ctx context.Context, db *app.Database, st *mong
 		return c.mongoShellInsertOne(ctx, db, st)
 	case "insertMany":
 		return c.mongoShellInsertMany(ctx, db, st)
+	case "deleteOne":
+		return c.mongoShellDeleteOne(ctx, db, st, false)
+	case "deleteMany":
+		return c.mongoShellDeleteOne(ctx, db, st, true)
+	case "drop":
+		return c.mongoShellDrop(ctx, db, st)
 	default:
 		return newErr(1105, "HY000", "mongo shell method 'db.%s.%s' is not supported", st.coll, st.method)
 	}
@@ -103,24 +110,26 @@ func (c *conn) mongoShellCountDocuments(ctx context.Context, db *app.Database, s
 	}})
 }
 
-// mongoShellUpdateOne 执行 db.coll.updateOne / updateMany(filter, update)，需要 WRITE。
-// 返回一行结果集，列为 acknowledged、modifiedCount、matchedCount、upsertedCount，与直连 mongo 的结果一致：
-// 无匹配时 matchedCount 为 0；匹配但值未变化时 matchedCount 为 1、modifiedCount 为 0。不支持 options 与链式调用。
-// 多文档不是原子的：遇到错误时之前的文档可能已更新。
+// mongoShellUpdateOne 执行 db.coll.updateOne / updateMany(filter, update[, options])，需要 WRITE。
+// 返回一行结果集，列为 acknowledged、modifiedCount、matchedCount、upsertedCount；仅当实际 upsert 插入时才多一列 upsertedId（新文档 _id），
+// 未插入时没有该字段（不是 NULL），与直连 mongo 一致。无匹配时 matchedCount 为 0；匹配但值未变化时 matchedCount 为 1、modifiedCount 为 0。
+// options 目前仅支持 upsert；不支持链式调用。多文档不是原子的：遇到错误时之前的文档可能已更新。
 func (c *conn) mongoShellUpdateOne(ctx context.Context, db *app.Database, st *mongoShell, many bool) error {
 	if err := c.require(ctx, permWrite); err != nil {
 		return err
 	}
 	qctx, cancel := context.WithTimeout(ctx, forwardTimeout)
 	defer cancel()
-	// parseMongoShell 已保证 args 为 filter、update 两个文档
+	// parseMongoShell 已保证 args 为 filter、update 两个文档，以及可选的 options
 	coll := db.Mongo.Database(db.Schema).Collection(st.coll)
 	var res *mongo.UpdateResult
 	var err error
 	if many {
-		res, err = coll.UpdateMany(qctx, st.args[0], st.args[1])
+		opts := options.UpdateMany().SetUpsert(st.upsert)
+		res, err = coll.UpdateMany(qctx, st.args[0], st.args[1], opts)
 	} else {
-		res, err = coll.UpdateOne(qctx, st.args[0], st.args[1])
+		opts := options.UpdateOne().SetUpsert(st.upsert)
+		res, err = coll.UpdateOne(qctx, st.args[0], st.args[1], opts)
 	}
 	if err != nil {
 		if mongo.IsDuplicateKeyError(err) {
@@ -128,16 +137,12 @@ func (c *conn) mongoShellUpdateOne(ctx context.Context, db *app.Database, st *mo
 		}
 		return mongoErr(db, err)
 	}
-	return c.writeResultSet([]string{"acknowledged", "modifiedCount", "matchedCount", "upsertedCount"}, [][]sql.NullString{{
-		{String: "true", Valid: true},
-		{String: strconv.FormatInt(res.ModifiedCount, 10), Valid: true},
-		{String: strconv.FormatInt(res.MatchedCount, 10), Valid: true},
-		{String: strconv.FormatInt(res.UpsertedCount, 10), Valid: true},
-	}})
+	return c.writeMongoUpdateResult(res)
 }
 
 // mongoShellReplaceOne 执行 db.coll.replaceOne(filter, replacement)，需要 WRITE。
-// 用整份文档替换匹配的第一个文档（不是 $set 局部更新）；返回影响行数为实际被修改的文档数。
+// 用整份文档替换匹配的第一个文档（不是 $set 局部更新）。返回一行结果集，字段与 updateOne 相同：
+// acknowledged、modifiedCount、matchedCount、upsertedCount；仅当实际 upsert 插入时才多一列 upsertedId。
 // 不支持 options（如 upsert）与链式调用。
 func (c *conn) mongoShellReplaceOne(ctx context.Context, db *app.Database, st *mongoShell) error {
 	if err := c.require(ctx, permWrite); err != nil {
@@ -153,7 +158,85 @@ func (c *conn) mongoShellReplaceOne(ctx context.Context, db *app.Database, st *m
 		}
 		return mongoErr(db, err)
 	}
-	return c.writeOK(uint64(res.ModifiedCount))
+	return c.writeMongoUpdateResult(res)
+}
+
+// writeMongoUpdateResult 把 UpdateResult 写成与直连 mongo 一致的一行结果集：
+// acknowledged、modifiedCount、matchedCount、upsertedCount；仅当 UpsertedID 非空时附加 upsertedId。
+func (c *conn) writeMongoUpdateResult(res *mongo.UpdateResult) error {
+	ack := "false"
+	if res.Acknowledged {
+		ack = "true"
+	}
+	cols := []string{"acknowledged", "modifiedCount", "matchedCount", "upsertedCount"}
+	row := []sql.NullString{
+		{String: ack, Valid: true},
+		{String: strconv.FormatInt(res.ModifiedCount, 10), Valid: true},
+		{String: strconv.FormatInt(res.MatchedCount, 10), Valid: true},
+		{String: strconv.FormatInt(res.UpsertedCount, 10), Valid: true},
+	}
+	if res.UpsertedID != nil {
+		cols = append(cols, "upsertedId")
+		row = append(row, esCell(mongoNorm(res.UpsertedID)))
+	}
+	return c.writeResultSet(cols, [][]sql.NullString{row})
+}
+
+// mongoShellDrop 执行 db.coll.drop()，需要 ADMIN。删除整个集合；集合不存在时返回 false（不是 1146），与 mongo 一致。
+// 返回一行一列 ok（true/false）。不支持参数与链式调用。
+func (c *conn) mongoShellDrop(ctx context.Context, db *app.Database, st *mongoShell) error {
+	if err := c.require(ctx, permAdmin); err != nil {
+		return err
+	}
+	qctx, cancel := context.WithTimeout(ctx, forwardTimeout)
+	defer cancel()
+	names, err := db.Mongo.Database(db.Schema).ListCollectionNames(qctx, bson.D{{Key: "name", Value: st.coll}})
+	if err != nil {
+		return mongoErr(db, err)
+	}
+	ok := "false"
+	if len(names) > 0 {
+		if err := db.Mongo.Database(db.Schema).Collection(st.coll).Drop(qctx); err != nil {
+			return mongoErr(db, err)
+		}
+		ok = "true"
+	}
+	return c.writeResultSet([]string{"ok"}, [][]sql.NullString{{{String: ok, Valid: true}}})
+}
+
+// mongoShellDeleteOne 执行 db.coll.deleteOne / deleteMany(filter)，需要 WRITE。
+// 返回一行结果集，列为 acknowledged、deletedCount，与直连 mongo 一致。无匹配时 deletedCount 为 0。
+// filter 必须非空（解析阶段已校验），避免误清空集合。不支持 options 与链式调用。
+// deleteMany 多文档不是原子的：遇到错误时之前的文档可能已删除。
+func (c *conn) mongoShellDeleteOne(ctx context.Context, db *app.Database, st *mongoShell, many bool) error {
+	if err := c.require(ctx, permWrite); err != nil {
+		return err
+	}
+	qctx, cancel := context.WithTimeout(ctx, forwardTimeout)
+	defer cancel()
+	// parseMongoShell 已保证 args 为一个非空 filter 文档
+	coll := db.Mongo.Database(db.Schema).Collection(st.coll)
+	var res *mongo.DeleteResult
+	var err error
+	if many {
+		res, err = coll.DeleteMany(qctx, st.args[0])
+	} else {
+		res, err = coll.DeleteOne(qctx, st.args[0])
+	}
+	if err != nil {
+		return mongoErr(db, err)
+	}
+	ack := "false"
+	if res.Acknowledged {
+		ack = "true"
+	}
+	return c.writeResultSet(
+		[]string{"acknowledged", "deletedCount"},
+		[][]sql.NullString{{
+			{String: ack, Valid: true},
+			{String: strconv.FormatInt(res.DeletedCount, 10), Valid: true},
+		}},
+	)
 }
 
 // mongoShellInsertOne 执行 db.coll.insertOne(doc)，需要 WRITE。集合不存在时自动创建，与 mongo 一致。
@@ -459,19 +542,60 @@ func parseMongoShell(toks []token) (st *mongoShell, ok bool, err error) {
 		if chained {
 			return nil, true, newErr(1105, "HY000", "chain after 'db.%s.countDocuments' is not supported", st.coll)
 		}
-	case "updateOne", "updateMany", "replaceOne":
-		if len(args) != 2 {
-			return nil, true, newErr(1064, "42000", "%s takes 2 arguments", st.method)
+	case "updateOne", "updateMany":
+		if len(args) < 2 || len(args) > 3 {
+			return nil, true, newErr(1064, "42000", "%s takes 2 or 3 arguments", st.method)
 		}
 		if _, ok := args[0].(bson.D); !ok {
 			return nil, true, newErr(1064, "42000", "%s filter must be a document", st.method)
 		}
-		arg2 := "update"
-		if st.method == "replaceOne" {
-			arg2 = "replacement"
+		if _, ok := args[1].(bson.D); !ok {
+			return nil, true, newErr(1064, "42000", "%s update must be a document", st.method)
+		}
+		if len(args) == 3 {
+			opts, ok := args[2].(bson.D)
+			if !ok {
+				return nil, true, newErr(1064, "42000", "%s options must be a document", st.method)
+			}
+			for _, e := range opts {
+				switch e.Key {
+				case "upsert":
+					b, ok := e.Value.(bool)
+					if !ok {
+						return nil, true, newErr(1064, "42000", "upsert must be a boolean")
+					}
+					st.upsert = b
+				default:
+					return nil, true, newErr(1105, "HY000", "%s option '%s' is not supported", st.method, e.Key)
+				}
+			}
+		}
+		if chained {
+			return nil, true, newErr(1105, "HY000", "chain after 'db.%s.%s' is not supported", st.coll, st.method)
+		}
+	case "replaceOne":
+		if len(args) != 2 {
+			return nil, true, newErr(1064, "42000", "replaceOne takes 2 arguments")
+		}
+		if _, ok := args[0].(bson.D); !ok {
+			return nil, true, newErr(1064, "42000", "replaceOne filter must be a document")
 		}
 		if _, ok := args[1].(bson.D); !ok {
-			return nil, true, newErr(1064, "42000", "%s %s must be a document", st.method, arg2)
+			return nil, true, newErr(1064, "42000", "replaceOne replacement must be a document")
+		}
+		if chained {
+			return nil, true, newErr(1105, "HY000", "chain after 'db.%s.replaceOne' is not supported", st.coll)
+		}
+	case "deleteOne", "deleteMany":
+		if len(args) != 1 {
+			return nil, true, newErr(1064, "42000", "%s takes 1 argument", st.method)
+		}
+		filter, ok := args[0].(bson.D)
+		if !ok {
+			return nil, true, newErr(1064, "42000", "%s filter must be a document", st.method)
+		}
+		if len(filter) == 0 {
+			return nil, true, newErr(1064, "42000", "%s filter must not be empty", st.method)
 		}
 		if chained {
 			return nil, true, newErr(1105, "HY000", "chain after 'db.%s.%s' is not supported", st.coll, st.method)
@@ -504,6 +628,13 @@ func parseMongoShell(toks []token) (st *mongoShell, ok bool, err error) {
 		}
 		if chained {
 			return nil, true, newErr(1105, "HY000", "chain after 'db.%s.insertMany' is not supported", st.coll)
+		}
+	case "drop":
+		if len(args) != 0 {
+			return nil, true, newErr(1064, "42000", "drop takes no arguments")
+		}
+		if chained {
+			return nil, true, newErr(1105, "HY000", "chain after 'db.%s.drop' is not supported", st.coll)
 		}
 	default:
 		return nil, true, newErr(1105, "HY000", "mongo shell method 'db.%s.%s' is not supported", st.coll, st.method)

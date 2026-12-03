@@ -65,10 +65,16 @@ func distinctDBs(toks []token, idx []int) []token {
 	return out
 }
 
-// rewriteDBQualifiers 把 idx 指向的库名限定替换为 schema（反引号引用），其余文本保持不变。
+// rewriteDBQualifiers 把 idx 指向的库名限定替换为 schema，其余文本保持不变。
+// pgQuote 为 false 时用 MySQL 反引号，为 true 时用 PostgreSQL 双引号（rw）。
 // spans 是 text 的 token 位置，idx 按升序。
-func rewriteDBQualifiers(text string, spans []tokenSpan, idx []int, schema string) string {
-	quoted := "`" + strings.ReplaceAll(schema, "`", "``") + "`"
+func rewriteDBQualifiers(text string, spans []tokenSpan, idx []int, schema string, pgQuote bool) string {
+	var quoted string
+	if pgQuote {
+		quoted = `"` + strings.ReplaceAll(schema, `"`, `""`) + `"`
+	} else {
+		quoted = "`" + strings.ReplaceAll(schema, "`", "``") + "`"
+	}
 	var b strings.Builder
 	last := 0
 	for _, i := range idx {

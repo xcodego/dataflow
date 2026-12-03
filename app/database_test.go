@@ -21,6 +21,8 @@ func TestCreateSQL(t *testing.T) {
 	}{
 		{"full", DBConfig{Name: "db", Type: "mysql", Host: "127.0.0.1", Port: 3306, User: "root", Password: "123456", Database: "shop"},
 			"CREATE DATABASE `db` WITH (type = 'mysql', host = '127.0.0.1', port = 3306, user = 'root', password = '', database = 'shop')"},
+		{"rw", DBConfig{Name: "rw", Type: "rw", Host: "127.0.0.1", Port: 4566, User: "root", Password: "p", Database: "dev"},
+			"CREATE DATABASE `rw` WITH (type = 'rw', host = '127.0.0.1', port = 4566, user = 'root', password = '', database = 'dev')"},
 		{"no password", DBConfig{Name: "db", Type: "mysql", Host: "h", Port: 1, User: "u", Database: "d"},
 			"CREATE DATABASE `db` WITH (type = 'mysql', host = 'h', port = 1, user = 'u', password = '', database = 'd')"},
 		{"redis no user", DBConfig{Name: "r", Type: "sredis", Host: "h", Port: 6379, Password: "p", Database: "2"},
@@ -74,6 +76,16 @@ func TestOpenDatabaseOptions(t *testing.T) {
 	defer m.Close()
 	if got := m.SQL.Stats().MaxOpenConnections; got != 7 {
 		t.Errorf("mysql max_open_conns = %d, want 7", got)
+	}
+
+	rw, err := openDatabase(DBConfig{Name: "rw", Type: "rw", Host: "127.0.0.1", Port: 4566, User: "root", Database: "dev",
+		Options: map[string]string{"max_open_conns": "9"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rw.Close()
+	if rw.SQL == nil || rw.Schema != "dev" || rw.SQL.Stats().MaxOpenConnections != 9 {
+		t.Errorf("rw: fields=%+v max_open=%d", rw, rw.SQL.Stats().MaxOpenConnections)
 	}
 
 	r, err := openDatabase(DBConfig{Name: "r", Type: "sredis", Host: "127.0.0.1", Port: 6379,

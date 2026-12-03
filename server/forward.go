@@ -14,6 +14,7 @@ import (
 	"dataflow/app"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 )
@@ -73,7 +74,8 @@ func (c *conn) forward(ctx context.Context, text string, toks []token, lexErr er
 			if err != nil {
 				return err
 			}
-			text = rewriteDBQualifiers(text, spans, qual, db.Schema)
+			// mysql 用反引号；rw（PostgreSQL）用双引号
+			text = rewriteDBQualifiers(text, spans, qual, db.Schema, db.Type == "rw")
 		}
 	}
 	return c.forwardTo(ctx, db, text, toks, lexErr)
@@ -84,7 +86,7 @@ func (c *conn) forward(ctx context.Context, text string, toks []token, lexErr er
 //   - redis：语句全部是原生命令（SQL 关键字开头的语句被拒绝）；
 //   - rmongo / smongo：db.<...> 形式的 shell 语句是原生语句，其余是 SQL，转为 mongo 查询；
 //   - es：没有原生语句，SQL 转为 _search 等请求；
-//   - mysql：SQL 即原生语句，检查后原样转发。
+//   - mysql / rw：SQL 即原生语句，检查后原样转发（rw 为 PostgreSQL 语法，不做翻译）。
 //
 // toks 非空且已去掉结尾的 ;，lexErr 是 SQL 词法分析的错误；redis 不使用 SQL 词法，所以只在其它类型时返回。
 func (c *conn) forwardTo(ctx context.Context, db *app.Database, text string, toks []token, lexErr error) error {
@@ -149,8 +151,9 @@ var sqlStmts = map[string]sqlStmt{
 	"TRUNCATE": {permAdmin, false},
 }
 
-// forwardSQL 检查后把语句转发给 MySQL 类型的外部库。
-// 语法只做本地预检（单条语句、语句类型、括号配对），其余由 MySQL 服务端判断，错误码原样返回。
+// forwardSQL 检查后把语句转发给 mysql / rw 类型的外部库。
+// 语法只做本地预检（单条语句、语句类型、括号配对），其余由远端服务端判断。
+// mysql 错误码与 SQLSTATE 原样返回；rw（PostgreSQL）用远端 SQLSTATE，错误号统一为 1105。
 func (c *conn) forwardSQL(ctx context.Context, db *app.Database, text string, toks []token) error {
 	stmt, err := checkSQL(toks)
 	if err != nil {
@@ -162,7 +165,7 @@ func (c *conn) forwardSQL(ctx context.Context, db *app.Database, text string, to
 	if err := checkSQLRules(text, toks); err != nil {
 		return err
 	}
-	// 注释在网关侧已被忽略，发送前去掉：MySQL 不认识 // 注释，去掉后各种注释写法发给 MySQL 的语句一致，
+	// 注释在网关侧已被忽略，发送前去掉：MySQL / PostgreSQL 都不认识 // 注释，去掉后各种注释写法发给远端的语句一致，
 	// 也不会执行 /*! ... */ 中的内容（网关没有把它当作 SQL 检查过）
 	text, err = stripComments(text)
 	if err != nil {
@@ -738,7 +741,7 @@ func redisEscape(ch byte) byte {
 	return ch
 }
 
-// forwardErr 把外部库的错误转为客户端错误。MySQL 类型保留原始错误码与 SQLSTATE，便于客户端按原样处理。
+// forwardErr 把外部库的错误转为客户端错误。MySQL 类型保留原始错误码与 SQLSTATE；PostgreSQL / RisingWave 保留 SQLSTATE，错误号为 1105。
 func forwardErr(err error) error {
 	var me *mysql.MySQLError
 	if errors.As(err, &me) {
@@ -747,6 +750,14 @@ func forwardErr(err error) error {
 			state = "HY000"
 		}
 		return newErr(me.Number, state, "%s", me.Message)
+	}
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) {
+		state := pe.Code
+		if state == "" {
+			state = "HY000"
+		}
+		return newErr(1105, state, "%s", pe.Message)
 	}
 	return newErr(1105, "HY000", "%s", err.Error())
 }

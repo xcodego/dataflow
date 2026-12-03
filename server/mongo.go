@@ -24,9 +24,11 @@ import (
 //	db.adminCommand({ ... }) / db.runCommand({ ... })（mongo shell 原生命令，见 forwardMongoShell）
 //	db.<collection>.find(...) / findOne(...)（可链式 .sort/.skip/.limit，见 forwardMongoShell）
 //	db.<collection>.countDocuments([filter])（见 forwardMongoShell）
-//	db.<collection>.updateOne / updateMany(filter, update)（见 forwardMongoShell）
+//	db.<collection>.updateOne / updateMany(filter, update[, { upsert }])（见 forwardMongoShell）
 //	db.<collection>.replaceOne(filter, replacement)（见 forwardMongoShell）
 //	db.<collection>.insertOne(...) / insertMany([...])（见 forwardMongoShell）
+//	db.<collection>.deleteOne / deleteMany(filter)（见 forwardMongoShell；filter 必须非空）
+//	db.<collection>.drop()（见 forwardMongoShell）
 //	SELECT ... FROM [db.]collection ...（转为 find 或 aggregate，见 selectMongo）
 //	INSERT [INTO] [db.]collection (col, ...) VALUES (...)[, (...)]（用 insertMany 写入，见 insertMongo）
 //	UPDATE [db.]collection SET col = v[, ...] WHERE cond（用 updateMany 更新，见 updateMongo）
@@ -35,6 +37,7 @@ import (
 //	SHOW CREATE TABLE [db.]collection
 //	SHOW [FULL] COLUMNS|FIELDS FROM|IN [db.]collection [FROM|IN db] [LIKE 'pattern']
 //	SHOW INDEX|INDEXES|KEYS FROM|IN [db.]collection [FROM|IN db]
+//	show collections（mongo shell 助手，列出当前库集合，见 showMongoCollections）
 //
 // 其余返回 errMongoForward。text 为语句原文，toks 为其词法分析结果，非空且已去掉结尾的 ;。
 // SQL 转换路径与 shell 原生命令互不影响：以 db. 开头的走 shell，其余仍按 SQL 关键字分发。
@@ -69,6 +72,17 @@ func (c *conn) forwardMongo(ctx context.Context, db *app.Database, text string, 
 	}
 	if !p.kw("SHOW") {
 		return errMongoForward(db)
+	}
+
+	// show collections：mongo shell 助手，列出当前库集合（不含 system.），结果同 SHOW TABLES
+	if p.kw("COLLECTIONS") {
+		if !p.done() {
+			return syntaxErr(p.peek().text)
+		}
+		if err := c.require(ctx, permRead); err != nil {
+			return err
+		}
+		return c.showMongoCollections(ctx, db, false, false, "", false)
 	}
 
 	if p.kw("CREATE") {
@@ -201,7 +215,8 @@ func (c *conn) forwardMongo(ctx context.Context, db *app.Database, text string, 
 }
 
 // errMongoForward 是转发给 mongo 库时的错误：目前只支持 shell 原生命令（db.adminCommand / db.runCommand /
-// db.coll.find / findOne / countDocuments / updateOne / updateMany / replaceOne）、SELECT、INSERT、UPDATE、DELETE、DROP TABLE 与 SHOW（见 forwardMongo），其余语句还没有转发。
+// db.coll.find / findOne / countDocuments / updateOne / updateMany / replaceOne / insertOne / insertMany / deleteOne / deleteMany / drop、
+// show collections）、SELECT、INSERT、UPDATE、DELETE、DROP TABLE 与 SHOW（见 forwardMongo），其余语句还没有转发。
 func errMongoForward(db *app.Database) error {
 	return newErr(1105, "HY000", "forwarding statements to mongodb database '%s' is not supported yet", db.Name)
 }

@@ -24,6 +24,7 @@ var dbTypes = map[string]struct {
 	optional []string
 }{
 	"mysql":  {3306, []string{"host", "user", "database"}, []string{"port", "password"}},
+	"rw":     {4566, []string{"host", "user", "database"}, []string{"port", "password"}}, // RisingWave，PostgreSQL 协议
 	"sredis": {6379, []string{"host"}, []string{"port", "user", "password", "database"}},
 	"credis": {6379, []string{"host"}, []string{"port", "user", "password", "host_from", "host_to"}},
 	"es":     {9200, []string{"host"}, []string{"port", "user", "password", "scheme"}},
@@ -92,7 +93,7 @@ func (c *conn) createDatabase(ctx context.Context, p *parser) error {
 	}
 	spec, ok := dbTypes[cfg.Type]
 	if !ok {
-		return newErr(1105, "HY000", "unsupported database type '%s', supported: mysql, sredis, credis, es, rmongo, smongo", opts["type"])
+		return newErr(1105, "HY000", "unsupported database type '%s', supported: mysql, rw, sredis, credis, es, rmongo, smongo", opts["type"])
 	}
 	cfg.Port = spec.port
 	intOpts := app.DBIntOptions[cfg.Type]
