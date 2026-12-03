@@ -24,6 +24,10 @@ func TestTokenize(t *testing.T) {
 	}{
 		{"var and string", "SET @@global.x = 'a''b\\n'", []token{{'w', "SET"}, {'v', "@@global.x"}, {'y', "="}, {'s', "a'b\n"}}, false},
 		{"comments", "/* hi */ SELECT 1 -- tail", []token{{'w', "SELECT"}, {'n', "1"}}, false},
+		{"dash comment crlf", "SELECT 1 --\r\n# x\r\n", []token{{'w', "SELECT"}, {'n', "1"}}, false},
+		{"slash comment", "SELECT 1 // x\n/ 2", []token{{'w', "SELECT"}, {'n', "1"}, {'y', "/"}, {'n', "2"}}, false},
+		{"slash in string", "SELECT '//x'", []token{{'w', "SELECT"}, {'s', "//x"}}, false},
+		{"dash without space is not comment", "SELECT 1 --1", []token{{'w', "SELECT"}, {'n', "1"}, {'y', "-"}, {'y', "-"}, {'n', "1"}}, false},
 		{"quoted ident", "USE `a``b`", []token{{'w', "USE"}, {'i', "a`b"}}, false},
 		{"account", "'root'@'%'", []token{{'s', "root"}, {'v', "@"}, {'s', "%"}}, false},
 		{"assign op", "a:=1", []token{{'w', "a"}, {'y', ":="}, {'n', "1"}}, false},
@@ -61,10 +65,11 @@ func TestLenenc(t *testing.T) {
 
 // reply 是对服务端响应包的简单解码结果。
 type reply struct {
-	kind byte // 0 OK, 0xff ERR, 'r' 结果集
-	code uint16
-	cols []string
-	rows [][]string
+	kind     byte // 0 OK, 0xff ERR, 'r' 结果集
+	code     uint16
+	affected uint64 // OK 包的影响行数
+	cols     []string
+	rows     [][]string
 }
 
 func newTestConn(t *testing.T) (*conn, *bytes.Buffer) {
@@ -122,20 +127,25 @@ func run(t *testing.T, c *conn, buf *bytes.Buffer, sql string) reply {
 	}
 	switch pkts[0][0] {
 	case 0x00:
-		return reply{kind: 0}
+		// 影响行数是 lenenc 整数，测试中的行数都小于 251，只取第一个字节
+		return reply{kind: 0, affected: uint64(pkts[0][1])}
 	case 0xff:
 		return reply{kind: 0xff, code: uint16(pkts[0][1]) | uint16(pkts[0][2])<<8}
 	}
-	ncols := int(pkts[0][0])
+	// 列数是 lenenc：零列结果集用 0xfc 0x00 0x00，避免与 OK 包的 0x00 冲突
+	ncols, _, ok := readLenencInt(pkts[0])
+	if !ok {
+		t.Fatalf("query %q: bad column count packet %v", sql, pkts[0])
+	}
 	r := reply{kind: 'r'}
-	for _, p := range pkts[1 : 1+ncols] {
+	for _, p := range pkts[1 : 1+int(ncols)] {
 		var name []byte
 		for i := 0; i < 5; i++ {
 			name, p, _ = readLenenc(p)
 		}
 		r.cols = append(r.cols, string(name))
 	}
-	for _, p := range pkts[2+ncols : len(pkts)-1] {
+	for _, p := range pkts[2+int(ncols) : len(pkts)-1] {
 		var row []string
 		for len(p) > 0 {
 			if p[0] == 0xfb {

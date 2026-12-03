@@ -21,7 +21,7 @@ import (
 var showIndexCols = []string{"Table", "Non_unique", "Key_name", "Seq_in_index", "Column_name", "Collation",
 	"Cardinality", "Sub_part", "Packed", "Null", "Index_type", "Comment", "Index_comment", "Visible", "Expression"}
 
-// esIndexName 读取 [db.]index，库名限定只用于选择库，这里只取最后的 index 名。
+// esIndexName 读取 [db.]index，库名限定已在转发前检查过（只能是当前库），这里只取最后的 index 名。
 func esIndexName(p *parser) (string, error) {
 	t := p.next()
 	if !isIdentToken(t) || t.text == "" {
@@ -38,6 +38,12 @@ func esIndexName(p *parser) (string, error) {
 // forwardES 处理转发给 es 库的语句。目前支持：
 //
 //	SELECT ... FROM [db.]index ...（转为 _search 请求，见 selectES）
+//	INSERT [INTO] [db.]index (col, ...) VALUES (...)[, (...)]（经 _bulk 写入，见 insertES）
+//	UPDATE [db.]index SET col = v[, ...] WHERE cond（经 _update_by_query 更新，见 updateES）
+//	DELETE FROM [db.]index WHERE cond（经 _delete_by_query 删除，见 deleteES）
+//	DROP TABLE [IF EXISTS] [db.]index（删除 index，见 dropES）
+//	CREATE TABLE [IF NOT EXISTS] [db.]index (...）（创建 index 与 mapping，见 createTableES）
+//	ALTER TABLE [db.]index ADD [COLUMN] ...（更新 mapping，见 alterTableES）
 //	SHOW CREATE TABLE [db.]index
 //	SHOW [FULL] COLUMNS|FIELDS FROM|IN [db.]index [FROM|IN db] [LIKE 'pattern']
 //	SHOW INDEX|INDEXES|KEYS FROM|IN [db.]index [FROM|IN db]（空结果集）
@@ -53,6 +59,24 @@ func (c *conn) forwardES(ctx context.Context, db *app.Database, text string, tok
 		}
 		p.src, p.spans = text, spans
 		return c.selectES(ctx, db, p)
+	}
+	if p.kw("INSERT") {
+		return c.insertES(ctx, db, p)
+	}
+	if p.kw("UPDATE") {
+		return c.updateES(ctx, db, p)
+	}
+	if p.kw("DELETE") {
+		return c.deleteES(ctx, db, p)
+	}
+	if p.kw("DROP") {
+		return c.dropES(ctx, db, p)
+	}
+	if p.kw("CREATE") {
+		return c.createTableES(ctx, db, p)
+	}
+	if p.kw("ALTER") {
+		return c.alterTableES(ctx, db, p)
 	}
 	if !p.kw("SHOW") {
 		return errESForward(db)
@@ -112,7 +136,7 @@ func (c *conn) forwardES(ctx context.Context, db *app.Database, text string, tok
 	if err != nil {
 		return err
 	}
-	// FROM db 只能是当前 es 库本身；语句已按库名限定或 USE 选中的库路由到这里
+	// FROM db 只能是当前 es 库本身；语句已按 USE 选中的库路由到这里
 	if p.kw("FROM", "IN") {
 		t := p.next()
 		if !isIdentToken(t) || t.text == "" {

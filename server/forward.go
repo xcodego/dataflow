@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,11 +21,10 @@ import (
 // forwardTimeout 是转发单条语句的超时时间，包括执行与取回全部结果。
 const forwardTimeout = 30 * time.Second
 
-// useRawRe 匹配 USE name 语句：name 为裸标识符或反引号标识符，其后的部分是转发的语句。
-var useRawRe = regexp.MustCompile("(?is)^\\s*USE\\s+(`(?:[^`]|``)+`|\\w+)\\s+(.*)$")
-
-// forwardOnce 处理 USE name 语句：语句只作用于这一条，固定转发给 name 指定的外部库，不改变会话的当前库。
-// 不解析、不改写表名中的库名限定，语句文本原样发出；语法预检、权限与拦截规则与 forward 相同。
+// forwardOnce 处理 USE name <语句>（语句处理流程第一步）：取得 name 指定的库及其类型，语句只作用于这一条，
+// 固定转发给该库，不改变会话的当前库。网关不处理指定了库的语句，库的 CREATE / DROP / SHOW CREATE 属于网关，
+// 与 USE name 连用是非法语句。不解析、不改写表名中的库名限定，语句文本原样发出。
+// ident 是 name 的原文（裸标识符或反引号标识符），text 是其后的语句原文（可以带注释）。
 func (c *conn) forwardOnce(ctx context.Context, ident, text string) error {
 	name := ident
 	if strings.HasPrefix(ident, "`") {
@@ -36,70 +34,93 @@ func (c *conn) forwardOnce(ctx context.Context, ident, text string) error {
 	if db == nil {
 		return newErr(1049, "42000", "Unknown database '%s'", name)
 	}
-	if db.Redis != nil {
-		return c.forwardRedis(ctx, db, text)
-	}
-	toks, err := tokenize(text)
-	if err != nil {
-		return err
-	}
+	toks, lexErr := tokenize(text)
 	for len(toks) > 0 && toks[len(toks)-1].kind == 'y' && toks[len(toks)-1].text == ";" {
 		toks = toks[:len(toks)-1]
 	}
-	if len(toks) == 0 {
+	// redis 不使用 SQL 词法，词法错误交给 forwardTo 按类型处理；其余类型下空语句在这里拒绝
+	if lexErr == nil && len(toks) == 0 && db.Redis == nil {
 		return newErr(1065, "42000", "Query was empty")
 	}
-	if db.ES != nil {
-		return c.forwardES(ctx, db, text, toks)
+	if lexErr == nil && isDatabaseStmt(toks) {
+		return newErr(1064, "42000", "statement '%s' cannot follow USE: database statements are handled by the gateway", toks[0].text)
 	}
-	return c.forwardSQL(ctx, db, text, toks)
+	return c.forwardTo(ctx, db, text, toks, lexErr)
 }
 
-// forward 把语句转发给外部库，按目标类型做语法预检后执行。
-// SQL 语句中带库名的表（如 `db`.`t`）转发给该库，忽略 USE 选中的库；否则转发给 USE 选中的库。
-// 库名限定会改写为外部库的真实库名（databases 表中的 database），网关库名与真实库名可以不同。
-// lexErr 是 SQL 词法分析的错误；redis 不使用 SQL 词法，所以只在 mysql 类型时返回。
+// forward 转发没有 USE name 前缀的非网关语句（语句处理流程第二步）：目标是会话的当前库（USE name），
+// 没有选库返回 1046，库不存在返回 1049。语句中的库名限定只能是当前库，转发前改写为外部库的真实库名
+// （databases 表中的 database），网关库名与真实库名可以不同。
+// lexErr 是 SQL 词法分析的错误，toks 已去掉结尾的 ;。
 func (c *conn) forward(ctx context.Context, text string, toks []token, lexErr error) error {
-	name := c.db
-	var qual []int // 语句中库名限定的 token 下标
+	if c.db == "" {
+		return newErr(1046, "3D000", "No database selected")
+	}
+	db := app.GetDatabase(strings.ToLower(c.db))
+	if db == nil {
+		return newErr(1049, "42000", "Unknown database '%s'", c.db)
+	}
 	if lexErr == nil && isSQLStmt(toks) {
-		qual = dbQualifiers(toks)
-		dbs := distinctDBs(toks, qual)
-		switch {
-		case len(dbs) > 1:
-			return newErr(1105, "HY000", "cross-database statement is not supported: '%s' and '%s'", dbs[0].text, dbs[1].text)
-		case len(dbs) == 1:
-			name = dbs[0].text
+		qual := dbQualifiers(toks)
+		for _, t := range distinctDBs(toks, qual) {
+			if !strings.EqualFold(t.text, c.db) {
+				return newErr(1105, "HY000", "cross-database statement is not supported: '%s' is not the current database '%s'", t.text, c.db)
+			}
+		}
+		if len(qual) > 0 && db.Schema != "" && db.SQL != nil {
+			// 词法分析在 query 中已成功，这里对同一文本重新分析只为取得位置，不会失败
+			_, spans, err := tokenizeSpans(text)
+			if err != nil {
+				return err
+			}
+			text = rewriteDBQualifiers(text, spans, qual, db.Schema)
 		}
 	}
-	db := app.GetDatabase(strings.ToLower(name))
-	if db != nil && db.Redis != nil {
+	return c.forwardTo(ctx, db, text, toks, lexErr)
+}
+
+// forwardTo 把语句转发给 db（语句处理流程第三、四步）：按库的类型先判断是否是该类型的原生语句，
+// 原生语句检查权限后原样转发；否则必须是 SQL 语句，解析 SQL、检查权限、翻译成该类型的原生语句后转发。
+//   - redis：语句全部是原生命令（SQL 关键字开头的语句被拒绝）；
+//   - rmongo / smongo：db.<...> 形式的 shell 语句是原生语句，其余是 SQL，转为 mongo 查询；
+//   - es：没有原生语句，SQL 转为 _search 等请求；
+//   - mysql：SQL 即原生语句，检查后原样转发。
+//
+// toks 非空且已去掉结尾的 ;，lexErr 是 SQL 词法分析的错误；redis 不使用 SQL 词法，所以只在其它类型时返回。
+func (c *conn) forwardTo(ctx context.Context, db *app.Database, text string, toks []token, lexErr error) error {
+	if db.Redis != nil {
 		return c.forwardRedis(ctx, db, text)
 	}
 	if lexErr != nil {
 		return lexErr
 	}
-	if name == "" {
-		return newErr(1046, "3D000", "No database selected")
-	}
-	if db == nil {
-		return newErr(1049, "42000", "Unknown database '%s'", name)
-	}
 	if db.ES != nil {
 		return c.forwardES(ctx, db, text, toks)
 	}
-	if len(qual) > 0 && db.Schema != "" {
-		// 词法分析在 query 中已成功，这里对同一文本重新分析只为取得位置，不会失败
-		_, spans, err := tokenizeSpans(text)
-		if err != nil {
-			return err
-		}
-		text = rewriteDBQualifiers(text, spans, qual, db.Schema)
+	if db.Mongo != nil {
+		return c.forwardMongo(ctx, db, text, toks)
 	}
 	return c.forwardSQL(ctx, db, text, toks)
 }
 
-// errESForward 是转发给 es 库时的错误：目前只支持 SELECT 与 SHOW（见 forwardES），其余语句还没有转发。
+// isDatabaseStmt 判断是否是网关管理库的语句：CREATE DATABASE、DROP DATABASE、SHOW CREATE DATABASE|SCHEMA。
+func isDatabaseStmt(toks []token) bool {
+	word := func(i int) string {
+		if i < len(toks) && toks[i].kind == 'w' {
+			return strings.ToUpper(toks[i].text)
+		}
+		return ""
+	}
+	switch word(0) {
+	case "CREATE", "DROP":
+		return word(1) == "DATABASE"
+	case "SHOW":
+		return word(1) == "CREATE" && (word(2) == "DATABASE" || word(2) == "SCHEMA")
+	}
+	return false
+}
+
+// errESForward 是转发给 es 库时的错误：目前只支持 SELECT、INSERT、UPDATE、DELETE、DROP/CREATE/ALTER TABLE 与 SHOW（见 forwardES），其余语句还没有转发。
 func errESForward(db *app.Database) error {
 	return newErr(1105, "HY000", "forwarding statements to elasticsearch database '%s' is not supported yet", db.Name)
 }
@@ -139,6 +160,12 @@ func (c *conn) forwardSQL(ctx context.Context, db *app.Database, text string, to
 		return err
 	}
 	if err := checkSQLRules(text, toks); err != nil {
+		return err
+	}
+	// 注释在网关侧已被忽略，发送前去掉：MySQL 不认识 // 注释，去掉后各种注释写法发给 MySQL 的语句一致，
+	// 也不会执行 /*! ... */ 中的内容（网关没有把它当作 SQL 检查过）
+	text, err = stripComments(text)
+	if err != nil {
 		return err
 	}
 	qctx, cancel := context.WithTimeout(ctx, forwardTimeout)

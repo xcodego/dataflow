@@ -24,6 +24,9 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/redis/go-redis/v9"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
 	"go.uber.org/zap"
 )
 
@@ -82,6 +85,23 @@ var DBIntOptions = map[string]map[string]DBIntOption{
 		"max_idle_conns":     {50, 1, 1000},
 		"conn_max_idle_time": {300, 0, 86400},
 	},
+	// mongo 驱动没有按连接的读写超时，单次操作的超时由转发语句的 context 控制；connect_timeout 同时是选择节点的超时。
+	// pool_size、min_idle_conns 是每个节点各自的连接池大小。
+	"rmongo": mongoIntOptions,
+	"smongo": mongoIntOptions,
+}
+
+var mongoIntOptions = map[string]DBIntOption{
+	"connect_timeout":    {5, 1, 300},
+	"pool_size":          {100, 1, 1000},
+	"min_idle_conns":     {0, 0, 1000},
+	"conn_max_idle_time": {300, 0, 86400},
+}
+
+// MongoReadPreferences 是 read_preference 的取值（不区分大小写，键为小写），值是规范写法。
+var MongoReadPreferences = map[string]string{
+	"primary": "primary", "primarypreferred": "primaryPreferred", "secondary": "secondary",
+	"secondarypreferred": "secondaryPreferred", "nearest": "nearest",
 }
 
 var (
@@ -168,7 +188,10 @@ func (c DBConfig) createSQL() string {
 	opts := []string{
 		"type = " + quote(c.Type),
 		"host = " + quote(c.Host),
-		"port = " + strconv.Itoa(c.Port),
+	}
+	// mongo 的端口写在 host 里，不单独输出 port
+	if c.Type != "rmongo" && c.Type != "smongo" {
+		opts = append(opts, "port = "+strconv.Itoa(c.Port))
 	}
 	if c.User != "" {
 		opts = append(opts, "user = "+quote(c.User))
@@ -207,11 +230,20 @@ type ESClient struct {
 // Do 向 Elasticsearch 发送请求，path 以 / 开头，user 非空时带 Basic 认证，调用方负责关闭响应体。
 // 请求带 JSON 的 Content-Type；超时由 ctx 与客户端的 read_timeout 共同决定。
 func (e *ESClient) Do(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+	return e.do(ctx, method, path, "application/json", body)
+}
+
+// DoNDJSON 同 Do，请求体为 NDJSON（Content-Type: application/x-ndjson），用于 _bulk 等接口。
+func (e *ESClient) DoNDJSON(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+	return e.do(ctx, method, path, "application/x-ndjson", body)
+}
+
+func (e *ESClient) do(ctx context.Context, method, path, contentType string, body io.Reader) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, e.BaseURL+path, body)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	if e.user != "" {
 		req.SetBasicAuth(e.user, e.password)
 	}
@@ -223,6 +255,7 @@ func (e *ESClient) Do(ctx context.Context, method, path string, body io.Reader) 
 //	mysql         -> SQL
 //	sredis, credis -> Redis（sredis 实际是 *redis.Client，credis 是 *redis.ClusterClient）
 //	es            -> ES（Elasticsearch 的 HTTP 客户端）
+//	rmongo, smongo -> Mongo（rmongo 连副本集，smongo 连分片集群的 mongos，都是 *mongo.Client）
 type Database struct {
 	Name string
 	Type string
@@ -231,6 +264,7 @@ type Database struct {
 	SQL    *sql.DB
 	Redis  redis.UniversalClient
 	ES     *ESClient
+	Mongo  *mongo.Client
 	// cmds 缓存 redis 服务端的 COMMAND 表，首次成功读取后不再变化。
 	cmds atomic.Pointer[map[string]*redis.CommandInfo]
 }
@@ -266,6 +300,11 @@ func (d *Database) Close() error {
 	if d.ES != nil {
 		d.ES.HTTP.CloseIdleConnections()
 	}
+	if d.Mongo != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), dbTimeout)
+		defer cancel()
+		return d.Mongo.Disconnect(ctx)
+	}
 	return nil
 }
 
@@ -292,6 +331,9 @@ func (d *Database) Ping(ctx context.Context) error {
 			return fmt.Errorf("elasticsearch responded %s", resp.Status)
 		}
 		return nil
+	}
+	if d.Mongo != nil {
+		return d.Mongo.Ping(ctx, nil)
 	}
 	return fmt.Errorf("database %s has no client", d.Name)
 }
@@ -400,8 +442,88 @@ func openDatabase(c DBConfig) (*Database, error) {
 			},
 		}
 		return d, nil
+	case "rmongo", "smongo":
+		hosts, err := mongoHosts(c.Host)
+		if err != nil {
+			return nil, err
+		}
+		opt := options.Client().
+			SetAppName("dataflow").
+			SetHosts(hosts).
+			SetConnectTimeout(c.durOpt("connect_timeout")).
+			SetServerSelectionTimeout(c.durOpt("connect_timeout")).
+			SetMaxPoolSize(uint64(c.intOpt("pool_size"))).
+			SetMinPoolSize(uint64(c.intOpt("min_idle_conns"))).
+			SetMaxConnIdleTime(c.durOpt("conn_max_idle_time"))
+		// 副本集/分片通告的节点地址可能是内网主机名（如 Docker 里的 mongodb），外网解析不了：
+		// 拨号时把 host_from 换成 host_to（与 credis 相同）。
+		from, to := c.Options["host_from"], c.Options["host_to"]
+		if from != "" && to != "" {
+			opt.SetDialer(hostMapDialer{
+				from: from,
+				to:   to,
+				d:    net.Dialer{Timeout: c.durOpt("connect_timeout"), KeepAlive: 30 * time.Second},
+			})
+		}
+		if c.User != "" {
+			source := c.Options["auth_source"]
+			if source == "" {
+				source = "admin"
+			}
+			opt.SetAuth(options.Credential{Username: c.User, Password: c.Password, PasswordSet: c.Password != "", AuthSource: source})
+		}
+		if rs := c.Options["replica_set"]; rs != "" && c.Type == "rmongo" {
+			opt.SetReplicaSet(rs)
+		}
+		if mode := c.Options["read_preference"]; mode != "" {
+			m, err := readpref.ModeFromString(mode)
+			if err != nil {
+				return nil, err
+			}
+			rp, err := readpref.New(m)
+			if err != nil {
+				return nil, err
+			}
+			opt.SetReadPreference(rp)
+		}
+		d.Mongo, err = mongo.Connect(opt)
+		if err != nil {
+			return nil, err
+		}
+		return d, nil
 	}
 	return nil, fmt.Errorf("unsupported database type %q", c.Type)
+}
+
+// hostMapDialer 在拨号前把地址中的主机从 from 换成 to，端口不变；用于 mongo 副本集通告内网主机名的场景。
+type hostMapDialer struct {
+	from, to string
+	d        net.Dialer
+}
+
+func (h hostMapDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	if host, port, err := net.SplitHostPort(address); err == nil && host == h.from {
+		address = net.JoinHostPort(h.to, port)
+	}
+	return h.d.DialContext(ctx, network, address)
+}
+
+// mongoHosts 把 host 拆成节点地址列表：host 可以是逗号分隔的多个节点（副本集成员或 mongos），
+// 节点应自带端口（如 host:27017）；没有写端口的节点默认 27017。
+func mongoHosts(host string) ([]string, error) {
+	var hosts []string
+	for _, h := range strings.Split(host, ",") {
+		h = strings.TrimSpace(h)
+		if h == "" {
+			return nil, fmt.Errorf("invalid mongo host %q", host)
+		}
+		if _, _, err := net.SplitHostPort(h); err == nil {
+			hosts = append(hosts, h)
+			continue
+		}
+		hosts = append(hosts, net.JoinHostPort(strings.Trim(h, "[]"), "27017"))
+	}
+	return hosts, nil
 }
 
 // AddDatabase 连接外部数据库，成功后持久化到 databases 表并注册到内存。

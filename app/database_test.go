@@ -1,8 +1,11 @@
 package app
 
 import (
+	"context"
+	"net"
 	"net/http"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +30,9 @@ func TestCreateSQL(t *testing.T) {
 			"CREATE DATABASE `c` WITH (type = 'credis', host = 'h', port = 7001, password = '', host_from = '10.0.0.1', host_to = '8.8.8.8')"},
 		{"es", DBConfig{Name: "e", Type: "es", Host: "h", Port: 9200, User: "elastic", Password: "p0", Options: map[string]string{"scheme": "https"}},
 			"CREATE DATABASE `e` WITH (type = 'es', host = 'h', port = 9200, user = 'elastic', password = '', scheme = 'https')"},
+		{"rmongo", DBConfig{Name: "m", Type: "rmongo", Host: "a:27017,b:27017", User: "u", Password: "p0", Database: "shop",
+			Options: map[string]string{"replica_set": "rs0", "auth_source": "admin", "read_preference": "secondaryPreferred", "host_from": "mongodb", "host_to": "127.0.0.1"}},
+			"CREATE DATABASE `m` WITH (type = 'rmongo', host = 'a:27017,b:27017', user = 'u', password = '', database = 'shop', auth_source = 'admin', host_from = 'mongodb', host_to = '127.0.0.1', read_preference = 'secondaryPreferred', replica_set = 'rs0')"},
 		{"quoting", DBConfig{Name: "a`b", Type: "mysql", Host: "h", Port: 1, User: `o'x\`, Password: "p", Database: "d"},
 			"CREATE DATABASE `a``b` WITH (type = 'mysql', host = 'h', port = 1, user = 'o''x\\\\', password = '', database = 'd')"},
 	}
@@ -140,4 +146,78 @@ func TestPasswordEncryption(t *testing.T) {
 	if _, err := decryptPassword("db", enc); err == nil {
 		t.Error("decrypt with a new key must fail")
 	}
+}
+
+func TestMongoHosts(t *testing.T) {
+	tests := []struct {
+		host    string
+		want    []string
+		wantErr bool
+	}{
+		{"h", []string{"h:27017"}, false},
+		{"h:1", []string{"h:1"}, false},
+		{"a, b:2 ,[::1]", []string{"a:27017", "b:2", "[::1]:27017"}, false},
+		{"::1", []string{"[::1]:27017"}, false},
+		{"[::1]:3", []string{"[::1]:3"}, false},
+		{"a,,b", nil, true},
+		{"", nil, true},
+		{"a,", nil, true},
+	}
+	for _, tt := range tests {
+		got, err := mongoHosts(tt.host)
+		if (err != nil) != tt.wantErr || !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("mongoHosts(%q) = %v, %v; want %v, err=%v", tt.host, got, err, tt.want, tt.wantErr)
+		}
+	}
+}
+
+// mongo 客户端只创建，不会立即连接；类型对应的字段只设置 Mongo。
+func TestOpenMongoDatabase(t *testing.T) {
+	for _, typ := range []string{"rmongo", "smongo"} {
+		d, err := openDatabase(DBConfig{Name: "m", Type: typ, Host: "127.0.0.1,127.0.0.2:27018", User: "u", Password: "p", Database: "shop",
+			Options: map[string]string{"replica_set": "rs0", "read_preference": "nearest", "pool_size": "9"}})
+		if err != nil {
+			t.Fatalf("%s: %v", typ, err)
+		}
+		if d.Mongo == nil || d.SQL != nil || d.Redis != nil || d.ES != nil || d.Schema != "shop" {
+			t.Errorf("%s: database fields: %+v", typ, d)
+		}
+		if err := d.Close(); err != nil {
+			t.Errorf("%s: close: %v", typ, err)
+		}
+	}
+	if _, err := openDatabase(DBConfig{Name: "m", Type: "rmongo", Host: "h", Options: map[string]string{"read_preference": "bogus"}}); err == nil {
+		t.Error("invalid read_preference: want error")
+	}
+	if _, err := openDatabase(DBConfig{Name: "m", Type: "rmongo", Host: "a,,b"}); err == nil {
+		t.Error("invalid host: want error")
+	}
+	// host_from / host_to 只影响拨号，创建客户端本身不报错
+	d, err := openDatabase(DBConfig{Name: "m", Type: "rmongo", Host: "127.0.0.1:27017",
+		Options: map[string]string{"host_from": "mongodb", "host_to": "127.0.0.1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+}
+
+func TestHostMapDialer(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		c, err := ln.Accept()
+		if err == nil {
+			c.Close()
+		}
+	}()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	d := hostMapDialer{from: "mongodb", to: "127.0.0.1", d: net.Dialer{Timeout: time.Second}}
+	c, err := d.DialContext(context.Background(), "tcp", net.JoinHostPort("mongodb", port))
+	if err != nil {
+		t.Fatalf("dial rewritten addr: %v", err)
+	}
+	c.Close()
 }

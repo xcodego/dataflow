@@ -27,6 +27,9 @@ var dbTypes = map[string]struct {
 	"sredis": {6379, []string{"host"}, []string{"port", "user", "password", "database"}},
 	"credis": {6379, []string{"host"}, []string{"port", "user", "password", "host_from", "host_to"}},
 	"es":     {9200, []string{"host"}, []string{"port", "user", "password", "scheme"}},
+	// mongo 的 host 自带端口（如 host:27017），可写多个节点逗号分隔；database 是 mongo 中的库名，转发的语句都在它里面执行
+	"rmongo": {0, []string{"host", "database"}, []string{"user", "password", "replica_set", "auth_source", "read_preference", "host_from", "host_to"}},
+	"smongo": {0, []string{"host", "database"}, []string{"user", "password", "auth_source", "read_preference", "host_from", "host_to"}},
 }
 
 // createDatabase 处理 CREATE DATABASE [IF NOT EXISTS] name WITH (key = value, ...)。
@@ -60,6 +63,7 @@ func (c *conn) createDatabase(ctx context.Context, p *parser) error {
 		key := strings.ToLower(k.text)
 		switch key {
 		case "type", "host", "port", "user", "password", "database", "host_from", "host_to", "scheme",
+			"replica_set", "auth_source", "read_preference",
 			"connect_timeout", "read_timeout", "write_timeout", "max_open_conns", "max_idle_conns",
 			"conn_max_lifetime", "conn_max_idle_time", "pool_size", "min_idle_conns", "max_retries":
 		default:
@@ -88,7 +92,7 @@ func (c *conn) createDatabase(ctx context.Context, p *parser) error {
 	}
 	spec, ok := dbTypes[cfg.Type]
 	if !ok {
-		return newErr(1105, "HY000", "unsupported database type '%s', supported: mysql, sredis, credis, es", opts["type"])
+		return newErr(1105, "HY000", "unsupported database type '%s', supported: mysql, sredis, credis, es, rmongo, smongo", opts["type"])
 	}
 	cfg.Port = spec.port
 	intOpts := app.DBIntOptions[cfg.Type]
@@ -127,12 +131,42 @@ func (c *conn) createDatabase(ctx context.Context, p *parser) error {
 			return newErr(1105, "HY000", "option 'password' requires option 'user'")
 		}
 	}
-	// host_from / host_to 必须成对出现，都没填就不替换
+	if cfg.Type == "rmongo" || cfg.Type == "smongo" {
+		if opts["password"] != "" && opts["user"] == "" {
+			return newErr(1105, "HY000", "option 'password' requires option 'user'")
+		}
+		for _, key := range []string{"replica_set", "auth_source"} {
+			if v, ok := opts[key]; ok {
+				if v == "" {
+					return newErr(1105, "HY000", "option '%s' must not be empty", key)
+				}
+				if cfg.Options == nil {
+					cfg.Options = map[string]string{}
+				}
+				cfg.Options[key] = v
+			}
+		}
+		if v, ok := opts["read_preference"]; ok {
+			mode, valid := app.MongoReadPreferences[strings.ToLower(v)]
+			if !valid {
+				return newErr(1105, "HY000", "invalid read_preference '%s', must be one of: primary, primaryPreferred, secondary, secondaryPreferred, nearest", v)
+			}
+			if cfg.Options == nil {
+				cfg.Options = map[string]string{}
+			}
+			cfg.Options["read_preference"] = mode
+		}
+	}
+	// host_from / host_to 必须成对出现，都没填就不替换（credis / rmongo / smongo）
 	if (opts["host_from"] == "") != (opts["host_to"] == "") {
 		return newErr(1105, "HY000", "options 'host_from' and 'host_to' must be used together")
 	}
 	if opts["host_from"] != "" {
-		cfg.Options = map[string]string{"host_from": opts["host_from"], "host_to": opts["host_to"]}
+		if cfg.Options == nil {
+			cfg.Options = map[string]string{}
+		}
+		cfg.Options["host_from"] = opts["host_from"]
+		cfg.Options["host_to"] = opts["host_to"]
 	}
 	// 数值型选项：未指定的不保存，由 app 在连接时取默认值；指定的按整数规范化后保存（如 '050' 存为 '50'）
 	for _, key := range slices.Sorted(maps.Keys(intOpts)) {

@@ -191,7 +191,7 @@ var esStatusCols = []string{"Name", "Engine", "Rows", "Avg_row_length", "Data_le
 
 // showTables 处理 SHOW [FULL] TABLES 和 SHOW TABLE STATUS，均可带 [FROM|IN name] [LIKE 'pattern']。
 // 默认返回空集合；name（缺省为当前库）是 mysql 类型的连接时，转发给该连接并原样返回结果；
-// 是 es 类型的连接时，把 index 当作表返回（见 showESIndices）。
+// 是 es 类型的连接时，把 index 当作表返回（见 showESIndices）；是 rmongo、smongo 类型的连接时，把集合当作表返回（见 showMongoCollections）。
 func (c *conn) showTables(ctx context.Context, p *parser, full, status bool) error {
 	if err := c.require(ctx, permRead); err != nil {
 		return err
@@ -224,6 +224,9 @@ func (c *conn) showTables(ctx context.Context, p *parser, full, status bool) err
 	}
 	if db != nil && db.ES != nil {
 		return c.showESIndices(ctx, db, full, status, like, hasLike)
+	}
+	if db != nil && db.Mongo != nil {
+		return c.showMongoCollections(ctx, db, full, status, like, hasLike)
 	}
 	if db == nil || db.SQL == nil {
 		cols := tableStatusCols

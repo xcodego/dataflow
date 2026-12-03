@@ -20,6 +20,8 @@ mysql -h 127.0.0.1 -P 3206 -u root -proot
 
 下面列出的是网关自己处理的语句。其余语句（包括与它们同名关键字的其它形式，如 `CREATE TABLE`、`SELECT ... FROM`）会转发给 `USE` 选中的外部库，见 [转发](#转发)。除特别说明外，语句末尾的 `;` 可有可无，关键字不区分大小写，名称可用反引号引用。
 
+**所有语句都支持注释**：`/* ... */`、`--`（`--` 后需要有空白或换行）、`#`、`//` 四种写法，可以出现在语句的任意位置（包括 `USE name <语句>` 的前面、中间与末尾），注释不影响结果。`USE name` 之后只有注释或 `;` 时，等同于 `USE name`。转发给 mysql 的语句在发送前去掉注释（注释处替换为一个空格，字符串中的注释符号不受影响），因此 MySQL 收到的语句不含注释，`/*! ... */` 也不会被执行；mongo、es 的语句只使用解析后的结构，不转发原文。例外是 redis：redis 命令没有注释语法，`#` 等字符可能是 key 的一部分，因此 redis 命令的参数原样解析，不去除注释。
+
 ### 外部数据库连接
 
 `CREATE DATABASE` / `DROP DATABASE` 管理的是**到外部数据库的连接**，不是 MySQL 语义的建库、删库。连接保存在服务内存中供后续业务使用，同时记录在 `meta.db` 的 `databases` 表里，服务重启后自动读出并重新连接。
@@ -45,6 +47,19 @@ CREATE DATABASE es WITH (
     type = 'es', host = '127.0.0.1', port = 9200, user = 'elastic', password = 'your-es-password', scheme = 'https'
 );
 
+-- MongoDB 副本集（rmongo）：host 自带端口，可写多个节点逗号分隔；database 是 mongo 中的库名
+-- 副本集通告 Docker 内网主机名时，用 host_from -> host_to 换成可达地址（与 credis 相同）
+CREATE DATABASE mg WITH (
+    type = 'rmongo', host = '127.0.0.1:27017', user = 'app', password = 'your-mongo-password',
+    database = 'shop', replica_set = 'rs0', host_from = 'mongodb', host_to = '127.0.0.1'
+);
+
+-- MongoDB 分片集群（smongo）：连接 mongos；通告内网主机名时同样可用 host_from / host_to
+CREATE DATABASE mgs WITH (
+    type = 'smongo', host = '10.0.0.4:27017,10.0.0.5:27017', user = 'app', password = 'your-mongo-password',
+    database = 'shop', host_from = 'mongos', host_to = '10.0.0.4'
+);
+
 DROP DATABASE [IF EXISTS] db;
 
 SHOW CREATE DATABASE db;
@@ -58,27 +73,30 @@ SHOW CREATE DATABASE db;
 | `sredis` | Redis 单机 | `host` | `port`（6379）、`user`、`password`、`database`（库序号，非负整数，默认 0），以及下表的数值选项 | `GetDatabase(name).Redis`（`redis.UniversalClient`，`sredis` 实际是 `*redis.Client`） |
 | `credis` | Redis Cluster | `host` | `port`（6379）、`user`、`password`、`host_from`、`host_to`，以及下表的数值选项 | `GetDatabase(name).Redis`（`redis.UniversalClient`，`credis` 实际是 `*redis.ClusterClient`） |
 | `es` | Elasticsearch | `host` | `port`（9200）、`user`、`password`（必须同时指定 `user`）、`scheme`（`http`（默认）或 `https`，不区分大小写），以及下表的数值选项 | `GetDatabase(name).ES`（`*app.ESClient`，见下文） |
+| `rmongo` | MongoDB 副本集 | `host`、`database` | `user`、`password`（必须同时指定 `user`）、`replica_set`（副本集名称）、`auth_source`（认证库，默认 `admin`）、`read_preference`（`primary`（默认）、`primaryPreferred`、`secondary`、`secondaryPreferred`、`nearest`，不区分大小写）、`host_from`、`host_to`，以及下表的数值选项 | `GetDatabase(name).Mongo`（`*mongo.Client`，`go.mongodb.org/mongo-driver/v2`），库名为 `GetDatabase(name).Schema` |
+| `smongo` | MongoDB 分片集群 | `host`、`database` | 同 `rmongo`，但没有 `replica_set` | 同 `rmongo` |
 
 数值选项（超时、连接池等）都是整数，时间单位为秒。未指定时使用括号中的默认值，取值超出范围返回 1105：
 
-| 选项 | mysql（默认值，范围） | sredis / credis（默认值，范围） | es（默认值，范围） | 说明 |
-| --- | --- | --- | --- | --- |
-| `connect_timeout` | 5（1–300） | 5（1–300） | 5（1–300） | 建立连接的超时（es 含 TLS 握手），也用于创建时的 ping |
-| `read_timeout` | 30（1–3600） | 3（1–300） | 30（1–3600） | 读超时，防止请求长时间挂起。需要执行更慢的查询时调大。es 为单个请求的总超时 |
-| `write_timeout` | 30（1–3600） | 3（1–300） | — | 写超时 |
-| `max_open_conns` | 100（1–1000） | — | — | 连接池最大连接数 |
-| `max_idle_conns` | 50（0–1000） | — | 50（1–1000） | 连接池最大空闲连接数 |
-| `conn_max_lifetime` | 1800（0–86400） | — | — | 连接最长存活时间，0 表示不限 |
-| `conn_max_idle_time` | 300（0–86400） | 300（1–86400） | 300（0–86400） | 连接最长空闲时间，0 表示不限（redis 不接受 0）。应小于中间负载均衡器的空闲断开时间 |
-| `pool_size` | — | 100（1–1000） | — | 连接池大小。credis 下每个主节点各有这么多连接 |
-| `min_idle_conns` | — | 10（0–1000） | — | 连接池保持的最少空闲连接数 |
-| `max_retries` | — | 3（0–10） | — | 网络错误时的重试次数，0 表示不重试 |
+| 选项 | mysql（默认值，范围） | sredis / credis（默认值，范围） | es（默认值，范围） | rmongo / smongo（默认值，范围） | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| `connect_timeout` | 5（1–300） | 5（1–300） | 5（1–300） | 5（1–300） | 建立连接的超时（es 含 TLS 握手），也用于创建时的 ping。mongo 中同时是选择节点的超时 |
+| `read_timeout` | 30（1–3600） | 3（1–300） | 30（1–3600） | — | 读超时，防止请求长时间挂起。需要执行更慢的查询时调大。es 为单个请求的总超时 |
+| `write_timeout` | 30（1–3600） | 3（1–300） | — | — | 写超时 |
+| `max_open_conns` | 100（1–1000） | — | — | — | 连接池最大连接数 |
+| `max_idle_conns` | 50（0–1000） | — | 50（1–1000） | — | 连接池最大空闲连接数 |
+| `conn_max_lifetime` | 1800（0–86400） | — | — | — | 连接最长存活时间，0 表示不限 |
+| `conn_max_idle_time` | 300（0–86400） | 300（1–86400） | 300（0–86400） | 300（0–86400） | 连接最长空闲时间，0 表示不限（redis 不接受 0）。应小于中间负载均衡器的空闲断开时间 |
+| `pool_size` | — | 100（1–1000） | — | 100（1–1000） | 连接池大小。credis 下每个主节点各有这么多连接，mongo 下每个节点各有这么多连接 |
+| `min_idle_conns` | — | 10（0–1000） | — | 0（0–1000） | 连接池保持的最少空闲连接数 |
+| `max_retries` | — | 3（0–10） | — | — | 网络错误时的重试次数，0 表示不重试 |
 
 - 数值选项未指定时不保存，也不出现在 `create_sql` 中，而是在连接时取当前版本的默认值。因此升级后，未指定这些选项的已有连接会在下次启动时使用新默认值（如 mysql 的 `max_open_conns` 从不限变为 100）。需要固定某个值时，建连时显式指定即可。
 - `es` 创建时请求 `GET /` 验证连通与认证（需返回 200），所以认证失败、`scheme` 与服务端不符都会创建失败。`user` 非空时使用 Basic 认证；证书按系统根证书校验，不支持跳过校验；不使用环境变量中的代理。`USE es` 之后可以用 SQL 查询，见 [转发](#转发)。业务代码用 `GetDatabase(name).ES.Do(ctx, method, path, body)` 发请求（`path` 以 `/` 开头，调用方关闭响应体）。
-- `host` 是主机名或 IP，`database` 是外部数据库中的库名；`type` 对所有类型必填，不区分大小写。
-- `credis` 的 `host:port` 是种子节点，其余节点由集群返回。集群返回的节点地址可能是内网 IP，外网连不上，此时用 `host_from` / `host_to` 把节点地址里的主机部分（精确匹配，端口不变）换成外网地址。两者**必须成对出现**，都不填就不替换；只填一个返回 1105。创建时会 ping 所有主节点，所以替换后的地址不可达会直接报错。
-- 业务代码通过 `app.GetDatabase(name)` 取得 `*app.Database`（不存在返回 `nil`），用它的 `Type` 判断类型，再用对应字段：`mysql` 用 `SQL`，`sredis` / `credis` 用 `Redis`，`es` 用 `ES`，其余字段为 `nil`。
+- `rmongo`、`smongo` 创建时 ping 验证连通与认证（`user` 非空时用 SCRAM 认证，认证库为 `auth_source`），所以认证失败、节点不可达都会创建失败。`host` 自带端口（如 `'10.0.0.1:27017'`），可以写多个节点，逗号分隔；没有写端口的节点默认 `27017`（IPv6 写作 `[::1]:27017`）。不支持单独的 `port` 选项。`rmongo` 填副本集的成员（驱动会发现其余成员，`replica_set` 指定副本集名称，建议填写），`smongo` 填 mongos 路由节点。`read_preference` 决定读取的节点，默认 `primary`。`database` 是 mongo 中的库名，转发的语句都在这个库里执行，网关库名与 mongo 的库名可以不同。不使用 TLS，连接池大小是每个节点各自的。副本集/分片通告的节点地址可能是 Docker 内网主机名（如 `mongodb`），外网解析不了，此时与 `credis` 一样用 `host_from` / `host_to` 在拨号时替换主机名（精确匹配，端口不变）。`USE name` 之后可以用 SQL 查询，也可以发 `db.adminCommand` / `db.runCommand` / `db.<collection>.find` 等 shell 原生命令，见 [转发](#转发)。业务代码用 `GetDatabase(name).Mongo.Database(GetDatabase(name).Schema)` 取得 `*mongo.Database`。
+- `host` 是主机名或 IP（mongo 为 `host:port`），`database` 是外部数据库中的库名；`type` 对所有类型必填，不区分大小写。
+- `credis` 的 `host:port` 是种子节点，其余节点由集群返回。集群返回的节点地址可能是内网 IP，外网连不上，此时用 `host_from` / `host_to` 把节点地址里的主机部分（精确匹配，端口不变）换成外网地址。两者**必须成对出现**，都不填就不替换；只填一个返回 1105。创建时会 ping 所有主节点，所以替换后的地址不可达会直接报错。`rmongo` / `smongo` 的 `host_from` / `host_to` 语义相同。
+- 业务代码通过 `app.GetDatabase(name)` 取得 `*app.Database`（不存在返回 `nil`），用它的 `Type` 判断类型，再用对应字段：`mysql` 用 `SQL`，`sredis` / `credis` 用 `Redis`，`es` 用 `ES`，`rmongo` / `smongo` 用 `Mongo`，其余字段为 `nil`。
 
 - `db` 是连接的名称，不区分大小写，保存时统一转为小写，不能重复。
 - 创建时会真正连接并 ping（超时 5 秒），失败则返回错误，不保存记录。
@@ -165,7 +183,14 @@ SET NAMES charset [COLLATE collation];
 - **限制**：不支持列引用（`SELECT a` 返回 1054）、子查询、聚合函数（如 `COUNT(*)`）、`CAST`、`INTERVAL`、`||` 与 `&&` 运算符、`RAND(seed)` 的序列与 MySQL 不同。所有函数都是即时求值，`AND`、`OR`、`IF`、`CASE` 的各分支都会计算，因此分支中的溢出也会报错。字符串函数的结果上限为 1 MiB，超出返回 1105。
 ### 转发
 
-`USE name` 选中外部库后，网关自己处理的语句之外的语句都原样转发给该库，目标由库的 `type` 决定。未选库时返回 1046。
+语句分两类：网关自己处理的语句（上文列出的）和需要转发的语句，处理流程如下：
+
+1. 以 `USE name ` 开头且后面还有语句：一律转发，网关不处理指定了库的语句。取得 `name` 的类型（库不存在返回 1049），转到第 3 步。库的 `CREATE DATABASE`、`DROP DATABASE`、`SHOW CREATE DATABASE` 属于网关，与 `USE name` 连用是非法语句，返回 1064。
+2. 否则先判断是否是网关语句，是则由网关处理。不是则转发给会话的当前库（`USE name`）：没有选库返回 1046，库不存在返回 1049，有则取得它的类型，转到第 3 步。
+3. 已知库的类型：先判断是否是该类型的原生语句（redis 命令、mongo 的 `db.<...>` shell 语句、mysql 的 SQL），是则检查权限后原样转发。
+4. 否则语句只能是 SQL：解析 SQL，检查权限，翻译成该类型的原生语句后转发（es 的 `_search` 等请求、mongo 的查询）。
+
+`USE name` 选中外部库后，网关自己处理的语句之外的语句都转发给该库，目标由库的 `type` 决定。未选库时返回 1046。
 
 `USE name <语句>` 是一次性转发：`<语句>` 固定转发给 `name` 指定的库，只作用于这一条语句，不影响会话的当前库，也不受表名中库名限定的影响（不解析、不改写，语句文本原样发出）。例如：
 
@@ -177,7 +202,7 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
 - `name` 为裸标识符或反引号标识符，不区分大小写；库不存在返回 1049。
 - 转发前的语法预检、权限与拦截规则与普通转发完全相同（见下文各类型的说明）：mysql 的首个关键字、单条语句、括号配对、`LIMIT` / `WHERE` 规则，redis 的命令名、参数个数与禁用命令，权限按语句类型区分 `READ` / `WRITE` / `ADMIN`。
 
-SQL 语句中表名带库名（如 `` SELECT * FROM `db`.`t` ``）时，语句转发给 `db` 这个库，忽略 `USE` 选中的库，因此可以不选库。库名按网关中的名字查找，不存在返回 1049。库名只在表名位置识别（`FROM`、`JOIN`、`UPDATE`、`INTO`、`TABLE`，以及 `FROM` 子句中逗号之后），列引用如 `t.id` 不算。同一条语句引用多个库时返回 1105。转发前，库名限定会改写为该库的真实库名（`database` 选项，如 `` `shop_real`.`t` ``），因此网关库名与 MySQL 中的库名可以不同；`database` 为空时不改写。
+没有 `USE name` 前缀的 SQL 语句，表名可以带库名限定（如 `` SELECT * FROM `db`.`t` ``），但库名限定不能选库：它只能是会话的当前库本身（不区分大小写），否则按跨库语句返回 1105，没有选库时仍返回 1046。库名只在表名位置识别（`FROM`、`JOIN`、`UPDATE`、`INTO`、`TABLE`，以及 `FROM` 子句中逗号之后），列引用如 `t.id` 不算。mysql 类型转发前，库名限定会改写为该库的真实库名（`database` 选项，如 `` `shop_real`.`t` ``），因此网关库名与 MySQL 中的库名可以不同；`database` 为空时不改写。
 
 - **mysql**：语句发给 MySQL 执行，结果集或影响行数原样返回，错误码与 SQLSTATE 也原样返回。转发前做本地预检：必须是单条语句，首个关键字为下表之一，括号配对。其余语法由 MySQL 服务端判断。不转发事务语句（`BEGIN`、`COMMIT` 等）和非网关形式的 `SET`，返回 1064。
 
@@ -223,7 +248,7 @@ SQL 语句中表名带库名（如 `` SELECT * FROM `db`.`t` ``）时，语句�
   - `SET` 有两种形式：`SET NAMES ...`、`SET PASSWORD ...`、`SET [GLOBAL | SESSION | LOCAL] name = ...`、`SET @@var = ...` 由网关处理，其余（如 `SET key value`）转发。`SELECT` 不带 `FROM` 时始终由网关处理，不转发给 redis（库序号使用 `database` 选项指定）。
   - `HSCAN key cursor [MATCH pattern] [COUNT count]`、`ZSCAN key cursor [MATCH pattern] [COUNT count]`：列名为 `cursor`、`key`、`value`，每个字段（ZSCAN 为成员）占一行，`key` 为字段名或成员，`value` 为值（ZSCAN 为分数）。每行都带本次应答的下一游标 `cursor`，客户端取任意一行的 `cursor` 即可继续翻页，`cursor` 为 `0` 时遍历结束；本页没有元素时仍返回一行，`key`、`value` 为 `NULL`，保证游标不丢失；
   - `SCAN cursor [MATCH pattern] [COUNT count]`、`SSCAN key cursor [MATCH pattern] [COUNT count]`：列名为 `cursor`、`value`，每个元素占一行，`value` 为键名或集合成员。与 `HSCAN` 相同，每行都带下一游标 `cursor`，本页没有元素时仍返回一行，`value` 为 `NULL`；
-- **es**：`SHOW CREATE TABLE`、`SHOW COLUMNS`、`SHOW INDEX` 按 mapping 返回表结构（index 视为表，嵌套对象展开为 `a.b` 列），`SELECT` 转成 `_search` 请求，其余语句返回 1105。`SELECT` 的语法：
+- **es**：`SHOW CREATE TABLE`、`SHOW COLUMNS`、`SHOW INDEX` 按 mapping 返回表结构（index 视为表，嵌套对象展开为 `a.b` 列），`SELECT` 转成 `_search` 请求，`INSERT` 转成 `_bulk` 请求，`UPDATE` 转成 `_update_by_query` 请求，`DELETE` 转成 `_delete_by_query` 请求，`CREATE TABLE` / `ALTER TABLE` / `DROP TABLE` 管理 index 与 mapping（见下文），其余语句返回 1105。`SELECT` 的语法：
 
   ```sql
   SELECT * | expr [AS alias] | agg [AS alias], ...
@@ -247,6 +272,96 @@ SQL 语句中表名带库名（如 `` SELECT * FROM `db`.`t` ``）时，语句�
   - 不带聚合函数时必须带 `LIMIT`，受 `max_query_limit`、`max_query_offset` 限制（es 自身还限制 `from + size` 不超过 `index.max_result_window`，默认 10000）；`ORDER BY` 升序时 `NULL` 在前，降序时在后，与 MySQL 一致。`ORDER BY` 的字段需是可排序的类型（`text` 字段由 es 返回错误）。
   - 结果列按 mapping 的类型转为文本：布尔为 `1`/`0`，对象与数组为 JSON 文本，缺失的字段为 `NULL`。`SELECT *` 的列与 `SHOW COLUMNS` 一致。
   - 不支持 `DISTINCT`、`GROUP BY`、`HAVING`、`JOIN`、`UNION`、子查询、表别名，返回 1105 或 1064。es 返回的错误以 1105 返回。
+  - **INSERT**：`INSERT [INTO] [db.]index (col, ...) VALUES (v, ...)[, (v, ...)]`，每行一个文档，最多 1000 行，经 `_bulk` 的 `create` 动作写入，需要 `WRITE` 权限。
+    - 列名必须指定（否则 1105）；每个列名必须在 mapping 中（否则 1054），索引必须已存在（否则 1146）。嵌套字段写作 `user.id`（可以不加反引号）。数组与对象字段本身不是 mapping 中的叶子，不能直接写入。
+    - `_id` 列不属于 mapping，作为文档 id，不能为 NULL（1048），与已有文档重复时返回 1062。不指定 `_id` 时由 es 生成。
+    - 值只能是字面量：字符串、数字（可带正负号）、`TRUE`、`FALSE`、`NULL`，其它表达式（如 `NOW()`、`1 + 1`）返回 1105 或 1064。日期字段的字符串字面量（如 `'2024-01-02 03:04:05'`）按 UTC 转为 RFC 3339；其它值按 JSON 原样发送，类型不符时由 es 返回错误（1105）。
+    - 多行不是原子的：遇到错误时之前的行可能已经写入，错误信息中给出已写入的行数。写入后 es 要经过 refresh（默认约 1 秒）才能被 `SELECT` 看到，网关不主动刷新。
+  - **UPDATE**：`UPDATE [db.]index SET col = v[, col = v ...] WHERE cond`，经 `_update_by_query` 更新，需要 `WRITE` 权限。
+    - 列名与 INSERT 相同：必须在 mapping 中（否则 1054），索引必须已存在（否则 1146），嵌套字段写作 `user.id`。值只能是字面量（见 INSERT），日期字段的字符串按 UTC 转为 RFC 3339。`_id` 不能更新（1105），同一列只能设置一次（1110）。
+    - 必须带 `WHERE`（否则 1105），不支持 `LIMIT`、`ORDER BY`，避免误更新全部文档。`WHERE` 的写法与 `SELECT` 相同，但只能是 es 能执行的条件（字段与字面量的比较等）；含表达式、函数、字段与字段的比较，以及 `OR`、`NOT` 中含有它们时返回 1105，不会在网关逐行更新。
+    - 只修改 `SET` 的字段：嵌套字段的其它子字段保持不变，`SET col = NULL` 写入 `null`。使用 `refresh=true`，更新完成后即可被 `SELECT` 看到。
+    - 多文档不是原子的：中途失败时已更新的文档不会回滚，错误信息中给出已更新的文档数。更新期间被其它写入修改的文档会被跳过，同样返回 1105 并给出数量。超过转发超时（30 秒）时返回 1105，但 es 上的更新任务可能仍在执行。
+    - 返回的影响行数为 es 报告的 `updated`，计数口径可能与 mongo 不同。
+  - **DELETE**：`DELETE FROM [db.]index WHERE cond`，经 `_delete_by_query` 删除，需要 `WRITE` 权限。
+    - 必须带 `WHERE`（否则 1105），不支持 `LIMIT`、`ORDER BY`、多表删除，避免误删全部文档。索引必须已存在（否则 1146）。`WHERE` 的写法与 `SELECT` 相同，但只能是 es 能执行的条件；含网关条件时返回 1105。
+    - 使用 `refresh=true`，删除完成后即可被 `SELECT` 看到。多文档不是原子的：中途失败时已删除的文档不会回滚，错误信息中给出已删除的文档数。更新期间被其它写入修改的文档会被跳过，同样返回 1105 并给出数量。
+    - 返回的影响行数为 es 报告的 `deleted`。
+  - **DROP TABLE**：`DROP TABLE [IF EXISTS] [db.]index`，删除整个 index，需要 `ADMIN` 权限。
+    - 只支持单表；不支持 `TEMPORARY`、多表、`CASCADE` / `RESTRICT`。`DROP DATABASE` 由网关管理连接（见上文），不会删除 es 中的数据；`DROP INDEX` 等其它形式返回 1105。
+    - index 不存在返回 1146；带 `IF EXISTS` 时视为成功。名称中的 `*`、`,` 会匹配多个 index，拒绝（1146）。
+  - **CREATE TABLE**：`CREATE TABLE [IF NOT EXISTS] [db.]index (col type [NULL|NOT NULL] [DEFAULT lit] [COMMENT '...'], ...) [ENGINE[=]...] [DEFAULT CHARSET[=]...]`，创建 index 与 mapping，需要 `ADMIN` 权限。
+    - 列类型与 `SHOW CREATE TABLE` 对应：`VARCHAR(n)` → `keyword`（`ignore_above=n`），`TEXT` → `text`，`BIGINT` → `long`，`BIGINT UNSIGNED` → `unsigned_long`，`INT` → `integer`，`SMALLINT` → `short`，`TINYINT` → `byte`，`TINYINT(1)` / `BOOL` → `boolean`，`DOUBLE` → `double`，`FLOAT` → `float`，`DATETIME` / `DATETIME(3)` / `DATE` / `TIMESTAMP` → `date`，`DATETIME(6)` → `date_nanos`，`BLOB` → `binary`，`JSON` → `object`。嵌套字段写作 `user.id`。
+    - `COMMENT 'es type: T'` 可指定 es 类型（如 `geo_point`、`nested`），便于把 `SHOW CREATE TABLE` 的结果原样建回；`VARCHAR(n)` 的 `ignore_above` 在类型为 `keyword` 时仍保留。
+    - 接受并忽略 `NULL` / `NOT NULL` / `DEFAULT`、以及 `ENGINE`、`CHARSET`、`COLLATE`、表级 `COMMENT`（与 `SHOW CREATE TABLE` 输出兼容）。不支持主键、索引、表级约束、`DECIMAL`、无符号的 `INT`/`SMALLINT`/`TINYINT`。`_id` 不能作为列创建。
+    - 至少一列；同名列返回 1060；`a` 与 `a.b` 冲突返回 1105。index 已存在返回 1050；`IF NOT EXISTS` 时视为成功。
+  - **ALTER TABLE**：`ALTER TABLE [db.]index ADD [COLUMN] col type [属性...] [, ADD [COLUMN] ...]`，经 `PUT _mapping` 添加字段，需要 `ADMIN` 权限。
+    - 列类型与 `CREATE TABLE` 相同。只支持 `ADD`；`DROP` / `MODIFY` / `CHANGE` / `RENAME` 等返回 1105（es 不能改或删已有字段类型）。
+    - 列已存在返回 1060；index 不存在返回 1146。
+    - 不支持 `INSERT ... SELECT`、`ON DUPLICATE KEY UPDATE`、`REPLACE`，返回 1105。
+- **rmongo / smongo**：集合视为表，SQL 转成对 mongo 的查询，语法与限制同 es（见上文），写法完全一致，区别在 mongo 没有 schema。`SHOW TABLES`、`SHOW TABLE STATUS` 列出库中的集合（不含 `system.` 开头的），`SHOW CREATE TABLE`、`SHOW COLUMNS`、`SHOW INDEX` 见下，`INSERT`、`UPDATE`、`DELETE`、`DROP TABLE` 见下。另支持 mongo shell 风格的原生命令（与 SQL 转换互不影响）：
+
+  ```text
+  db.adminCommand({ hello: 1 })   -- 在 admin 库上 RunCommand
+  db.runCommand({ ping: 1 })      -- 在 CREATE DATABASE 的 database（Schema）上 RunCommand
+  db.users.find()                 -- 查集合，可带 filter / projection
+  db.users.find({ a: 1 }).sort({ n: -1 }).skip(2).limit(10)
+  db.users.findOne({ _id: 'x' })
+  db.users.countDocuments({ status: 1 })
+  db.users.updateOne({ name: 'shark' }, { $set: { age: 31, city: 'Osaka' } })
+  db.users.updateMany({ status: 1 }, { $set: { status: 2 } })
+  db.users.replaceOne({ name: 'Tom' }, { name: 'Tom', age: 26, city: 'Tokyo' })
+  db.users.insertOne({ name: 'shark', age: 30, tags: ['go', 'mongodb'], create_time: new Date() })
+  db.users.insertMany([{ name: 'Tom', age: 25 }, { name: 'Jack', age: 28 }])
+  USE mg db.users.find()          -- 一次性转发，写法相同
+  ```
+
+  - 参数为 JS 风格文档字面量（键可不加引号，支持嵌套对象/数组、字符串、数字、`true`/`false`/`null`、尾逗号）。结果转为 **MySQL 结果集**：文档顶层字段为列（`_id` 优先，其余按首次出现顺序），每个文档一行；标量按文本输出，**对象与数组字段直接返回 JSON 字符串**（不展开为 `a.b`）。无匹配时返回零行结果集，表头空白（协议不允许零列，用空格列名占位；有 projection 时列为投影字段）；集合不存在同样返回空结果集，不是 1146。`adminCommand` / `runCommand` 同样把应答文档展开为列。
+  - `find` / `findOne` 需要 `READ`。未写 `.limit(n)` 时最多返回 `max_query_limit` 条；`.limit` / `.skip` 分别不能超过 `max_query_limit` / `max_query_offset`。
+  - `countDocuments([filter])` 需要 `READ`，统计匹配文档数，返回一列 `n`。参数可省略或为一个 filter 文档，不支持 options 与链式调用。集合不存在时返回 `0`，与 mongo 一致。
+  - `updateOne(filter, update)` / `updateMany(filter, update)` 需要 `WRITE`，分别更新匹配的第一个或全部文档，返回一行结果集，列为 `acknowledged`、`modifiedCount`、`matchedCount`、`upsertedCount`，与直连 mongo 的结果一致。两个参数都必须是文档，不支持 options（如 `upsert`）与链式调用，因此 `upsertedCount` 恒为 `0`。无匹配时为 `true`、`0`、`0`、`0`；匹配但字段值未变化时为 `true`、`0`、`1`、`0`。`updateMany` 多文档不是原子的，遇错时之前的文档可能已更新。
+  - `replaceOne(filter, replacement)` 需要 `WRITE`，用整份文档替换匹配的第一个文档（不是 `$set` 局部更新），返回影响行数为实际被修改的文档数。两个参数都必须是文档，不支持 options 与链式调用。无匹配或内容未变化时影响 0 行。
+  - `insertOne(doc)` 需要 `WRITE`，写入一个文档（集合不存在时自动创建），返回影响 1 行。参数必须是且只能是一个文档，不支持 `.xxx()` 链式调用（返回 1105）。重复 `_id` 返回 1062，与 `INSERT` 一致。
+  - `insertMany([doc, ...])` 需要 `WRITE`，批量写入文档（集合不存在时自动创建），返回影响行数为写入文档数。参数必须是且只能是一个非空文档数组，不支持 options 与链式调用。重复 `_id` 返回 1062；多文档不是原子的，遇错时之前的文档可能已写入。
+  - 参数字面量中支持 `new Date()`（当前时间）与 `new Date('2024-01-02 03:04:05')`（字符串按 UTC 解释，格式同 SQL 中的日期字面量，无法解析返回 1064），写入 BSON 日期。其它形式（如 `new Date(毫秒数)`、`ObjectId()`、`ISODate()`）暂不支持，返回 1064 或 1105。
+  - `adminCommand` / `runCommand` 的权限按命令首字段：`hello`、`ping`、`find`、`aggregate`、`listCollections` 等只读命令要 `READ`；`insert`、`update`、`delete`、`createIndexes` 等要 `WRITE`；其余要 `ADMIN`。屏蔽 `shutdown`、`logout`、`authenticate`、事务相关命令与 `getMore`（连接池复用），返回 1105。
+  - 其它集合方法（如 `deleteOne`、`deleteMany`、`aggregate`）与其它 `db.xxx(...)` 暂不支持，返回 1105。
+
+  其余既非 SQL 也非上述 shell 命令的语句返回 1105。`SELECT` 的语法：
+
+  ```sql
+  SELECT * | expr [AS alias] | agg [AS alias], ...
+  FROM [db.]collection
+  [WHERE cond] [ORDER BY field [ASC|DESC], ...] [LIMIT n | LIMIT m, n | LIMIT n OFFSET m]
+  ```
+
+  - **表结构来自采样**：mongo 没有 mapping，网关读取集合最先返回的 200 个文档推断列：子文档展开为 `a.b` 列，`_id` 排在最前，其余按名称排序；数组与空子文档为 `json`；同一字段类型不同时取较宽的数值类型（`int` < `bigint` < `double` < `decimal(65,30)`），其余为 `json`。类型映射：`string` → `text`，`int` → `int`，`long` → `bigint`，`double` → `double`，`decimal` → `decimal(65,30)`，`bool` → `tinyint(1)`，`date` → `datetime(3)`，`ObjectId` → `varchar(24)`，UUID → `varchar(36)`，二进制 → `blob`，其余 → `text`。`SHOW COLUMNS` 的 `Comment`（`FULL`）与 `SHOW CREATE TABLE` 的列注释给出 BSON 类型；`_id` 为 `NOT NULL` 与 `PRI`。集合为空时只有 `_id`；只出现在其余文档中的字段不会出现在 `SELECT *` 与 `SHOW COLUMNS` 中，但查询时可以直接引用。
+  - **字段不要求存在**：与 es 不同，`WHERE`、`ORDER BY`、选择列表中引用采样中没有的字段不会返回 1054，缺失的字段按 `NULL` 处理（`WHERE` 下推给 mongo，字段不存在的文档不会匹配 `=` 等比较）。嵌套字段写作 `user.id`，也可以整体用反引号括起。查询不存在的集合返回空结果（`SHOW COLUMNS`、`SHOW CREATE TABLE`、`SHOW INDEX` 返回 1146）。以 `$` 开头的字段名（路径中任一片段）返回 1105，mongo 会把它们当作操作符。
+  - **下推给 mongo 的条件**：`AND`、`OR`、`NOT`、括号，以及字段与字面量的 `= != <> < <= > >=`、`[NOT] IN`、`[NOT] BETWEEN`、`[NOT] LIKE`、`[NOT] MATCH`、`IS [NOT] NULL`，转为 `find` 的 filter。`=` 对数组字段匹配任一元素；`0`、`1` 同时匹配布尔值（`flag = 1` 匹配 `true`，`flag = 0` 匹配 `false`）；字符串字面量在字段是 `ObjectId` 时转为 `ObjectId`（24 位十六进制），在字段是日期时按 UTC 转为日期，格式 `'2024-01-02'`、`'2024-01-02 03:04:05[.fff]'` 或 ISO 8601，此时才会读取采样。`LIKE` 转为正则（`%` → `.*`，`_` → `.`，`\` 转义，整体匹配，区分大小写）。`NOT`、`!=` 与 mongo 的语义一致：缺失该字段的文档也会匹配（MySQL 中 `NULL` 不匹配）。比较只匹配同类型的值（如 `n > 1` 不匹配字符串）。
+  - **全文检索用 `MATCH`**：`field [NOT] MATCH 'text'` 把文本按空白切成词，字段值包含任一词即命中，不区分大小写，例如 `WHERE msg MATCH 'hello world'`。这不是 mongo 的 `$text`（它要求文本索引且不能指定字段），没有分词与词干处理，是正则的子串匹配，大集合上较慢。
+  - **JSON 函数与 `->`、`->>`**：用法同 es。路径只含键且存在于采样结果中时（如 `JSON_EXTRACT(user, '$.id') = 7`、`user->>'$.id' > 3`、`ORDER BY attrs->>'$.env'`、`SUM(user->>'$.id')`）对应子文档的路径 `user.id`，由 mongo 执行；`JSON_CONTAINS_PATH` 对应字段非空，`JSON_CONTAINS(col, '标量'[, path])` 对应等值。字段是字符串形式的 JSON 文本（路径在文档里不存在）、路径含下标或通配符时，在网关求值。
+  - **mongo 不能执行的条件在网关处理**：规则与 es 相同——`WHERE` 或 `ORDER BY` 中含表达式、函数、字段与字段的比较等时，`AND` 连接的条件拆开，能下推的部分仍发给 mongo，`OR`、`NOT` 中有一处在网关计算则整个在网关计算；网关向 mongo 取回候选文档（最多 10000 个），在网关过滤、排序、分页。候选文档超过 10000 返回 1105，网关条件不能与聚合函数一起使用，`MATCH` 也不能出现在含网关条件的 `OR`、`NOT` 中。
+  - **聚合**：只支持不带 `GROUP BY` 的 `COUNT(*)`、`COUNT([DISTINCT] f)`、`SUM`、`AVG`、`MIN`、`MAX`，不能与普通字段混用（1140），结果为一行，用 `aggregate` 管道执行。`COUNT(f)` 不计 `null` 与缺失；`COUNT(DISTINCT f)` 是精确去重（在 mongo 中收集去重集合，基数很大时占用内存）；没有匹配时 `COUNT`、`SUM` 为 `0`（`SUM` 与 es 一致，MySQL 为 `NULL`），其余为 `NULL`。
+  - 不带聚合函数时必须带 `LIMIT`，受 `max_query_limit`、`max_query_offset` 限制；`ORDER BY` 升序时 `NULL`（含缺失）在前，降序时在后，与 MySQL 一致。`SELECT` 只取回用到的字段（投影）。大 `OFFSET` 在 mongo 中需要跳过文档，较慢。
+  - 结果列转为文本：布尔为 `1`/`0`，`ObjectId` 为十六进制串，日期为 `YYYY-MM-DD HH:MM:SS.fff`（UTC），UUID 带连字符，`Decimal128` 与数字保持精度，子文档与数组为 JSON 文本（键按字节序排序），缺失的字段与 `null` 为 `NULL`。
+  - `SHOW INDEX` 返回集合的真实索引（每个键一行）：`Non_unique` 为 0 表示唯一（`_id_` 总是唯一），`Collation` 为 `A`/`D`（升序/降序），`text`、`hashed`、`2dsphere` 等特殊索引的 `Collation` 为 `NULL`，`Index_type` 分别为 `FULLTEXT`、`HASH`、`SPATIAL`，其余为 `BTREE`；稀疏、TTL、部分索引记在 `Index_comment`。
+  - `SHOW TABLE STATUS` 逐个集合用 `$collStats` 读取：`Rows` 为文档数，`Avg_row_length` 为平均文档大小，`Data_length` 为数据大小，`Engine` 为 `MongoDB`，`Create_time` 为 `NULL`；视图或没有权限时统计列为 `NULL`。集合很多时较慢。**smongo** 中 `Rows`、`Data_length` 是各分片之和，`Comment` 为 `shards=N`（多于一个分片时）；查询经 mongos 路由，对分片集合同样有效，表结构采样与查询的结果顺序以 mongos 返回为准。**rmongo** 按 `read_preference` 选择读取的节点，从节点上的数据可能落后。
+  - **INSERT**：`INSERT [INTO] [db.]collection (col, ...) VALUES (v, ...)[, (v, ...)]`，每行一个文档，最多 1000 行，用 `insertMany` 按顺序写入，需要 `WRITE` 权限。
+    - 列名必须指定（否则 1105）。列名可以是嵌套路径（`user.id`），不能包含以 `$` 开头的片段（与 `SELECT` 一样返回 1105）。列名不要求出现在采样得到的列中，`a` 与 `a.b` 同时出现时返回 1105。
+    - `_id` 列作为文档的 `_id`，不能为 NULL（1048）；不指定时由 mongo 生成。与已有文档的 `_id` 重复时返回 1062。集合不存在时自动创建，与 mongo 一致，不返回 1146。
+    - 值的规则与 es 相同（只能是字面量，见上文）。字符串字面量在采样得到的字段是 `ObjectId` 时（24 位十六进制）转为 `ObjectId`，是日期时按 UTC 转为日期，其余保持字符串。字段是布尔时，整数 `0`、`1` 转为 `false`、`true`，与查询一致。只有语句中含字符串或整数字面量时才采样，采样规则同 `SELECT`。
+    - 多行不是原子的：遇到错误时之前的行可能已经写入。
+  - **UPDATE**：`UPDATE [db.]collection SET col = v[, col = v ...] WHERE cond`，用 `updateMany` 更新，需要 `WRITE` 权限。
+    - 列名与 INSERT 相同，可以是嵌套路径（`user.id`），用 `$set` 只改该字段，其余字段保持不变。`_id` 不能更新（1105）。集合不存在返回 1146。值的规则同 INSERT：字符串在字段是 `ObjectId` 或日期时转换，整数 `0`、`1` 在字段是布尔时转为 `false`、`true`。
+    - 必须带 `WHERE`（否则 1105），不支持 `LIMIT`、`ORDER BY`。`WHERE` 的写法与 `SELECT` 相同，但只能是 mongo 能执行的条件，含网关条件时返回 1105。
+    - 多文档不是原子的：遇到错误时已更新的文档不会回滚。返回的影响行数为实际被修改的文档数（值未变的文档不计入）。
+  - **DELETE**：`DELETE FROM [db.]collection WHERE cond`，用 `deleteMany` 删除，需要 `WRITE` 权限。
+    - 必须带 `WHERE`（否则 1105），不支持 `LIMIT`、`ORDER BY`、多表删除。集合不存在返回 1146。`WHERE` 的写法与 `SELECT` 相同，但只能是 mongo 能执行的条件，含网关条件时返回 1105。
+    - 多文档不是原子的：遇到错误时已删除的文档不会回滚。返回的影响行数为实际删除的文档数。
+  - **DROP TABLE**：`DROP TABLE [IF EXISTS] [db.]collection`，删除整个集合，需要 `ADMIN` 权限。
+    - 只支持单表；不支持 `TEMPORARY`、多表、`CASCADE` / `RESTRICT`。`DROP DATABASE` 由网关管理连接，不会删除 mongo 中的库或集合；`DROP INDEX` 等其它形式返回 1105。
+    - 集合不存在返回 1146；带 `IF EXISTS` 时视为成功。
+    - 不支持 `INSERT ... SELECT`、`ON DUPLICATE KEY UPDATE`、`REPLACE` 与其它 DDL，返回 1105 或 1064。mongo 返回的错误以 1105 返回。
 - 不带 `FROM` 的 `SELECT` 始终由网关计算，即使当前库是外部库，不会发给外部库。需要在外部库中计算的表达式，请用 `USE name SELECT ... LIMIT n` 的形式。
 
 不支持预处理语句（`COM_STMT_PREPARE`），请使用文本协议。
@@ -261,4 +376,12 @@ SQL 语句中表名带库名（如 `` SELECT * FROM `db`.`t` ``）时，语句�
 gofmt -l .
 go vet ./...
 go test -race ./...
+```
+
+mongo 的集成测试需要真实的 mongo，默认跳过。设置环境变量后运行（副本集与 mongos 可以只测其一；测试在随机命名的库中建集合，结束时删除该库）：
+
+```bash
+DATAFLOW_TEST_RMONGO=127.0.0.1:27017 DATAFLOW_TEST_RMONGO_REPLSET=rs0 \
+DATAFLOW_TEST_SMONGO=127.0.0.1:27018 \
+go test ./server -run MongoIntegration -v
 ```

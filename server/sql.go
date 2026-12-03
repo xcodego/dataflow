@@ -12,12 +12,40 @@ func isWordByte(b byte) bool {
 	return b == '_' || b == '$' || b >= 0x80 || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
+// isWord 判断 t 是否是给定的关键字（不区分大小写）。
+func isWord(t token, word string) bool {
+	return t.kind == 'w' && strings.EqualFold(t.text, word)
+}
+
 // tokenSpan 是 token 在原文中的字节范围 [start, end)。
 type tokenSpan struct{ start, end int }
 
 func tokenize(s string) ([]token, error) {
 	toks, _, err := tokenizeSpans(s)
 	return toks, err
+}
+
+// stripComments 去掉语句中的注释后返回，用于转发给 MySQL（MySQL 不认识 // 注释）。
+// 两个 token 之间只有空白时原样保留；有注释时整段替换为一个空格，注释在 SQL 中等同于空白。
+// 字符串、反引号标识符中的 // # -- /* 不是注释，保持原样。s 必须能通过词法分析。
+func stripComments(s string) (string, error) {
+	_, spans, err := tokenizeSpans(s)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for i, sp := range spans {
+		if i > 0 {
+			gap := s[spans[i-1].end:sp.start]
+			if strings.TrimSpace(gap) == "" {
+				b.WriteString(gap)
+			} else {
+				b.WriteByte(' ')
+			}
+		}
+		b.WriteString(s[sp.start:sp.end])
+	}
+	return b.String(), nil
 }
 
 // tokenizeSpans 同 tokenize，并返回每个 token 在 s 中的位置，与返回的 token 一一对应。
@@ -30,7 +58,7 @@ func tokenizeSpans(s string) ([]token, []tokenSpan, error) {
 		switch {
 		case ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r':
 			i++
-		case ch == '#' || ch == '-' && strings.HasPrefix(s[i:], "--") && (i+2 >= len(s) || s[i+2] == ' ' || s[i+2] == '\t' || s[i+2] == '\n'):
+		case ch == '#' || strings.HasPrefix(s[i:], "//") || ch == '-' && strings.HasPrefix(s[i:], "--") && (i+2 >= len(s) || isSpace(s[i+2])):
 			end := strings.IndexByte(s[i:], '\n')
 			if end < 0 {
 				i = len(s)

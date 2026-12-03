@@ -272,7 +272,7 @@ func (c *conn) selectES(ctx context.Context, db *app.Database, p *parser) error 
 	if !aggregate {
 		hits := res.Hits.Hits
 		if gateway {
-			if hits, err = c.esGatewayHits(ctx, res, cond.resid, keys, esSort, from, size); err != nil {
+			if hits, err = c.esGatewayHits(ctx, "elasticsearch", res.Hits.Total.Value, res.Hits.Hits, cond.resid, keys, esSort, from, size); err != nil {
 				return err
 			}
 		}
@@ -322,16 +322,17 @@ type esHit struct {
 	Source map[string]any `json:"_source"`
 }
 
-// esGatewayHits 处理 es 返回的候选文档：按 resid 过滤，es 无法排序时按 keys 在网关排序，再按 from、size 分页。
-// 候选文档超过 esScanLimit 时返回错误，需要加上 es 能执行的条件缩小范围。
-func (c *conn) esGatewayHits(ctx context.Context, res *esSearchResult, resid []esResid, keys []esOrderKey,
+// esGatewayHits 处理外部库返回的候选文档（total 是命中总数，hits 是取回的文档）：按 resid 过滤，
+// 外部库无法排序时按 keys 在网关排序，再按 from、size 分页。engine 是外部库的名称，用于错误信息。
+// 候选文档超过 esScanLimit 时返回错误，需要加上外部库能执行的条件缩小范围。
+func (c *conn) esGatewayHits(ctx context.Context, engine string, total int64, hits []esHit, resid []esResid, keys []esOrderKey,
 	esSort bool, from, size uint64) ([]esHit, error) {
-	if res.Hits.Total.Value > esScanLimit {
-		return nil, newErr(1105, "HY000", "%d documents match the conditions that elasticsearch can evaluate, "+
-			"more than the %d the gateway can process; add conditions on fields to narrow them", res.Hits.Total.Value, esScanLimit)
+	if total > esScanLimit {
+		return nil, newErr(1105, "HY000", "%d documents match the conditions that %s can evaluate, "+
+			"more than the %d the gateway can process; add conditions on fields to narrow them", total, engine, esScanLimit)
 	}
-	kept := make([]esHit, 0, len(res.Hits.Hits))
-	for _, h := range res.Hits.Hits {
+	kept := make([]esHit, 0, len(hits))
+	for _, h := range hits {
 		ok := true
 		for _, r := range resid {
 			v, err := c.esEval(ctx, r.toks, h.Source)

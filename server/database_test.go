@@ -476,8 +476,12 @@ func TestShowCreateTableES(t *testing.T) {
 		"  `user.geo` json DEFAULT NULL COMMENT 'es type: geo_point',\n" +
 		"  `user.id` bigint unsigned DEFAULT NULL COMMENT 'es type: unsigned_long'\n" +
 		") ENGINE=Elasticsearch DEFAULT CHARSET=utf8mb4"
+	// 没有 USE 时，库名限定不能选库
+	if got := run(t, c, buf, "SHOW CREATE TABLE e.logs"); got.kind != 0xff || got.code != 1046 {
+		t.Errorf("no database selected: %+v", got)
+	}
 	for _, sql := range []string{
-		"SHOW CREATE TABLE e.logs", "show create table `e`.`logs`;", "USE e SHOW CREATE TABLE logs", "USE e SHOW CREATE TABLE e.logs",
+		"USE e SHOW CREATE TABLE logs", "USE e SHOW CREATE TABLE e.logs", "use `e` show create table `e`.`logs`;",
 	} {
 		got := run(t, c, buf, sql)
 		if got.kind != 'r' || !reflect.DeepEqual(got.cols, []string{"Table", "Create Table"}) || len(got.rows) != 1 ||

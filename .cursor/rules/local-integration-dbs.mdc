@@ -1,0 +1,15 @@
+---
+description: 功能联调只用本地忽略文件中的真实库连接；任何真实连接信息禁止进 git
+alwaysApply: true
+---
+
+# 本地真实库联调参数
+
+做功能、写或跑需要连真实后端的测试时：
+
+1. 只从 `.cursor/local-test-databases.md`（已 gitignore）读取完整 `CREATE DATABASE` 参数。
+2. 逻辑库名仅用：`db`（mysql）、`credis`、`sredis`、`es`、`mg`（rmongo）。
+3. **禁止**把真实连接信息写入任何会进 git 的内容：host / IP、port、user、password、database 实名、`host_from` / `host_to`、replica_set 实值、完整 `CREATE DATABASE` 语句、临时脚本、测试源码、规则、文档、日志样例、提交说明等。
+4. 测完删除本次写入的测试数据/临时对象；临时文件若含连接信息也不得 `git add`。
+5. 本地文件缺失时先问用户；不要把真实连接细节写进已跟踪的 `.cursor/rules` 或其它可提交文件。
+6. 纯逻辑/可 mock 的单元测试仍按 `go-testing` 规范，不强制依赖外网库。

@@ -77,7 +77,7 @@ func TestSelectES(t *testing.T) {
 	setResp(200, `{"hits":{"total":{"value":2},"hits":[
 		{"_source":{"level":"warn","user":{"id":9007199254740993},"ok":true}},
 		{"_source":{"level":"info"}}]}}`)
-	got := run(t, c, buf, "SELECT level, user.id AS uid, ok FROM e.logs WHERE level = 'warn' AND (n >= 10 OR msg = 'hello world') "+
+	got := run(t, c, buf, "USE e SELECT level, user.id AS uid, ok FROM e.logs WHERE level = 'warn' AND (n >= 10 OR msg = 'hello world') "+
 		"ORDER BY ts DESC, n LIMIT 5, 10")
 	if got.kind != 'r' || !reflect.DeepEqual(got.cols, []string{"level", "uid", "ok"}) ||
 		!reflect.DeepEqual(got.rows, [][]string{{"warn", "9007199254740993", "1"}, {"info", "NULL", "NULL"}}) {

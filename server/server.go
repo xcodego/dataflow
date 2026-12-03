@@ -292,7 +292,12 @@ func (c *conn) writeErr(me *mysqlError) error {
 }
 
 // writeResultSet 以文本协议发送结果集，所有列均为 VARCHAR。
+// MySQL 客户端不接受零列结果集（列数 0 的首字节 0x00 与 OK 包冲突），没有列信息时（如 mongo 集合不存在）
+// 改发 OK 包：客户端不会显示任何列，也不会出现客户端自拟的 field1 之类的列名。
 func (c *conn) writeResultSet(cols []string, rows [][]sql.NullString) error {
+	if len(cols) == 0 {
+		return c.writeOK(0)
+	}
 	if err := c.writePacket(appendLenenc(nil, uint64(len(cols)))); err != nil {
 		return err
 	}
@@ -358,11 +363,10 @@ func readNul(b []byte) (string, []byte, bool) {
 	return string(b[:i]), b[i+1:], true
 }
 
-func readLenenc(b []byte) (data, rest []byte, ok bool) {
+func readLenencInt(b []byte) (n uint64, rest []byte, ok bool) {
 	if len(b) == 0 {
-		return nil, b, false
+		return 0, b, false
 	}
-	var n uint64
 	var hdr int
 	switch first := b[0]; {
 	case first < 0xfb:
@@ -374,13 +378,20 @@ func readLenenc(b []byte) (data, rest []byte, ok bool) {
 	case first == 0xfe && len(b) >= 9:
 		n, hdr = binary.LittleEndian.Uint64(b[1:]), 9
 	default:
+		return 0, b, false
+	}
+	return n, b[hdr:], true
+}
+
+func readLenenc(b []byte) (data, rest []byte, ok bool) {
+	n, rest, ok := readLenencInt(b)
+	if !ok {
 		return nil, b, false
 	}
-	if uint64(len(b)-hdr) < n {
+	if uint64(len(rest)) < n {
 		return nil, b, false
 	}
-	end := hdr + int(n)
-	return b[hdr:end], b[end:], true
+	return rest[:n], rest[n:], true
 }
 
 // ---------- 错误 ----------

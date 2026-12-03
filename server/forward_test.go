@@ -114,13 +114,19 @@ func serveFakeMySQL(nc net.Conn) {
 }
 
 func fakeMySQLReply(c *conn, q string) error {
-	switch u := strings.ToUpper(q); {
-	case strings.HasPrefix(u, "SELECT"):
+	// 与真实 MySQL 一样忽略开头的注释，按第一个关键字判断语句类型
+	toks, _ := tokenize(q)
+	first := ""
+	if len(toks) > 0 {
+		first = strings.ToUpper(toks[0].text)
+	}
+	switch first {
+	case "SELECT":
 		return c.writeResultSet([]string{"id", "name"}, [][]sql.NullString{
 			{{String: "1", Valid: true}, {String: "alice", Valid: true}},
 			{{String: "2", Valid: true}, {}},
 		})
-	case strings.HasPrefix(u, "INSERT"):
+	case "INSERT":
 		return c.writeOK(3)
 	}
 	return c.writeErr(newErr(1064, "42000", "fake syntax error near '%s'", q))
@@ -478,7 +484,12 @@ func TestForwardOnce(t *testing.T) {
 		{"mysql unknown statement", "USE om CALL p()", 0xff, 1064, nil},
 		{"mysql unclosed quote", "USE om SELECT 'abc FROM t", 0xff, 1064, nil},
 		{"mysql redis command", "USE om GET k", 0xff, 1064, nil},
-		{"mysql only semicolon comment", "USE om /* x */ ;", 0xff, 1065, nil},
+		// name 之后只有注释与 ; 时不是语句，等同于 USE name（这里选的是当前库 orr，不改变会话状态）
+		{"use name with only comment", "USE orr /* x */ ;", 0, 0, nil},
+		{"mysql leading comment", "/* c */ USE om SELECT id, name FROM users LIMIT 10", 'r', 0, selectRows},
+		{"mysql comments around", "USE om /* a */ SELECT id, name /* b */ FROM users LIMIT 10 -- c", 'r', 0, selectRows},
+		{"mysql hash comment", "-- x\nUSE om SELECT id, name FROM users LIMIT 10 # c", 'r', 0, selectRows},
+		{"mysql comment before semicolon", "USE om SELECT id, name FROM users LIMIT 10 /* c */;", 'r', 0, selectRows},
 		// 拦截规则
 		{"mysql without limit", "USE om SELECT id FROM users", 0xff, 1105, nil},
 		{"mysql delete without where", "USE om DELETE FROM users", 0xff, 1105, nil},
@@ -1042,7 +1053,9 @@ func TestForwardRewritesSchema(t *testing.T) {
 	if got := run(t, c, buf, "CREATE DATABASE qs WITH (type='mysql', host='127.0.0.1', port="+port+", user='u', password='p', database='shop_real')"); got.kind != 0 {
 		t.Fatalf("create: %+v", got)
 	}
-	// 没有 USE，语句中的库名决定目标
+	if got := run(t, c, buf, "USE qs"); got.kind != 0 {
+		t.Fatalf("use: %+v", got)
+	}
 	err := c.query(context.Background(), "UPDATE `qs`.`users` SET name = 'x' WHERE id = 1")
 	var me *mysqlError
 	if !errors.As(err, &me) {
@@ -1053,7 +1066,8 @@ func TestForwardRewritesSchema(t *testing.T) {
 	}
 }
 
-// TestForwardQualifiedDB 语句中的 db.table 决定转发目标，忽略 USE 选中的库。
+// TestForwardQualifiedDB 没有 USE name 前缀的语句只转发给会话的当前库，表名中的库名限定不能选库，
+// 只能是当前库本身（否则是跨库语句）。
 func TestForwardQualifiedDB(t *testing.T) {
 	c, buf := newTestConn(t)
 	mysqlPort := itoa(startFakeMySQL(t))
@@ -1072,13 +1086,12 @@ func TestForwardQualifiedDB(t *testing.T) {
 		wantKind byte
 		wantCode uint16
 	}{
-		// 当前库是 redis，语句指定了 mysql 库：发给 mysql
-		{"redis use, mysql qualified", "qr", "SELECT id, name FROM `qm`.`users` LIMIT 10", 'r', 0},
-		// 当前库是 mysql，语句指定了 redis 库：SQL 不能发给 redis
-		{"mysql use, redis qualified", "qm", "SELECT id FROM qr.users LIMIT 10", 0xff, 1064},
-		// 语句指定的库不存在：与 USE 不存在的库一样返回 1049
-		{"unknown qualified", "qm", "SELECT id FROM nope.users LIMIT 10", 0xff, 1049},
-		// 一条语句不能跨库
+		// 库名限定是当前库本身：发给当前库
+		{"mysql use, self qualified", "qm", "SELECT id, name FROM `QM`.`users` LIMIT 10", 'r', 0},
+		// 库名限定不是当前库：不换目标，按跨库语句拒绝
+		{"redis use, mysql qualified", "qr", "SELECT id, name FROM `qm`.`users` LIMIT 10", 0xff, 1105},
+		{"mysql use, redis qualified", "qm", "SELECT id FROM qr.users LIMIT 10", 0xff, 1105},
+		{"unknown qualified", "qm", "SELECT id FROM nope.users LIMIT 10", 0xff, 1105},
 		{"cross database", "qm", "SELECT a.id FROM qm.users a JOIN qr.x b LIMIT 1", 0xff, 1105},
 		// 没有库名限定的表仍由 USE 选中的库处理
 		{"unqualified table", "qm", "SELECT u.id FROM users u LIMIT 10", 'r', 0},
@@ -1090,6 +1103,65 @@ func TestForwardQualifiedDB(t *testing.T) {
 			if got := run(t, c, buf, "USE "+tt.use); got.kind != 0 {
 				t.Fatalf("use: %+v", got)
 			}
+			got := run(t, c, buf, tt.sql)
+			if got.kind != tt.wantKind || got.code != tt.wantCode {
+				t.Fatalf("%q: kind=%v code=%d, want kind=%v code=%d", tt.sql, got.kind, got.code, tt.wantKind, tt.wantCode)
+			}
+		})
+	}
+}
+
+// TestStatementFlow 语句处理流程：USE name <语句> 一律转发给 name；没有前缀的语句先判断是否归网关，
+// 不归网关的转发给会话的当前库，没有选库或库不存在时报错；库的 CREATE / DROP / SHOW CREATE 不能与 USE name 连用。
+func TestStatementFlow(t *testing.T) {
+	c, buf := newTestConn(t)
+	mysqlPort := itoa(startFakeMySQL(t))
+	redisPort := itoa(startFakeRedis(t, "", ""))
+	if got := run(t, c, buf, "CREATE DATABASE fm WITH (type='mysql', host='127.0.0.1', port="+mysqlPort+", user='u', password='p', database='shop')"); got.kind != 0 {
+		t.Fatalf("create mysql: %+v", got)
+	}
+	if got := run(t, c, buf, "CREATE DATABASE fr WITH (type='sredis', host='127.0.0.1', port="+redisPort+")"); got.kind != 0 {
+		t.Fatalf("create redis: %+v", got)
+	}
+
+	tests := []struct {
+		name     string
+		sql      string
+		wantKind byte
+		wantCode uint16
+	}{
+		// 没有会话库：网关语句照常处理，转发语句报错
+		{"gateway without session", "SHOW DATABASES", 'r', 0},
+		{"gateway select without session", "SELECT 1", 'r', 0},
+		{"sql without session", "SELECT id FROM users LIMIT 1", 0xff, 1046},
+		{"redis command without session", "GET k", 0xff, 1046},
+		{"qualified sql without session", "SELECT id FROM fm.users LIMIT 1", 0xff, 1046},
+		// USE name <语句>：不需要会话库，目标由 name 决定
+		{"use mysql", "USE fm SELECT id, name FROM users LIMIT 10", 'r', 0},
+		{"use redis", "USE fr GET k", 'r', 0},
+		{"use unknown", "USE nope SELECT 1 FROM t LIMIT 1", 0xff, 1049},
+		// 库的管理语句与 USE name 连用是非法语句，也不会真的执行
+		{"use create database", "USE fm CREATE DATABASE x WITH (type='mysql')", 0xff, 1064},
+		{"use drop database", "USE fm DROP DATABASE fm", 0xff, 1064},
+		{"use show create database", "USE fm SHOW CREATE DATABASE fm", 0xff, 1064},
+		{"use redis drop database", "USE fr DROP DATABASE fr", 0xff, 1064},
+		{"use database still there", "USE fm SELECT id, name FROM users LIMIT 10", 'r', 0},
+		// 会话库不存在：设置时不校验，转发时报错
+		{"session unknown", "USE nope", 0, 0},
+		{"sql with unknown session", "SELECT id FROM users LIMIT 1", 0xff, 1049},
+		// 有会话库：非网关语句转发给它，网关语句仍由网关处理
+		{"session mysql", "USE fm", 0, 0},
+		{"sql with session", "SELECT id, name FROM users LIMIT 10", 'r', 0},
+		{"gateway with session", "SHOW DATABASES", 'r', 0},
+		{"session redis", "USE fr", 0, 0},
+		{"redis with session", "GET k", 'r', 0},
+		{"sql to redis session", "SELECT id FROM users LIMIT 1", 0xff, 1064},
+		// USE name <语句> 不改变会话库
+		{"use other once", "USE fm SELECT id, name FROM users LIMIT 10", 'r', 0},
+		{"session unchanged", "GET k", 'r', 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			got := run(t, c, buf, tt.sql)
 			if got.kind != tt.wantKind || got.code != tt.wantCode {
 				t.Fatalf("%q: kind=%v code=%d, want kind=%v code=%d", tt.sql, got.kind, got.code, tt.wantKind, tt.wantCode)

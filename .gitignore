@@ -29,6 +29,9 @@ go.work.sum
 # env file
 .env
 
+# Local-only live DB connection details for agent tests (host/IP/user/password/etc; never commit)
+.cursor/local-test-databases.md
+
 # Editor/IDE
 # .idea/
 # .vscode/
