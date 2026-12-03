@@ -1,0 +1,105 @@
+# TiDB 与 Dataflow SQL 覆盖回归测试
+
+请直接执行一套完整的 TiDB SQL 兼容性覆盖测试，比较「直连 TiDB」与「经 Dataflow 转发到 TiDB」的行为差异，并产出报告。
+
+**本任务只负责测试与报告，不要修改 Dataflow / TiDB 产品代码。** 发现的不一致记入报告即可；修复由后续单独任务处理。
+
+可复用已有脚手架：`test/tidb_compat/`（`cases.go` + `main.go`）。允许扩展用例与对比逻辑，但两轮必须使用完全相同的 SQL 集。
+
+## 连接（均关闭 TLS）
+
+| 端 | host | port | user | password | database |
+|---|---|---:|---|---|---|
+| TiDB 直连 | 127.0.0.1 | 4000 | root | `FLpctysTdHMPG6!f` | `test` |
+| Dataflow | 127.0.0.1 | 3206 | root | `root` | `tidb`（逻辑库，后端为 TiDB） |
+
+- Dataflow 非 TLS 认证需支持公钥检索（Go 驱动用 `mysql.Config` 构造 DSN；mysql CLI 加 `--get-server-public-key`）。
+- 连接配置缺失或连不上时先询问，不要自行假设。
+- 密码等连接信息只用于本地执行，不要写入会进 git 的源码常量；用 flag / 本地未跟踪配置传入。
+
+## 三阶段流程
+
+### 第一阶段：直连 TiDB
+
+1. 生成 / 更新覆盖面完整的 SQL 测试集（见下文「覆盖范围」与「回归重点」）。
+2. 初始化干净环境后，按顺序执行全部 SQL。
+3. 记录：成功/失败、错误码、错误信息、RowsAffected、LastInsertId、结果行、字段名/类型/可空、耗时。
+4. 保存完整 JSON 记录。
+
+### 第二阶段：经 Dataflow
+
+1. 使用**完全相同**的 SQL 测试集（禁止为 Dataflow 单独改写 SQL）。
+2. 再次初始化到与第一阶段相同的初始状态后执行。
+3. 记录维度与第一阶段相同。
+4. 保存完整 JSON 记录。
+
+### 第三阶段：对比与报告
+
+按用例 ID 逐条对比，生成 Markdown 报告。
+
+对比项：
+
+1. 成功 / 失败是否一致  
+2. 错误码、错误信息是否一致  
+3. RowsAffected 是否一致  
+4. LastInsertId 是否一致  
+5. 结果集数据是否一致（含 NULL / DECIMAL / JSON / DATETIME 等）  
+6. 字段数量、字段名、字段类型是否一致  
+
+结果集顺序：无 `ORDER BY` 的查询按多重集合比较，不能仅因行序不同判不一致。
+
+报告至少包含：
+
+- 总用例数；两端成功/失败数；完全一致数；不一致数  
+- 耗时统计（总和 / 平均）  
+- 按差异类型与按 Category 的汇总  
+- 不一致明细（醒目标记）：原始 SQL、两端结果、具体差异  
+- 对「仅字段类型不同、行数据相同」与「两端都成功但行数据不同」分开统计  
+
+输出目录建议：`test/tidb_compat/out/`（`REPORT.md`、`phase1_tidb.json`、`phase2_dataflow.json`、`diff.json`）。
+
+## 覆盖范围
+
+必须覆盖（可在现有 `compat_*` 表体系上扩展，不要测 database 级操作）：
+
+- **DDL**：`CREATE` / `ALTER` / `DROP` / `INDEX` / `TRUNCATE`；`SHOW TABLES` / `DESCRIBE` / `SHOW INDEX`  
+- **DML**：`INSERT` / `UPDATE` / `DELETE` / `REPLACE` / `INSERT ... ON DUPLICATE KEY UPDATE`；`INSERT ... SELECT`  
+- **SELECT**：`WHERE` / `ORDER BY` / `LIMIT` / `OFFSET` / `DISTINCT`；有/无 `ORDER BY`  
+- **聚合**：`COUNT` / `SUM` / `AVG` / `MIN` / `MAX` / `GROUP BY` / `HAVING`  
+- **JOIN**：`INNER` / `LEFT` / `RIGHT`；子查询；相关子查询  
+- **类型**：整数、浮点、`DECIMAL`、`VARCHAR`/`CHAR`/`TEXT`、`BLOB`、`JSON`、`DATE`/`DATETIME`/`TIMESTAMP`、`BOOLEAN`、`NULL`  
+- **事务**：`BEGIN` / `START TRANSACTION` / `COMMIT` / `ROLLBACK`，以及回滚后可见性  
+- **预处理**：Prepare + Query/Exec（含参数绑定）  
+- **函数/表达式**：`UPPER`/`LENGTH`/`COALESCE`/`IF`/`CONCAT`/`DATE_FORMAT`/`JSON_OBJECT`/`CAST`；**同时覆盖有 `FROM` 与无 `FROM` 的 SELECT**  
+- **边界/异常**：语法错误、不存在的表/列、唯一键冲突、NOT NULL、类型错误、空结果集、0 行 DML  
+- **守卫相关边界**（必须保留，用于回归）：无 `LIMIT` 的 `SELECT`；超大 `LIMIT`；无 `WHERE` 的 `UPDATE`/`DELETE`  
+
+**不要测**：`CREATE DATABASE` / `DROP DATABASE` 及任何 database 级管理语句（含 Dataflow 的逻辑库管理）。
+
+## 回归重点（基于既有基线，下次必须重新验证）
+
+上一轮基线（约 107 用例）：完全一致 41，不一致 66。下次覆盖测试至少重新验证以下类别是否仍存在或已消失，并在报告「主要发现」中点名：
+
+1. **列类型元数据**：转发结果集是否仍全部变为 `VARCHAR`，而 TiDB 直连为 `BIGINT`/`DECIMAL`/`JSON` 等。  
+2. **LastInsertId**：自增 `INSERT`/`REPLACE`/`UPSERT` 经 Dataflow 是否仍恒为 0。  
+3. **事务**：`BEGIN`/`COMMIT`/`ROLLBACK`/`START TRANSACTION` 是否仍被拒绝；若拒绝，后续自动提交是否造成与 TiDB 事务语义分叉（余额/行数等）。  
+4. **预处理**：是否仍返回 1295 `prepared statements are not supported`。  
+5. **转发守卫**：无 `LIMIT` 的 `SELECT`、超限 `LIMIT`、无 `WHERE` 的 `UPDATE`/`DELETE` 的行为。  
+6. **无 FROM 的 SELECT**：是否仍由网关本地求值（如裸 `CAST`/`DATE_FORMAT`），与带 `FROM` 转发 TiDB 的路径对比。  
+7. **行数据一致性**：在忽略列类型后，带 `LIMIT` 的常规 DDL/DML/SELECT/JOIN/聚合结果是否一致。  
+
+基线报告可参考：`test/tidb_compat/out/REPORT.md`（若仍存在）。不要把旧报告当作本轮结果；必须重新执行两轮。
+
+## 安全与隔离
+
+- 仅在上述专用本地环境执行。  
+- 两轮使用相同初始状态；每轮开始前清理并重建测试对象（如 `DROP TABLE IF EXISTS compat_*`）。  
+- 两轮不得互相污染；阶段结束后再次清理测试表。  
+- SQL 集两端完全一致。  
+- 单连接顺序执行（事务用同一连接）。  
+
+## 执行要求
+
+- 必须实际连接并跑完两轮 + 对比，不能只生成 SQL 或只写程序不跑。  
+- 跑前确认 TiDB `4000` 与 Dataflow `3206` 可用。  
+- 最终在对话中给出：总用例、一致/不一致、主要差异结论，并给出 `REPORT.md` 路径。  
