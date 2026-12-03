@@ -183,7 +183,9 @@ func (c *conn) forwardSQL(ctx context.Context, db *app.Database, text string, to
 		if err != nil {
 			return forwardErr(err)
 		}
-		return c.writeOK(uint64(n))
+		// MySQL/TiDB 自增写入会带回 last_insert_id；rw/postgres 驱动不支持时保持 0
+		id, _ := res.LastInsertId()
+		return c.writeOKResult(uint64(n), uint64(id))
 	}
 
 	rows, err := db.SQL.QueryContext(qctx, text)
@@ -191,7 +193,7 @@ func (c *conn) forwardSQL(ctx context.Context, db *app.Database, text string, to
 		return forwardErr(err)
 	}
 	defer rows.Close()
-	cols, err := rows.Columns()
+	cols, err := resultColsFrom(rows)
 	if err != nil {
 		return forwardErr(err)
 	}
@@ -216,7 +218,7 @@ func (c *conn) forwardSQL(ctx context.Context, db *app.Database, text string, to
 		// 如 WITH ... UPDATE 这类不返回结果集的语句
 		return c.writeOK(0)
 	}
-	return c.writeResultSet(cols, out)
+	return c.writeResultCols(cols, out)
 }
 
 // checkSQL 检查转发给 MySQL 的语句：首个关键字必须是支持的语句类型，只能有一条语句，括号必须配对。

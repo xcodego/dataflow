@@ -266,7 +266,7 @@ func (c *conn) showTables(ctx context.Context, p *parser, full, status bool) err
 		return newErr(1105, "HY000", "show tables on database '%s': %s", db.Name, err.Error())
 	}
 	defer dbRows.Close()
-	cols, err := dbRows.Columns()
+	cols, err := resultColsFrom(dbRows)
 	if err != nil {
 		return fmt.Errorf("columns of database %s: %w", db.Name, err)
 	}
@@ -286,7 +286,7 @@ func (c *conn) showTables(ctx context.Context, p *parser, full, status bool) err
 		return newErr(1105, "HY000", "show tables on database '%s': %s", db.Name, err.Error())
 	}
 	dbRows.Close()
-	return c.writeResultSet(cols, rows)
+	return c.writeResultCols(cols, rows)
 }
 
 // showRWTables 处理 rw 库的 SHOW [FULL] TABLES / SHOW TABLE STATUS：查 information_schema，

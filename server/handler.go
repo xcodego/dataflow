@@ -165,7 +165,7 @@ func (c *conn) selectStmt(ctx context.Context, p *parser) error {
 		return err
 	}
 	e := &exprParser{c: c, ctx: ctx, p: p}
-	var cols []string
+	var cols []resultCol
 	var row []sql.NullString
 	for {
 		start := p.pos
@@ -187,7 +187,7 @@ func (c *conn) selectStmt(ctx context.Context, p *parser) error {
 			a.kind == 'w' && !strings.EqualFold(a.text, "LIMIT") && !strings.EqualFold(a.text, "FROM") {
 			name = p.next().text
 		}
-		cols = append(cols, name)
+		cols = append(cols, v.column(name))
 		row = append(row, v.text())
 		if !p.sym(",") {
 			break
@@ -218,5 +218,5 @@ func (c *conn) selectStmt(ctx context.Context, p *parser) error {
 	if empty {
 		rows = nil
 	}
-	return c.writeResultSet(cols, rows)
+	return c.writeResultCols(cols, rows)
 }

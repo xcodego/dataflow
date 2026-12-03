@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,8 +29,41 @@ const (
 
 	statusAutocommit = 0x0002
 	charsetUTF8MB4   = 45
+	charsetBinary    = 63
 
 	comQuit = 0x01
+
+	// MySQL 列类型码（ColumnDefinition41.type）
+	mysqlTypeTiny       byte = 0x01
+	mysqlTypeShort      byte = 0x02
+	mysqlTypeLong       byte = 0x03
+	mysqlTypeFloat      byte = 0x04
+	mysqlTypeDouble     byte = 0x05
+	mysqlTypeNull       byte = 0x06
+	mysqlTypeTimestamp  byte = 0x07
+	mysqlTypeLongLong   byte = 0x08
+	mysqlTypeInt24      byte = 0x09
+	mysqlTypeDate       byte = 0x0a
+	mysqlTypeTime       byte = 0x0b
+	mysqlTypeDateTime   byte = 0x0c
+	mysqlTypeYear       byte = 0x0d
+	mysqlTypeBit        byte = 0x10
+	mysqlTypeJSON       byte = 0xf5
+	mysqlTypeNewDecimal byte = 0xf6
+	mysqlTypeTinyBlob   byte = 0xf9
+	mysqlTypeMediumBlob byte = 0xfa
+	mysqlTypeLongBlob   byte = 0xfb
+	mysqlTypeBlob       byte = 0xfc
+	mysqlTypeVarString  byte = 0xfd
+	mysqlTypeString     byte = 0xfe
+	mysqlTypeGeometry   byte = 0xff
+
+	flagNotNull  uint16 = 1 << 0
+	flagBlob     uint16 = 1 << 4
+	flagUnsigned uint16 = 1 << 5
+	flagBinary   uint16 = 1 << 7
+	flagEnum     uint16 = 1 << 8
+	flagSet      uint16 = 1 << 11
 )
 
 var (
@@ -268,9 +302,14 @@ func (c *conn) writePacket(p []byte) error {
 }
 
 func (c *conn) writeOK(affected uint64) error {
+	return c.writeOKResult(affected, 0)
+}
+
+// writeOKResult 写 OK 包，带上 affected_rows 与 last_insert_id。
+func (c *conn) writeOKResult(affected, lastInsertID uint64) error {
 	p := []byte{0x00}
 	p = appendLenenc(p, affected)
-	p = append(p, 0)
+	p = appendLenenc(p, lastInsertID)
 	p = binary.LittleEndian.AppendUint16(p, statusAutocommit)
 	p = append(p, 0, 0)
 	return c.writePacket(p)
@@ -291,29 +330,52 @@ func (c *conn) writeErr(me *mysqlError) error {
 	return c.writePacket(p)
 }
 
-// writeResultSet 以文本协议发送结果集，所有列均为 VARCHAR。
+// resultCol 是文本协议结果集的列定义。行值仍按文本发送，但列类型需与后端/表达式真实类型一致。
+type resultCol struct {
+	name     string
+	typ      byte
+	charset  uint16
+	length   uint32
+	flags    uint16
+	decimals byte
+}
+
+func varcharCol(name string) resultCol {
+	return resultCol{name: name, typ: mysqlTypeVarString, charset: charsetUTF8MB4, length: 1020}
+}
+
+// writeResultSet 以文本协议发送结果集；未提供类型时列声明为 VARCHAR。
 // MySQL 客户端不接受零列结果集（列数 0 的首字节 0x00 与 OK 包冲突），没有列信息时（如 mongo 集合不存在）
 // 改发 OK 包：客户端不会显示任何列，也不会出现客户端自拟的 field1 之类的列名。
 func (c *conn) writeResultSet(cols []string, rows [][]sql.NullString) error {
+	rc := make([]resultCol, len(cols))
+	for i, name := range cols {
+		rc[i] = varcharCol(name)
+	}
+	return c.writeResultCols(rc, rows)
+}
+
+func (c *conn) writeResultCols(cols []resultCol, rows [][]sql.NullString) error {
 	if len(cols) == 0 {
 		return c.writeOK(0)
 	}
 	if err := c.writePacket(appendLenenc(nil, uint64(len(cols)))); err != nil {
 		return err
 	}
-	for _, name := range cols {
+	for _, col := range cols {
 		p := make([]byte, 0, 64)
 		p = appendLenencStr(p, "def")
 		p = appendLenencStr(p, "")
 		p = appendLenencStr(p, "")
 		p = appendLenencStr(p, "")
-		p = appendLenencStr(p, name)
-		p = appendLenencStr(p, name)
+		p = appendLenencStr(p, col.name)
+		p = appendLenencStr(p, col.name)
 		p = append(p, 0x0c)
-		p = binary.LittleEndian.AppendUint16(p, charsetUTF8MB4)
-		p = binary.LittleEndian.AppendUint32(p, 1020)
-		p = append(p, 0xfd)
-		p = append(p, 0, 0, 0, 0, 0)
+		p = binary.LittleEndian.AppendUint16(p, col.charset)
+		p = binary.LittleEndian.AppendUint32(p, col.length)
+		p = append(p, col.typ)
+		p = binary.LittleEndian.AppendUint16(p, col.flags)
+		p = append(p, col.decimals, 0, 0)
 		if err := c.writePacket(p); err != nil {
 			return err
 		}
@@ -335,6 +397,146 @@ func (c *conn) writeResultSet(cols []string, rows [][]sql.NullString) error {
 		}
 	}
 	return c.writeEOF()
+}
+
+// resultColsFrom 从 database/sql 结果集读取列名与类型，供转发路径保留后端真实类型。
+func resultColsFrom(rows *sql.Rows) ([]resultCol, error) {
+	names, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+	cts, err := rows.ColumnTypes()
+	if err != nil {
+		return nil, err
+	}
+	cols := make([]resultCol, len(names))
+	for i, name := range names {
+		cols[i] = resultColFromColumnType(name, cts[i])
+	}
+	return cols, nil
+}
+
+func resultColFromColumnType(name string, ct *sql.ColumnType) resultCol {
+	col := varcharCol(name)
+	dbType := strings.ToUpper(strings.TrimSpace(ct.DatabaseTypeName()))
+	if dbType == "" {
+		return col
+	}
+	unsigned := false
+	switch {
+	case strings.HasPrefix(dbType, "UNSIGNED "):
+		unsigned = true
+		dbType = strings.TrimPrefix(dbType, "UNSIGNED ")
+	case strings.HasSuffix(dbType, " UNSIGNED"):
+		unsigned = true
+		dbType = strings.TrimSuffix(dbType, " UNSIGNED")
+	}
+	col.typ, col.charset, col.length, col.flags, col.decimals = mysqlColDef(dbType)
+	if unsigned {
+		col.flags |= flagUnsigned
+	}
+	if nullable, ok := ct.Nullable(); ok && !nullable {
+		col.flags |= flagNotNull
+	}
+	if precision, scale, ok := ct.DecimalSize(); ok {
+		switch col.typ {
+		case mysqlTypeNewDecimal:
+			if scale >= 0 && scale <= 30 {
+				col.decimals = byte(scale)
+			}
+			if precision > 0 {
+				if scale > 0 {
+					col.length = uint32(precision + 2)
+				} else {
+					col.length = uint32(precision + 1)
+				}
+			}
+		case mysqlTypeFloat, mysqlTypeDouble:
+			if scale >= 0 && scale <= 0x1f {
+				col.decimals = byte(scale)
+			} else {
+				col.decimals = 0x1f
+			}
+		case mysqlTypeTimestamp, mysqlTypeDateTime, mysqlTypeTime:
+			if scale >= 0 && scale <= 6 {
+				col.decimals = byte(scale)
+			}
+		}
+	}
+	if length, ok := ct.Length(); ok && length > 0 && length <= int64(^uint32(0)) {
+		col.length = uint32(length)
+	}
+	return col
+}
+
+// mysqlColDef 把 database/sql 的 DatabaseTypeName 映到协议列定义字段。
+func mysqlColDef(dbType string) (typ byte, charset uint16, length uint32, flags uint16, decimals byte) {
+	switch dbType {
+	case "TINYINT", "BOOL", "BOOLEAN":
+		return mysqlTypeTiny, charsetBinary, 4, 0, 0
+	case "SMALLINT", "INT2":
+		return mysqlTypeShort, charsetBinary, 6, 0, 0
+	case "MEDIUMINT":
+		return mysqlTypeInt24, charsetBinary, 9, 0, 0
+	case "INT", "INTEGER", "INT4":
+		return mysqlTypeLong, charsetBinary, 11, 0, 0
+	case "BIGINT", "INT8":
+		return mysqlTypeLongLong, charsetBinary, 20, 0, 0
+	case "FLOAT", "FLOAT4":
+		return mysqlTypeFloat, charsetBinary, 12, 0, 0x1f
+	case "DOUBLE", "DOUBLE PRECISION", "FLOAT8", "REAL":
+		return mysqlTypeDouble, charsetBinary, 22, 0, 0x1f
+	case "DECIMAL", "NUMERIC", "NEWDECIMAL":
+		return mysqlTypeNewDecimal, charsetBinary, 10, 0, 0
+	case "BIT":
+		return mysqlTypeBit, charsetBinary, 1, flagUnsigned, 0
+	case "YEAR":
+		return mysqlTypeYear, charsetBinary, 4, flagUnsigned, 0
+	case "DATE":
+		return mysqlTypeDate, charsetBinary, 10, flagBinary, 0
+	case "TIME":
+		return mysqlTypeTime, charsetBinary, 10, flagBinary, 0
+	case "DATETIME":
+		return mysqlTypeDateTime, charsetBinary, 19, flagBinary, 0
+	case "TIMESTAMP":
+		return mysqlTypeTimestamp, charsetBinary, 19, flagBinary, 0
+	case "CHAR":
+		return mysqlTypeString, charsetUTF8MB4, 1020, 0, 0
+	case "VARCHAR", "CHARACTER VARYING":
+		return mysqlTypeVarString, charsetUTF8MB4, 1020, 0, 0
+	case "BINARY":
+		return mysqlTypeString, charsetBinary, 1020, flagBinary, 0
+	case "VARBINARY", "BYTEA":
+		return mysqlTypeVarString, charsetBinary, 1020, flagBinary, 0
+	case "TINYTEXT":
+		return mysqlTypeTinyBlob, charsetUTF8MB4, 255, flagBlob, 0
+	case "TEXT", "BPCHAR":
+		return mysqlTypeBlob, charsetUTF8MB4, 65535, flagBlob, 0
+	case "MEDIUMTEXT":
+		return mysqlTypeMediumBlob, charsetUTF8MB4, 16777215, flagBlob, 0
+	case "LONGTEXT", "CLOB":
+		return mysqlTypeLongBlob, charsetUTF8MB4, 4294967295, flagBlob, 0
+	case "TINYBLOB":
+		return mysqlTypeTinyBlob, charsetBinary, 255, flagBlob | flagBinary, 0
+	case "BLOB":
+		return mysqlTypeBlob, charsetBinary, 65535, flagBlob | flagBinary, 0
+	case "MEDIUMBLOB":
+		return mysqlTypeMediumBlob, charsetBinary, 16777215, flagBlob | flagBinary, 0
+	case "LONGBLOB":
+		return mysqlTypeLongBlob, charsetBinary, 4294967295, flagBlob | flagBinary, 0
+	case "JSON", "JSONB":
+		return mysqlTypeJSON, charsetBinary, 4294967295, flagBlob | flagBinary, 0
+	case "ENUM":
+		return mysqlTypeString, charsetUTF8MB4, 1020, flagEnum, 0
+	case "SET":
+		return mysqlTypeString, charsetUTF8MB4, 1020, flagSet, 0
+	case "GEOMETRY":
+		return mysqlTypeGeometry, charsetBinary, 4294967295, flagBlob | flagBinary, 0
+	case "NULL":
+		return mysqlTypeNull, charsetBinary, 0, 0, 0
+	default:
+		return mysqlTypeVarString, charsetUTF8MB4, 1020, 0, 0
+	}
 }
 
 func appendLenenc(b []byte, n uint64) []byte {

@@ -86,6 +86,30 @@ func (v sqlVal) text() sql.NullString {
 	return sql.NullString{}
 }
 
+// column 返回本地表达式结果列的协议类型：整数 BIGINT、小数 DECIMAL、浮点 DOUBLE、
+// JSON 文本 JSON，其余字符串 VARCHAR；NULL 字面量为 NULL 类型。
+func (v sqlVal) column(name string) resultCol {
+	switch v.k {
+	case kInt:
+		return resultCol{name: name, typ: mysqlTypeLongLong, charset: charsetBinary, length: 20}
+	case kDec:
+		return resultCol{name: name, typ: mysqlTypeNewDecimal, charset: charsetBinary, length: 65, decimals: byte(v.scale)}
+	case kFloat:
+		return resultCol{name: name, typ: mysqlTypeDouble, charset: charsetBinary, length: 22, decimals: 0x1f}
+	case kStr:
+		if v.j {
+			return resultCol{name: name, typ: mysqlTypeJSON, charset: charsetBinary, length: 4294967295, flags: flagBlob | flagBinary}
+		}
+		n := uint32(len(v.s))
+		if n < 1020 {
+			n = 1020
+		}
+		return resultCol{name: name, typ: mysqlTypeVarString, charset: charsetUTF8MB4, length: n}
+	default:
+		return resultCol{name: name, typ: mysqlTypeNull, charset: charsetBinary}
+	}
+}
+
 // sv 返回非 NULL 值的字符串形式。
 func sv(v sqlVal) string { return v.text().String }
 
