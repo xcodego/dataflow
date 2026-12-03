@@ -87,7 +87,8 @@ func writeJSON(b *strings.Builder, v any) {
 			if i > 0 {
 				b.WriteString(", ")
 			}
-			b.WriteString(jsonQuote(k) + ": ")
+			b.WriteString(jsonQuote(k))
+			b.WriteString(": ")
 			writeJSON(b, x[k])
 		}
 		b.WriteByte('}')
