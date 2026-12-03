@@ -26,6 +26,7 @@ var dbTypes = map[string]struct {
 	"mysql":  {3306, []string{"host", "user", "database"}, []string{"port", "password"}},
 	"sredis": {6379, []string{"host"}, []string{"port", "user", "password", "database"}},
 	"credis": {6379, []string{"host"}, []string{"port", "user", "password", "host_from", "host_to"}},
+	"es":     {9200, []string{"host"}, []string{"port", "user", "password", "scheme"}},
 }
 
 // createDatabase 处理 CREATE DATABASE [IF NOT EXISTS] name WITH (key = value, ...)。
@@ -58,7 +59,7 @@ func (c *conn) createDatabase(ctx context.Context, p *parser) error {
 		}
 		key := strings.ToLower(k.text)
 		switch key {
-		case "type", "host", "port", "user", "password", "database", "host_from", "host_to",
+		case "type", "host", "port", "user", "password", "database", "host_from", "host_to", "scheme",
 			"connect_timeout", "read_timeout", "write_timeout", "max_open_conns", "max_idle_conns",
 			"conn_max_lifetime", "conn_max_idle_time", "pool_size", "min_idle_conns", "max_retries":
 		default:
@@ -87,7 +88,7 @@ func (c *conn) createDatabase(ctx context.Context, p *parser) error {
 	}
 	spec, ok := dbTypes[cfg.Type]
 	if !ok {
-		return newErr(1105, "HY000", "unsupported database type '%s', supported: mysql, sredis, credis", opts["type"])
+		return newErr(1105, "HY000", "unsupported database type '%s', supported: mysql, sredis, credis, es", opts["type"])
 	}
 	cfg.Port = spec.port
 	intOpts := app.DBIntOptions[cfg.Type]
@@ -112,6 +113,18 @@ func (c *conn) createDatabase(ctx context.Context, p *parser) error {
 	if s := opts["database"]; cfg.Type == "sredis" && s != "" {
 		if n, err := strconv.Atoi(s); err != nil || n < 0 {
 			return newErr(1105, "HY000", "invalid redis database '%s', must be a non-negative integer", s)
+		}
+	}
+	if cfg.Type == "es" {
+		scheme := strings.ToLower(opts["scheme"])
+		if _, ok := opts["scheme"]; ok && scheme != "http" && scheme != "https" {
+			return newErr(1105, "HY000", "invalid scheme '%s', must be 'http' or 'https'", opts["scheme"])
+		}
+		if scheme != "" {
+			cfg.Options = map[string]string{"scheme": scheme}
+		}
+		if opts["password"] != "" && opts["user"] == "" {
+			return newErr(1105, "HY000", "option 'password' requires option 'user'")
 		}
 	}
 	// host_from / host_to 必须成对出现，都没填就不替换

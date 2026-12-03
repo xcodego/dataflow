@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"dataflow/app"
 
@@ -354,6 +357,220 @@ func TestShowTables(t *testing.T) {
 	c.user = "root"
 }
 
+// es 库的 SHOW TABLES、SHOW TABLE STATUS 把 index 当作表。
+func TestShowTablesES(t *testing.T) {
+	c, buf := newTestConn(t)
+	var path string
+	status := http.StatusOK
+	es := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			io.WriteString(w, `{"cluster_name":"test"}`)
+			return
+		}
+		path = r.URL.Path
+		w.WriteHeader(status)
+		// 数字既可能是字符串也可能是数字；closed 索引没有统计信息
+		io.WriteString(w, `[
+			{"index":"logs-2","health":"yellow","status":"open","docs.count":"10","pri.store.size":"1000","creation.date":"1700000000000"},
+			{"index":"app","health":"green","status":"open","docs.count":3000000000,"pri.store.size":6000000000,"creation.date":"1700000000000"},
+			{"index":"old","health":null,"status":"close","docs.count":null,"pri.store.size":null,"creation.date":"1700000000000"},
+			{"index":"logs-1","health":"green","status":"open","docs.count":"0","pri.store.size":"208","creation.date":null},
+			{"index":".kibana","health":"green","status":"open","docs.count":"5","pri.store.size":"50","creation.date":"1700000000000"}]`)
+	}))
+	t.Cleanup(es.Close)
+	if got := run(t, c, buf, "CREATE DATABASE e WITH (type='es', host='127.0.0.1', port="+itoa(es.Listener.Addr().(*net.TCPAddr).Port)+")"); got.kind != 0 {
+		t.Fatalf("create es: %+v", got)
+	}
+
+	got := run(t, c, buf, "SHOW TABLES FROM e")
+	if want := [][]string{{"app"}, {"logs-1"}, {"logs-2"}, {"old"}}; got.kind != 'r' || !reflect.DeepEqual(got.cols, []string{"Tables_in_e"}) || !reflect.DeepEqual(got.rows, want) {
+		t.Errorf("show tables: %+v", got)
+	}
+	if path != "/_cat/indices" {
+		t.Errorf("path = %q", path)
+	}
+	run(t, c, buf, "USE e")
+	got = run(t, c, buf, "SHOW FULL TABLES LIKE 'logs-_'")
+	if want := [][]string{{"logs-1", "BASE TABLE"}, {"logs-2", "BASE TABLE"}}; got.kind != 'r' ||
+		!reflect.DeepEqual(got.cols, []string{"Tables_in_e (logs-_)", "Table_type"}) || !reflect.DeepEqual(got.rows, want) {
+		t.Errorf("show full tables like: %+v", got)
+	}
+	if got = run(t, c, buf, "SHOW TABLES LIKE 'x'"); got.kind != 'r' || len(got.rows) != 0 {
+		t.Errorf("show tables no match: %+v", got)
+	}
+
+	got = run(t, c, buf, "SHOW TABLE STATUS")
+	if got.kind != 'r' || !reflect.DeepEqual(got.cols, esStatusCols) || len(got.rows) != 4 {
+		t.Fatalf("show table status: %+v", got)
+	}
+	created := time.UnixMilli(1700000000000).Format(time.DateTime)
+	wants := [][]string{
+		{"app", "Elasticsearch", "3000000000", "2", "6000000000", created, "health=green, status=open"},
+		{"logs-1", "Elasticsearch", "0", "NULL", "208", "NULL", "health=green, status=open"},
+		{"logs-2", "Elasticsearch", "10", "100", "1000", created, "health=yellow, status=open"},
+		{"old", "Elasticsearch", "NULL", "NULL", "NULL", created, "health=, status=close"},
+	}
+	if !reflect.DeepEqual(got.rows, wants) {
+		t.Errorf("status rows:\n got %q\nwant %q", got.rows, wants)
+	}
+	if got = run(t, c, buf, "SHOW TABLE STATUS LIKE 'l%'"); got.kind != 'r' || len(got.rows) != 2 {
+		t.Errorf("show table status like: %+v", got)
+	}
+
+	status = http.StatusForbidden
+	if got = run(t, c, buf, "SHOW TABLES"); got.kind != 0xff || got.code != 1105 {
+		t.Errorf("es error: %+v", got)
+	}
+	c.user = "nobody"
+	if got = run(t, c, buf, "SHOW TABLES"); got.kind != 0xff || got.code != 1227 {
+		t.Errorf("no privilege: %+v", got)
+	}
+	c.user = "root"
+}
+
+// es 库的 SHOW CREATE TABLE 把 mapping 转成 MySQL 的建表语句。
+func TestShowCreateTableES(t *testing.T) {
+	c, buf := newTestConn(t)
+	es := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			io.WriteString(w, `{"cluster_name":"test"}`)
+		case "/logs/_mapping":
+			io.WriteString(w, `{"logs":{"mappings":{"properties":{
+				"msg":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":256}}},
+				"level":{"type":"keyword","ignore_above":32},
+				"tag":{"type":"keyword"},
+				"ts":{"type":"date"},
+				"n":{"type":"long"},
+				"ok":{"type":"boolean"},
+				"it's":{"type":"integer"},
+				"user":{"properties":{"id":{"type":"unsigned_long"},"geo":{"type":"geo_point"}}},
+				"items":{"type":"nested","properties":{"a":{"type":"keyword"}}},
+				"x":{"type":"alias","path":"n"}}}}}`)
+		case "/empty/_mapping":
+			io.WriteString(w, `{"empty":{"mappings":{}}}`)
+		case "/alias/_mapping":
+			io.WriteString(w, `{"a1":{"mappings":{}},"a2":{"mappings":{}}}`)
+		case "/closed/_mapping":
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, `{"error":{"type":"index_closed_exception"}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `{"error":{"type":"index_not_found_exception"}}`)
+		}
+	}))
+	t.Cleanup(es.Close)
+	if got := run(t, c, buf, "CREATE DATABASE e WITH (type='es', host='127.0.0.1', port="+itoa(es.Listener.Addr().(*net.TCPAddr).Port)+")"); got.kind != 0 {
+		t.Fatalf("create es: %+v", got)
+	}
+
+	want := "CREATE TABLE `logs` (\n" +
+		"  `it's` int DEFAULT NULL COMMENT 'es type: integer',\n" +
+		"  `items` json DEFAULT NULL COMMENT 'es type: nested',\n" +
+		"  `level` varchar(32) DEFAULT NULL COMMENT 'es type: keyword',\n" +
+		"  `msg` text DEFAULT NULL COMMENT 'es type: text',\n" +
+		"  `n` bigint DEFAULT NULL COMMENT 'es type: long',\n" +
+		"  `ok` tinyint(1) DEFAULT NULL COMMENT 'es type: boolean',\n" +
+		"  `tag` text DEFAULT NULL COMMENT 'es type: keyword',\n" +
+		"  `ts` datetime(3) DEFAULT NULL COMMENT 'es type: date',\n" +
+		"  `user.geo` json DEFAULT NULL COMMENT 'es type: geo_point',\n" +
+		"  `user.id` bigint unsigned DEFAULT NULL COMMENT 'es type: unsigned_long'\n" +
+		") ENGINE=Elasticsearch DEFAULT CHARSET=utf8mb4"
+	for _, sql := range []string{
+		"SHOW CREATE TABLE e.logs", "show create table `e`.`logs`;", "USE e SHOW CREATE TABLE logs", "USE e SHOW CREATE TABLE e.logs",
+	} {
+		got := run(t, c, buf, sql)
+		if got.kind != 'r' || !reflect.DeepEqual(got.cols, []string{"Table", "Create Table"}) || len(got.rows) != 1 ||
+			got.rows[0][0] != "logs" || got.rows[0][1] != want {
+			t.Errorf("%q: %+v\nwant %q", sql, got, want)
+		}
+	}
+	run(t, c, buf, "USE e")
+	if got := run(t, c, buf, "SHOW CREATE TABLE logs"); got.kind != 'r' || got.rows[0][1] != want {
+		t.Errorf("after USE: %+v", got)
+	}
+	if got := run(t, c, buf, "SHOW CREATE TABLE empty"); got.kind != 'r' ||
+		got.rows[0][1] != "CREATE TABLE `empty` (\n) ENGINE=Elasticsearch DEFAULT CHARSET=utf8mb4" {
+		t.Errorf("empty mapping: %+v", got)
+	}
+
+	// SHOW COLUMNS：与 SHOW CREATE TABLE 同一份 mapping，列顺序一致
+	for _, sql := range []string{"SHOW COLUMNS FROM logs", "show fields in e.logs;", "SHOW COLUMNS FROM `logs` FROM E", "USE e SHOW COLUMNS FROM logs"} {
+		got := run(t, c, buf, sql)
+		if got.kind != 'r' || !reflect.DeepEqual(got.cols, []string{"Field", "Type", "Null", "Key", "Default", "Extra"}) || len(got.rows) != 10 ||
+			!reflect.DeepEqual(got.rows[0], []string{"it's", "int", "YES", "", "NULL", ""}) ||
+			!reflect.DeepEqual(got.rows[2], []string{"level", "varchar(32)", "YES", "", "NULL", ""}) ||
+			!reflect.DeepEqual(got.rows[9], []string{"user.id", "bigint unsigned", "YES", "", "NULL", ""}) {
+			t.Errorf("%q: %+v", sql, got)
+		}
+	}
+	got := run(t, c, buf, "SHOW FULL COLUMNS FROM logs LIKE 'user.%'")
+	wantFull := [][]string{
+		{"user.geo", "json", "NULL", "YES", "", "NULL", "", "select", "es type: geo_point"},
+		{"user.id", "bigint unsigned", "NULL", "YES", "", "NULL", "", "select", "es type: unsigned_long"},
+	}
+	if got.kind != 'r' || !reflect.DeepEqual(got.cols, []string{"Field", "Type", "Collation", "Null", "Key", "Default", "Extra", "Privileges", "Comment"}) ||
+		!reflect.DeepEqual(got.rows, wantFull) {
+		t.Errorf("show full columns: %+v", got)
+	}
+	if got = run(t, c, buf, "SHOW FULL COLUMNS FROM logs LIKE 'msg'"); got.kind != 'r' || len(got.rows) != 1 || got.rows[0][2] != "utf8mb4_bin" {
+		t.Errorf("show full columns text: %+v", got)
+	}
+	if got = run(t, c, buf, "SHOW COLUMNS FROM empty"); got.kind != 'r' || len(got.rows) != 0 {
+		t.Errorf("show columns empty mapping: %+v", got)
+	}
+
+	// SHOW INDEX：空结果集，不检查 index 是否存在
+	for _, sql := range []string{"SHOW INDEX FROM logs", "show keys in e.logs;", "SHOW INDEXES FROM nope FROM e", "USE e SHOW INDEX FROM logs"} {
+		got := run(t, c, buf, sql)
+		if got.kind != 'r' || !reflect.DeepEqual(got.cols, showIndexCols) || len(got.rows) != 0 {
+			t.Errorf("%q: %+v", sql, got)
+		}
+	}
+
+	tests := []struct {
+		name     string
+		sql      string
+		wantCode uint16
+	}{
+		{"not found", "SHOW CREATE TABLE nope", 1146},
+		{"index missing from", "SHOW INDEX", 1064},
+		{"index missing name", "SHOW INDEX FROM", 1064},
+		{"index unknown db", "SHOW INDEX FROM logs FROM nope", 1049},
+		{"index extra", "SHOW INDEX FROM logs junk", 1064},
+		{"columns not found", "SHOW COLUMNS FROM nope", 1146},
+		{"columns multiple", "SHOW COLUMNS FROM alias", 1105},
+		{"columns missing from", "SHOW COLUMNS", 1064},
+		{"columns missing name", "SHOW COLUMNS FROM", 1064},
+		{"columns unknown db", "SHOW COLUMNS FROM logs FROM nope", 1049},
+		{"columns like not string", "SHOW COLUMNS FROM logs LIKE x", 1064},
+		{"columns where", "SHOW COLUMNS FROM logs WHERE Field = 'n'", 1064},
+		{"columns extra", "SHOW COLUMNS FROM logs junk", 1064},
+		{"wildcard", "SHOW CREATE TABLE `lo*`", 1146},
+		{"multiple", "SHOW CREATE TABLE alias", 1105},
+		{"closed", "SHOW CREATE TABLE closed", 1105},
+		{"missing name", "SHOW CREATE TABLE", 1064},
+		{"extra", "SHOW CREATE TABLE logs junk", 1064},
+		{"dot only", "SHOW CREATE TABLE e.", 1064},
+		{"other statement", "DELETE FROM logs WHERE n = 1", 1105},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := run(t, c, buf, tt.sql); got.kind != 0xff || got.code != tt.wantCode {
+				t.Fatalf("%q: kind=%v code=%d, want code=%d", tt.sql, got.kind, got.code, tt.wantCode)
+			}
+		})
+	}
+
+	c.user = "nobody"
+	for _, sql := range []string{"SHOW CREATE TABLE logs", "SHOW COLUMNS FROM logs", "SHOW INDEX FROM logs"} {
+		if got := run(t, c, buf, sql); got.kind != 0xff || got.code != 1227 {
+			t.Errorf("%q no privilege: %+v", sql, got)
+		}
+	}
+	c.user = "root"
+}
+
 // startFakeRedis 启动最小的 RESP 服务，应答 go-redis 建连和 PING 所需的命令。
 // slotsHost 非空时当作集群节点：CLUSTER SLOTS 通告 slotsHost:自身端口，模拟集群返回外网连不上的内网地址。
 func startFakeRedis(t *testing.T, password, slotsHost string) int {
@@ -605,6 +822,14 @@ func TestCreateDatabaseOptions(t *testing.T) {
 		{"redis conn_max_idle_time zero", "type='sredis', host='h', conn_max_idle_time=0"},
 		{"redis max_retries too big", "type='credis', host='h', max_retries=11"},
 		{"redis max_open_conns", "type='sredis', host='h', max_open_conns=1"},
+		{"es missing host", "type='es', port=9200"},
+		{"es database", "type='es', host='h', database='d'"},
+		{"es bad scheme", "type='es', host='h', scheme='ftp'"},
+		{"es empty scheme", "type='es', host='h', scheme=''"},
+		{"es password without user", "type='es', host='h', password='p'"},
+		{"es max_idle_conns zero", "type='es', host='h', max_idle_conns=0"},
+		{"es max_open_conns", "type='es', host='h', max_open_conns=1"},
+		{"scheme on mysql", "type='mysql', host='h', user='u', database='d', scheme='http'"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -616,5 +841,88 @@ func TestCreateDatabaseOptions(t *testing.T) {
 				t.Error("failed create left a record")
 			}
 		})
+	}
+}
+
+func TestCreateESDatabase(t *testing.T) {
+	c, buf := newTestConn(t)
+	// 模拟开启了安全认证的 ES：根路径要求 Basic 认证 elastic/pw
+	es := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u, p, ok := r.BasicAuth(); r.URL.Path != "/" || !ok || u != "elastic" || p != "pw" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		io.WriteString(w, `{"cluster_name":"test"}`)
+	}))
+	t.Cleanup(es.Close)
+	port := es.Listener.Addr().(*net.TCPAddr).Port
+	create := func(name, opts string) reply {
+		return run(t, c, buf, "CREATE DATABASE "+name+" WITH ("+opts+")")
+	}
+	base := "type='ES', host='127.0.0.1', port=" + itoa(port)
+
+	if got := create("e", base+", user='elastic', password='pw', scheme='HTTP', read_timeout=10"); got.kind != 0 {
+		t.Fatalf("create es: %+v", got)
+	}
+	db := app.GetDatabase("e")
+	if db == nil || db.Type != "es" || db.ES == nil || db.SQL != nil || db.Redis != nil {
+		t.Fatalf("after create: %+v", db)
+	}
+	if err := db.Ping(context.Background()); err != nil {
+		t.Fatalf("es ping: %v", err)
+	}
+	if want := "http://127.0.0.1:" + itoa(port); db.ES.BaseURL != want {
+		t.Errorf("base url = %q, want %q", db.ES.BaseURL, want)
+	}
+	var createSQL, pwd string
+	if err := app.Meta.QueryRow(`SELECT create_sql, password FROM databases WHERE name = 'e'`).Scan(&createSQL, &pwd); err != nil {
+		t.Fatal(err)
+	}
+	want := "CREATE DATABASE `e` WITH (type = 'es', host = '127.0.0.1', port = " + itoa(port) + ", user = 'elastic', password = '', read_timeout = '10', scheme = 'http')"
+	if createSQL != want || pwd == "" || pwd == "pw" {
+		t.Errorf("create_sql=%q password=%q, want create_sql=%q", createSQL, pwd, want)
+	}
+
+	// 转发暂不支持，返回明确的错误而不是 panic
+	for _, sql := range []string{"USE e", "SELECT * FROM t LIMIT 1", "USE e GET /_cat/indices"} {
+		got := run(t, c, buf, sql)
+		if sql == "USE e" {
+			if got.kind != 0 {
+				t.Fatalf("%q: %+v", sql, got)
+			}
+			continue
+		}
+		if got.kind != 0xff || got.code != 1105 {
+			t.Errorf("%q: kind=%v code=%d, want 1105", sql, got.kind, got.code)
+		}
+	}
+
+	// 认证失败、地址不可达都不留记录
+	if got := create("bad", base+", user='elastic', password='x'"); got.kind != 0xff || got.code != 1105 {
+		t.Errorf("wrong password: %+v", got)
+	}
+	if got := create("noauth", base); got.kind != 0xff || got.code != 1105 {
+		t.Errorf("no credentials: %+v", got)
+	}
+	if got := create("dead", "type='es', host='127.0.0.1', port=1"); got.kind != 0xff || got.code != 1105 {
+		t.Errorf("unreachable: %+v", got)
+	}
+	for _, name := range []string{"bad", "noauth", "dead"} {
+		if app.GetDatabase(name) != nil || countRecords(t, name) != 0 {
+			t.Errorf("failed create left %q behind", name)
+		}
+	}
+
+	// 重启后从 meta.db 恢复，凭据与 scheme 仍然生效
+	Stop()
+	app.Stop()
+	if err := app.Init(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if db := app.GetDatabase("e"); db == nil || db.ES == nil || db.Ping(context.Background()) != nil {
+		t.Fatalf("es after restart: %+v", db)
+	}
+	if got := run(t, c, buf, "DROP DATABASE e"); got.kind != 0 || app.GetDatabase("e") != nil {
+		t.Fatalf("drop es: %+v", got)
 	}
 }

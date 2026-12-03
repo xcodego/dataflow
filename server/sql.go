@@ -48,6 +48,19 @@ func tokenizeSpans(s string) ([]token, []tokenSpan, error) {
 			for j < len(s) && (s[j] >= '0' && s[j] <= '9' || s[j] == '.') {
 				j++
 			}
+			// 科学计数法：1e3、1.5E-2；e 后面没有数字时不是指数部分
+			if j < len(s) && (s[j] == 'e' || s[j] == 'E') {
+				k := j + 1
+				if k < len(s) && (s[k] == '+' || s[k] == '-') {
+					k++
+				}
+				if k < len(s) && s[k] >= '0' && s[k] <= '9' {
+					for k < len(s) && s[k] >= '0' && s[k] <= '9' {
+						k++
+					}
+					j = k
+				}
+			}
 			toks = append(toks, token{'n', s[i:j]})
 			i = j
 		case isWordByte(ch):
@@ -150,9 +163,27 @@ func tokenizeSpans(s string) ([]token, []tokenSpan, error) {
 	return toks, spans, nil
 }
 
+// parser 是语句的递归下降解析器。src 与 spans 可选，有时用于取得表达式的原始文本（如列名）。
 type parser struct {
-	toks []token
-	pos  int
+	toks  []token
+	pos   int
+	src   string
+	spans []tokenSpan
+}
+
+// text 返回 [from, to) 范围内 token 的原文；没有位置信息时用空格拼接 token。
+func (p *parser) text(from, to int) string {
+	if from >= to {
+		return ""
+	}
+	if p.spans == nil || to > len(p.spans) {
+		parts := make([]string, 0, to-from)
+		for _, t := range p.toks[from:to] {
+			parts = append(parts, t.text)
+		}
+		return strings.Join(parts, " ")
+	}
+	return p.src[p.spans[from].start:p.spans[to-1].end]
 }
 
 func (p *parser) peek() token {

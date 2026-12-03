@@ -40,6 +40,11 @@ CREATE DATABASE redis WITH (
     host_from = '172.16.0.10', host_to = '203.0.113.10'
 );
 
+-- Elasticsearch，开启了安全认证时带 user / password，https 用 scheme 指定
+CREATE DATABASE es WITH (
+    type = 'es', host = '127.0.0.1', port = 9200, user = 'elastic', password = 'your-es-password', scheme = 'https'
+);
+
 DROP DATABASE [IF EXISTS] db;
 
 SHOW CREATE DATABASE db;
@@ -52,26 +57,28 @@ SHOW CREATE DATABASE db;
 | `mysql` | MySQL | `host`、`user`、`database` | `port`（3306）、`password`，以及下表的数值选项 | `GetDatabase(name).SQL`（`*sql.DB`） |
 | `sredis` | Redis 单机 | `host` | `port`（6379）、`user`、`password`、`database`（库序号，非负整数，默认 0），以及下表的数值选项 | `GetDatabase(name).Redis`（`redis.UniversalClient`，`sredis` 实际是 `*redis.Client`） |
 | `credis` | Redis Cluster | `host` | `port`（6379）、`user`、`password`、`host_from`、`host_to`，以及下表的数值选项 | `GetDatabase(name).Redis`（`redis.UniversalClient`，`credis` 实际是 `*redis.ClusterClient`） |
+| `es` | Elasticsearch | `host` | `port`（9200）、`user`、`password`（必须同时指定 `user`）、`scheme`（`http`（默认）或 `https`，不区分大小写），以及下表的数值选项 | `GetDatabase(name).ES`（`*app.ESClient`，见下文） |
 
 数值选项（超时、连接池等）都是整数，时间单位为秒。未指定时使用括号中的默认值，取值超出范围返回 1105：
 
-| 选项 | mysql（默认值，范围） | sredis / credis（默认值，范围） | 说明 |
-| --- | --- | --- | --- |
-| `connect_timeout` | 5（1–300） | 5（1–300） | 建立连接的超时，也用于创建时的 ping |
-| `read_timeout` | 30（1–3600） | 3（1–300） | 读超时，防止请求长时间挂起。需要执行更慢的查询时调大 |
-| `write_timeout` | 30（1–3600） | 3（1–300） | 写超时 |
-| `max_open_conns` | 100（1–1000） | — | 连接池最大连接数 |
-| `max_idle_conns` | 50（0–1000） | — | 连接池最大空闲连接数 |
-| `conn_max_lifetime` | 1800（0–86400） | — | 连接最长存活时间，0 表示不限 |
-| `conn_max_idle_time` | 300（0–86400） | 300（1–86400） | 连接最长空闲时间，0 表示不限（redis 不接受 0）。应小于中间负载均衡器的空闲断开时间 |
-| `pool_size` | — | 100（1–1000） | 连接池大小。credis 下每个主节点各有这么多连接 |
-| `min_idle_conns` | — | 10（0–1000） | 连接池保持的最少空闲连接数 |
-| `max_retries` | — | 3（0–10） | 网络错误时的重试次数，0 表示不重试 |
+| 选项 | mysql（默认值，范围） | sredis / credis（默认值，范围） | es（默认值，范围） | 说明 |
+| --- | --- | --- | --- | --- |
+| `connect_timeout` | 5（1–300） | 5（1–300） | 5（1–300） | 建立连接的超时（es 含 TLS 握手），也用于创建时的 ping |
+| `read_timeout` | 30（1–3600） | 3（1–300） | 30（1–3600） | 读超时，防止请求长时间挂起。需要执行更慢的查询时调大。es 为单个请求的总超时 |
+| `write_timeout` | 30（1–3600） | 3（1–300） | — | 写超时 |
+| `max_open_conns` | 100（1–1000） | — | — | 连接池最大连接数 |
+| `max_idle_conns` | 50（0–1000） | — | 50（1–1000） | 连接池最大空闲连接数 |
+| `conn_max_lifetime` | 1800（0–86400） | — | — | 连接最长存活时间，0 表示不限 |
+| `conn_max_idle_time` | 300（0–86400） | 300（1–86400） | 300（0–86400） | 连接最长空闲时间，0 表示不限（redis 不接受 0）。应小于中间负载均衡器的空闲断开时间 |
+| `pool_size` | — | 100（1–1000） | — | 连接池大小。credis 下每个主节点各有这么多连接 |
+| `min_idle_conns` | — | 10（0–1000） | — | 连接池保持的最少空闲连接数 |
+| `max_retries` | — | 3（0–10） | — | 网络错误时的重试次数，0 表示不重试 |
 
 - 数值选项未指定时不保存，也不出现在 `create_sql` 中，而是在连接时取当前版本的默认值。因此升级后，未指定这些选项的已有连接会在下次启动时使用新默认值（如 mysql 的 `max_open_conns` 从不限变为 100）。需要固定某个值时，建连时显式指定即可。
+- `es` 创建时请求 `GET /` 验证连通与认证（需返回 200），所以认证失败、`scheme` 与服务端不符都会创建失败。`user` 非空时使用 Basic 认证；证书按系统根证书校验，不支持跳过校验；不使用环境变量中的代理。`USE es` 之后可以用 SQL 查询，见 [转发](#转发)。业务代码用 `GetDatabase(name).ES.Do(ctx, method, path, body)` 发请求（`path` 以 `/` 开头，调用方关闭响应体）。
 - `host` 是主机名或 IP，`database` 是外部数据库中的库名；`type` 对所有类型必填，不区分大小写。
 - `credis` 的 `host:port` 是种子节点，其余节点由集群返回。集群返回的节点地址可能是内网 IP，外网连不上，此时用 `host_from` / `host_to` 把节点地址里的主机部分（精确匹配，端口不变）换成外网地址。两者**必须成对出现**，都不填就不替换；只填一个返回 1105。创建时会 ping 所有主节点，所以替换后的地址不可达会直接报错。
-- 业务代码通过 `app.GetDatabase(name)` 取得 `*app.Database`（不存在返回 `nil`），用它的 `Type` 判断类型，再用对应字段：`mysql` 用 `SQL`，`sredis` / `credis` 用 `Redis`，其余字段为 `nil`。
+- 业务代码通过 `app.GetDatabase(name)` 取得 `*app.Database`（不存在返回 `nil`），用它的 `Type` 判断类型，再用对应字段：`mysql` 用 `SQL`，`sredis` / `credis` 用 `Redis`，`es` 用 `ES`，其余字段为 `nil`。
 
 - `db` 是连接的名称，不区分大小写，保存时统一转为小写，不能重复。
 - 创建时会真正连接并 ping（超时 5 秒），失败则返回错误，不保存记录。
@@ -131,11 +138,31 @@ SET NAMES charset [COLLATE collation];
 
 | 语句 | 说明 |
 | --- | --- |
-| `SELECT expr [AS alias], ...` | 仅支持不带 `FROM` 的查询：变量、字面量、`VERSION()`、`DATABASE()`、`USER()`、`CURRENT_USER()`、`CONNECTION_ID()`，可带 `LIMIT`。带 `FROM` 的查询转发给当前库。需要 `READ` |
+| `SELECT expr [AS alias], ...` | 仅支持不带 `FROM` 的查询：每列是一个表达式（见下文），可带 `LIMIT`。带 `FROM` 的查询转发给当前库。需要 `READ` |
 | `SHOW DATABASES` | 列出所有外部连接的名称（`Database` 列），按名称排序，数据来自 `meta.db` 的 `databases` 表。需要 `READ` |
 | `USE name` | 修改会话的当前库名，`DATABASE()` 会返回它。不校验是否存在，转发时若库不存在返回 1049 |
 | `USE name <语句>` | 只对这一条语句生效：语句原样转发给 `name` 指定的库，不改变会话的当前库，见 [转发](#转发) |
 
+#### 无 FROM 的 SELECT 表达式
+
+`SELECT` 不带 `FROM` 时，每一列是一个表达式，网关直接计算，例如 `SELECT 102960 * 4`、`SELECT ROUND(3.14159, 2) AS pi2`。列名为别名；没有别名时为表达式的原文（字符串字面量为其内容）。
+
+- **运算符**，优先级从低到高：`OR`、`XOR`、`AND`、`NOT`、比较 `= <> != < <= > >= <=>`（`<=>` 对 NULL 安全）与 `IS [NOT] NULL | TRUE | FALSE`、`[NOT] BETWEEN ... AND ...`、`[NOT] IN (...)`、`[NOT] LIKE`（`%`、`_`，`\` 转义，区分大小写）、`+ -`、`* / DIV % MOD`、一元 `- + !`、括号。位运算（`& | ^ ~ << >>`）暂不支持。
+- **数值类型**：整数为 BIGINT，溢出返回 1690；小数字面量与 `/` 的结果为 DECIMAL，精确计算，`/` 的小数位数为被除数的小数位数加 4（如 `10 / 4` 得 `2.5000`）；科学计数法（`1e3`）与数学函数的结果为 DOUBLE。`/`、`DIV`、`%`、`MOD` 的除数为 0 时返回 NULL。字符串参与运算时取前导数字，没有则为 0（`'12abc' * 2` 得 `24`）。
+- **NULL**：算术与比较中任一操作数为 NULL 结果为 NULL；`AND`、`OR` 按三值逻辑计算。`TRUE`、`FALSE` 即 1、0。
+- **CASE**：`CASE x WHEN v THEN r ... [ELSE d] END` 与 `CASE WHEN cond THEN r ... [ELSE d] END`，没有匹配且没有 `ELSE` 时为 NULL。
+- **函数**（名称不区分大小写，参数个数不符返回 1582，未知函数返回 1305）：
+
+  | 类别 | 函数 |
+  | --- | --- |
+  | 数学 | `ABS`、`CEIL` / `CEILING`、`FLOOR`、`ROUND(x[, d])`、`TRUNCATE(x, d)`、`MOD`、`POW` / `POWER`、`SQRT`、`EXP`、`LN`、`LOG([b, ]x)`、`LOG2`、`LOG10`、`SIGN`、`PI()`、`RAND([seed])`、`SIN`、`COS`、`TAN`、`ASIN`、`ACOS`、`ATAN(x[, y])`、`DEGREES`、`RADIANS`、`GREATEST`、`LEAST` |
+  | 字符串 | `CONCAT`、`CONCAT_WS`、`LENGTH`（字节数）、`CHAR_LENGTH` / `CHARACTER_LENGTH`（字符数）、`UPPER` / `UCASE`、`LOWER` / `LCASE`、`SUBSTRING` / `SUBSTR` / `MID(s, pos[, len])`、`LEFT`、`RIGHT`、`TRIM`、`LTRIM`、`RTRIM`（只去空格）、`REPLACE`、`REPEAT`、`REVERSE`、`LPAD`、`RPAD`、`INSTR(s, sub)`、`LOCATE(sub, s[, pos])` |
+  | 控制流 | `IF`、`IFNULL`、`NULLIF`、`COALESCE`、`ISNULL` |
+  | 时间 | `NOW([fsp])` / `CURRENT_TIMESTAMP` / `LOCALTIME` / `LOCALTIMESTAMP`、`CURDATE` / `CURRENT_DATE`、`CURTIME([fsp])` / `CURRENT_TIME`、`UNIX_TIMESTAMP([str])`（使用服务器本地时区） |
+  | JSON | `JSON_EXTRACT(doc, path[, path]...)`（等价于 `doc->'path'`）、`doc->>'path'` / `JSON_UNQUOTE`、`JSON_VALUE(doc, path)`、`JSON_VALID`、`JSON_TYPE`、`JSON_LENGTH(doc[, path])`、`JSON_KEYS(doc[, path])`、`JSON_CONTAINS(doc, cand[, path])`、`JSON_CONTAINS_PATH(doc, 'one'\|'all', path, ...)`、`JSON_ARRAY`、`JSON_OBJECT`、`JSON_QUOTE`。结果为 JSON 文本，格式与 MySQL 一致（`", "`、`": "` 分隔，键按长度再按字节排序）；JSON 值与字符串、数字比较时先取出标量。路径支持 `$`、`.key`、`."key"`、`[n]`、`.*`、`[*]`，不支持 `**` 与 `last` |
+  | 会话 | `VERSION()`、`DATABASE()` / `SCHEMA()`、`USER()`、`SESSION_USER()`、`SYSTEM_USER()`、`CURRENT_USER()`、`CONNECTION_ID()` |
+
+- **限制**：不支持列引用（`SELECT a` 返回 1054）、子查询、聚合函数（如 `COUNT(*)`）、`CAST`、`INTERVAL`、`||` 与 `&&` 运算符、`RAND(seed)` 的序列与 MySQL 不同。所有函数都是即时求值，`AND`、`OR`、`IF`、`CASE` 的各分支都会计算，因此分支中的溢出也会报错。字符串函数的结果上限为 1 MiB，超出返回 1105。
 ### 转发
 
 `USE name` 选中外部库后，网关自己处理的语句之外的语句都原样转发给该库，目标由库的 `type` 决定。未选库时返回 1046。
@@ -196,7 +223,31 @@ SQL 语句中表名带库名（如 `` SELECT * FROM `db`.`t` ``）时，语句�
   - `SET` 有两种形式：`SET NAMES ...`、`SET PASSWORD ...`、`SET [GLOBAL | SESSION | LOCAL] name = ...`、`SET @@var = ...` 由网关处理，其余（如 `SET key value`）转发。`SELECT` 不带 `FROM` 时始终由网关处理，不转发给 redis（库序号使用 `database` 选项指定）。
   - `HSCAN key cursor [MATCH pattern] [COUNT count]`、`ZSCAN key cursor [MATCH pattern] [COUNT count]`：列名为 `cursor`、`key`、`value`，每个字段（ZSCAN 为成员）占一行，`key` 为字段名或成员，`value` 为值（ZSCAN 为分数）。每行都带本次应答的下一游标 `cursor`，客户端取任意一行的 `cursor` 即可继续翻页，`cursor` 为 `0` 时遍历结束；本页没有元素时仍返回一行，`key`、`value` 为 `NULL`，保证游标不丢失；
   - `SCAN cursor [MATCH pattern] [COUNT count]`、`SSCAN key cursor [MATCH pattern] [COUNT count]`：列名为 `cursor`、`value`，每个元素占一行，`value` 为键名或集合成员。与 `HSCAN` 相同，每行都带下一游标 `cursor`，本页没有元素时仍返回一行，`value` 为 `NULL`；
-- 不带 `FROM` 的 `SELECT` 始终由网关处理，即使当前库是外部库，因此 `SELECT NOW()` 在 mysql 库中会得到网关的函数不存在错误。
+- **es**：`SHOW CREATE TABLE`、`SHOW COLUMNS`、`SHOW INDEX` 按 mapping 返回表结构（index 视为表，嵌套对象展开为 `a.b` 列），`SELECT` 转成 `_search` 请求，其余语句返回 1105。`SELECT` 的语法：
+
+  ```sql
+  SELECT * | expr [AS alias] | agg [AS alias], ...
+  FROM [db.]index
+  [WHERE cond] [ORDER BY field [ASC|DESC], ...] [LIMIT n | LIMIT m, n | LIMIT n OFFSET m]
+  ```
+
+  - **选择列表的表达式**：除了字段与聚合，还可以写普通表达式，语法与无 `FROM` 的 `SELECT` 相同（见上文），例如 `SELECT n + 1 AS n1, UPPER(level), CONCAT(level, '-', msg) FROM logs LIMIT 10`。表达式中的列引用是 mapping 中的字段（嵌套字段写作 `user.id`），网关对每一行按 `_source` 求值，字段缺失时为 `NULL`。无列名时列名为表达式原文。表达式列不能与聚合函数混用（1140）。
+  - 表达式在网关计算，不是 es 的 script：因此不需要开启 es 的脚本功能，也不会在 es 端执行用户输入。代价是需要的字段会全部从 es 取回后再计算。
+  - **JSON 函数与 `->`、`->>`**：用法同上文的 JSON 函数。JSON 列可以是 `object` / `flattened` 字段，也可以是 `keyword` / `text` 里存的 JSON 文本。路径只含键名（`$.a.b`、`$."a b"`）时对应到 es 的子字段 `col.a.b`，例如 `JSON_EXTRACT(user, '$.id') = 7`、`user->>'$.id' > 3`、`ORDER BY attrs->>'$.env'`、`SUM(user->>'$.id')`，由 es 执行；`flattened` 字段下任意子键都视为 `keyword`。`JSON_CONTAINS_PATH(col, 'one'|'all', path, ...)` 对应 `exists` 查询，`JSON_CONTAINS(col, '标量'[, path])` 对应 `term` 查询，也由 es 执行。
+  - **es 不能执行的条件在网关处理**：`WHERE` 或 `ORDER BY` 中含表达式、函数、数组下标 / 通配符路径（`$.a[0]`、`$.a[*]`）、`text` 字段上的比较（`=`、`IN` 取字段原始值比较，不做分词）、字段与字段的比较等时，不能转成 es 查询的部分称为网关条件。`AND` 连接的条件会拆开，es 能执行的部分仍发给 es 缩小范围；`OR`、`NOT` 中只要有一处是网关条件，整个 `OR`、`NOT` 都在网关计算。此时网关向 es 取回命中的文档（`from=0, size=10000`），在网关过滤、排序、分页，再返回结果。
+    - 候选文档（es 能执行的条件命中的文档）超过 10000 时返回 1105，需要补充 es 能执行的条件（字段与字面量的比较）来缩小范围。
+    - 网关条件不能与聚合函数一起使用，`MATCH` 也不能出现在含网关条件的 `OR`、`NOT` 中，返回 1105。
+    - `ORDER BY` 含表达式时，排序也在网关进行，`NULL` 视为最小，与 MySQL 一致。
+    - JSON 函数在网关计算时，报错与 MySQL 一致（非法 JSON 返回 3141，非法路径返回 3143），但只在对具体行求值时才触发，没有候选文档时不会报错。
+
+  - `cond` 支持 `AND`、`OR`、`NOT`、括号，以及字段与字面量的 `= != <> < <= > >=`、`[NOT] IN`、`[NOT] BETWEEN`、`[NOT] LIKE`、`[NOT] MATCH`、`IS [NOT] NULL`。`text` 字段的 `=`、`IN` 转为 `match_phrase`，其余为 `term`；`LIKE` 转为 `wildcard`（`%` → `*`，`_` → `?`，区分大小写）。
+  - **全文检索用 `MATCH`**：`field [NOT] MATCH 'text'` 转为 es 的 `match` 查询，文本按字段的分词器切分，默认任一词命中即可，例如 `WHERE msg MATCH 'hello world'`。`text` 字段上使用 `LIKE` 返回 1105，应改用 `MATCH`；`keyword` 字段上 `LIKE` 与 `MATCH` 都是精确匹配的语义，按字段类型选择即可。
+  - 日期字面量 `'2024-01-02 03:04:05'` 会转成 `T` 分隔，按 UTC 解释。字段名必须在 mapping 中，否则返回 1054；表名带 `-` 等字符时用反引号括起。
+  - 聚合只支持不带 `GROUP BY` 的 `COUNT(*)`、`COUNT([DISTINCT] f)`、`SUM`、`AVG`、`MIN`、`MAX`，不能与普通字段混用（1140），结果为一行；`COUNT(DISTINCT)` 是 es 的近似去重。没有匹配时 `SUM` 为 `0`（MySQL 为 `NULL`）。
+  - 不带聚合函数时必须带 `LIMIT`，受 `max_query_limit`、`max_query_offset` 限制（es 自身还限制 `from + size` 不超过 `index.max_result_window`，默认 10000）；`ORDER BY` 升序时 `NULL` 在前，降序时在后，与 MySQL 一致。`ORDER BY` 的字段需是可排序的类型（`text` 字段由 es 返回错误）。
+  - 结果列按 mapping 的类型转为文本：布尔为 `1`/`0`，对象与数组为 JSON 文本，缺失的字段为 `NULL`。`SELECT *` 的列与 `SHOW COLUMNS` 一致。
+  - 不支持 `DISTINCT`、`GROUP BY`、`HAVING`、`JOIN`、`UNION`、子查询、表别名，返回 1105 或 1064。es 返回的错误以 1105 返回。
+- 不带 `FROM` 的 `SELECT` 始终由网关计算，即使当前库是外部库，不会发给外部库。需要在外部库中计算的表达式，请用 `USE name SELECT ... LIMIT n` 的形式。
 
 不支持预处理语句（`COM_STMT_PREPARE`），请使用文本协议。
 

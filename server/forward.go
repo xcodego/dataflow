@@ -49,6 +49,9 @@ func (c *conn) forwardOnce(ctx context.Context, ident, text string) error {
 	if len(toks) == 0 {
 		return newErr(1065, "42000", "Query was empty")
 	}
+	if db.ES != nil {
+		return c.forwardES(ctx, db, text, toks)
+	}
 	return c.forwardSQL(ctx, db, text, toks)
 }
 
@@ -82,6 +85,9 @@ func (c *conn) forward(ctx context.Context, text string, toks []token, lexErr er
 	if db == nil {
 		return newErr(1049, "42000", "Unknown database '%s'", name)
 	}
+	if db.ES != nil {
+		return c.forwardES(ctx, db, text, toks)
+	}
 	if len(qual) > 0 && db.Schema != "" {
 		// 词法分析在 query 中已成功，这里对同一文本重新分析只为取得位置，不会失败
 		_, spans, err := tokenizeSpans(text)
@@ -91,6 +97,11 @@ func (c *conn) forward(ctx context.Context, text string, toks []token, lexErr er
 		text = rewriteDBQualifiers(text, spans, qual, db.Schema)
 	}
 	return c.forwardSQL(ctx, db, text, toks)
+}
+
+// errESForward 是转发给 es 库时的错误：目前只支持 SELECT 与 SHOW（见 forwardES），其余语句还没有转发。
+func errESForward(db *app.Database) error {
+	return newErr(1105, "HY000", "forwarding statements to elasticsearch database '%s' is not supported yet", db.Name)
 }
 
 // sqlStmt 是允许转发给 MySQL 的语句类型。

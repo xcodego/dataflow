@@ -1,11 +1,19 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"dataflow/app"
 
@@ -178,8 +186,12 @@ var tableStatusCols = []string{"Name", "Engine", "Version", "Row_format", "Rows"
 	"Data_length", "Max_data_length", "Index_length", "Data_free", "Auto_increment", "Create_time",
 	"Update_time", "Check_time", "Collation", "Checksum", "Create_options", "Comment"}
 
+// esStatusCols 是 es 库 SHOW TABLE STATUS 的列，只含有值的列。
+var esStatusCols = []string{"Name", "Engine", "Rows", "Avg_row_length", "Data_length", "Create_time", "Comment"}
+
 // showTables 处理 SHOW [FULL] TABLES 和 SHOW TABLE STATUS，均可带 [FROM|IN name] [LIKE 'pattern']。
-// 默认返回空集合；name（缺省为当前库）是 mysql 类型的连接时，转发给该连接并原样返回结果。
+// 默认返回空集合；name（缺省为当前库）是 mysql 类型的连接时，转发给该连接并原样返回结果；
+// 是 es 类型的连接时，把 index 当作表返回（见 showESIndices）。
 func (c *conn) showTables(ctx context.Context, p *parser, full, status bool) error {
 	if err := c.require(ctx, permRead); err != nil {
 		return err
@@ -209,6 +221,9 @@ func (c *conn) showTables(ctx context.Context, p *parser, full, status bool) err
 		if db = app.GetDatabase(strings.ToLower(name)); db == nil {
 			return newErr(1049, "42000", "Unknown database '%s'", name)
 		}
+	}
+	if db != nil && db.ES != nil {
+		return c.showESIndices(ctx, db, full, status, like, hasLike)
 	}
 	if db == nil || db.SQL == nil {
 		cols := tableStatusCols
@@ -265,6 +280,100 @@ func (c *conn) showTables(ctx context.Context, p *parser, full, status bool) err
 	}
 	dbRows.Close()
 	return c.writeResultSet(cols, rows)
+}
+
+// showESIndices 处理 es 库的 SHOW [FULL] TABLES 和 SHOW TABLE STATUS：index 当作表，来自 _cat/indices，按名称排序。
+// LIKE 在网关侧按 MySQL 规则匹配。SHOW TABLE STATUS 只返回 es 能提供的列（esStatusCols，列名与 MySQL 一致）：
+// Rows 为文档数，Data_length 为主分片大小，Create_time 为索引创建时间，Comment 为健康状态与打开状态；
+// closed 索引没有统计信息，对应单元格为 NULL。
+func (c *conn) showESIndices(ctx context.Context, db *app.Database, full, status bool, like string, hasLike bool) error {
+	qctx, cancel := context.WithTimeout(ctx, forwardTimeout)
+	defer cancel()
+	const path = "/_cat/indices?format=json&bytes=b&expand_wildcards=open,closed" +
+		"&h=index,health,status,docs.count,pri.store.size,creation.date"
+	resp, err := db.ES.Do(qctx, http.MethodGet, path, nil)
+	if err != nil {
+		return newErr(1105, "HY000", "show tables on database '%s': %s", db.Name, err.Error())
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return newErr(1105, "HY000", "show tables on database '%s': %s", db.Name, err.Error())
+	}
+	if resp.StatusCode != http.StatusOK {
+		return newErr(1105, "HY000", "show tables on database '%s': elasticsearch responded %s: %s",
+			db.Name, resp.Status, strings.TrimSpace(string(body)))
+	}
+	// 数值在不同版本中可能是字符串或数字，统一按 any 解码；缺失（closed 索引）为 nil
+	var indices []map[string]any
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber() // 避免大数被转成科学计数法
+	if err := dec.Decode(&indices); err != nil {
+		return newErr(1105, "HY000", "show tables on database '%s': decode indices: %s", db.Name, err.Error())
+	}
+	var re *regexp.Regexp
+	if hasLike {
+		re = likeRegexp(like)
+	}
+	str := func(m map[string]any, k string) sql.NullString {
+		if v := m[k]; v != nil {
+			if s := fmt.Sprint(v); s != "" {
+				return sql.NullString{String: s, Valid: true}
+			}
+		}
+		return sql.NullString{}
+	}
+	list := indices[:0]
+	for _, m := range indices {
+		// 以 . 开头的是 ES 内部索引（如 .kibana），不当作表
+		if name, _ := m["index"].(string); name != "" && !strings.HasPrefix(name, ".") && (re == nil || re.MatchString(name)) {
+			list = append(list, m)
+		}
+	}
+	slices.SortFunc(list, func(a, b map[string]any) int {
+		return strings.Compare(a["index"].(string), b["index"].(string))
+	})
+
+	if !status {
+		col := "Tables_in_" + db.Name
+		if hasLike {
+			col += " (" + like + ")"
+		}
+		cols := []string{col}
+		if full {
+			cols = append(cols, "Table_type")
+		}
+		rows := make([][]sql.NullString, 0, len(list))
+		for _, m := range list {
+			row := []sql.NullString{str(m, "index")}
+			if full {
+				row = append(row, sql.NullString{String: "BASE TABLE", Valid: true})
+			}
+			rows = append(rows, row)
+		}
+		return c.writeResultSet(cols, rows)
+	}
+
+	rows := make([][]sql.NullString, 0, len(list))
+	for _, m := range list {
+		docs, size := str(m, "docs.count"), str(m, "pri.store.size")
+		var avg, created sql.NullString
+		if n, err := strconv.ParseInt(docs.String, 10, 64); err == nil && docs.Valid && size.Valid {
+			if sz, err := strconv.ParseInt(size.String, 10, 64); err == nil && n > 0 {
+				avg = sql.NullString{String: strconv.FormatInt(sz/n, 10), Valid: true}
+			}
+		}
+		if ms, err := strconv.ParseInt(str(m, "creation.date").String, 10, 64); err == nil {
+			created = sql.NullString{String: time.UnixMilli(ms).Format(time.DateTime), Valid: true}
+		}
+		rows = append(rows, []sql.NullString{
+			str(m, "index"),
+			{String: "Elasticsearch", Valid: true},
+			docs, avg, size, created,
+			{String: "health=" + str(m, "health").String + ", status=" + str(m, "status").String, Valid: true},
+		})
+	}
+	return c.writeResultSet(esStatusCols, rows)
 }
 
 type assignment struct {

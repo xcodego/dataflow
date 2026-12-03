@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net"
+	"net/http"
 	"os"
 	"slices"
 	"strconv"
@@ -71,6 +73,14 @@ var DBIntOptions = map[string]map[string]DBIntOption{
 		"min_idle_conns":     {10, 0, 1000},
 		"max_retries":        {3, 0, 10},
 		"conn_max_idle_time": {300, 1, 86400},
+	},
+	// es 基于 net/http：read_timeout 是单个请求的总超时；max_idle_conns 同时是总空闲连接数与单个主机的空闲连接数，
+	// 标准库中 0 表示不限，所以下限为 1。
+	"es": {
+		"connect_timeout":    {5, 1, 300},
+		"read_timeout":       {30, 1, 3600},
+		"max_idle_conns":     {50, 1, 1000},
+		"conn_max_idle_time": {300, 0, 86400},
 	},
 }
 
@@ -186,10 +196,33 @@ func (c DBConfig) durOpt(key string) time.Duration {
 	return time.Duration(c.intOpt(key)) * time.Second
 }
 
+// ESClient 是 Elasticsearch 的 HTTP 客户端，自带连接池与超时，并发安全。
+type ESClient struct {
+	HTTP     *http.Client
+	BaseURL  string // 形如 http://host:9200，不含凭据
+	user     string
+	password string
+}
+
+// Do 向 Elasticsearch 发送请求，path 以 / 开头，user 非空时带 Basic 认证，调用方负责关闭响应体。
+// 请求带 JSON 的 Content-Type；超时由 ctx 与客户端的 read_timeout 共同决定。
+func (e *ESClient) Do(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, e.BaseURL+path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if e.user != "" {
+		req.SetBasicAuth(e.user, e.password)
+	}
+	return e.HTTP.Do(req)
+}
+
 // Database 是一个已建立的外部数据库连接。按 Type 判断该用哪个客户端字段，其余字段为 nil：
 //
 //	mysql         -> SQL
 //	sredis, credis -> Redis（sredis 实际是 *redis.Client，credis 是 *redis.ClusterClient）
+//	es            -> ES（Elasticsearch 的 HTTP 客户端）
 type Database struct {
 	Name string
 	Type string
@@ -197,6 +230,7 @@ type Database struct {
 	Schema string
 	SQL    *sql.DB
 	Redis  redis.UniversalClient
+	ES     *ESClient
 	// cmds 缓存 redis 服务端的 COMMAND 表，首次成功读取后不再变化。
 	cmds atomic.Pointer[map[string]*redis.CommandInfo]
 }
@@ -229,6 +263,9 @@ func (d *Database) Close() error {
 	if d.Redis != nil {
 		return d.Redis.Close()
 	}
+	if d.ES != nil {
+		d.ES.HTTP.CloseIdleConnections()
+	}
 	return nil
 }
 
@@ -244,6 +281,17 @@ func (d *Database) Ping(ctx context.Context) error {
 	}
 	if d.Redis != nil {
 		return d.Redis.Ping(ctx).Err()
+	}
+	if d.ES != nil {
+		resp, err := d.ES.Do(ctx, http.MethodGet, "/", nil)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("elasticsearch responded %s", resp.Status)
+		}
+		return nil
 	}
 	return fmt.Errorf("database %s has no client", d.Name)
 }
@@ -329,6 +377,28 @@ func openDatabase(c DBConfig) (*Database, error) {
 			}
 		}
 		d.Redis = redis.NewClusterClient(opt)
+		return d, nil
+	case "es":
+		scheme := c.Options["scheme"]
+		if scheme == "" {
+			scheme = "http"
+		}
+		idle := c.intOpt("max_idle_conns")
+		d.ES = &ESClient{
+			BaseURL:  scheme + "://" + addr,
+			user:     c.User,
+			password: c.Password,
+			HTTP: &http.Client{
+				Timeout: c.durOpt("read_timeout"),
+				Transport: &http.Transport{
+					DialContext:         (&net.Dialer{Timeout: c.durOpt("connect_timeout"), KeepAlive: 30 * time.Second}).DialContext,
+					TLSHandshakeTimeout: c.durOpt("connect_timeout"),
+					MaxIdleConns:        idle,
+					MaxIdleConnsPerHost: idle,
+					IdleConnTimeout:     c.durOpt("conn_max_idle_time"),
+				},
+			},
+		}
 		return d, nil
 	}
 	return nil, fmt.Errorf("unsupported database type %q", c.Type)

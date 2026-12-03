@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -24,6 +25,8 @@ func TestCreateSQL(t *testing.T) {
 		{"credis options sorted", DBConfig{Name: "c", Type: "credis", Host: "h", Port: 7001, Password: "p0",
 			Options: map[string]string{"host_to": "8.8.8.8", "host_from": "10.0.0.1"}},
 			"CREATE DATABASE `c` WITH (type = 'credis', host = 'h', port = 7001, password = '', host_from = '10.0.0.1', host_to = '8.8.8.8')"},
+		{"es", DBConfig{Name: "e", Type: "es", Host: "h", Port: 9200, User: "elastic", Password: "p0", Options: map[string]string{"scheme": "https"}},
+			"CREATE DATABASE `e` WITH (type = 'es', host = 'h', port = 9200, user = 'elastic', password = '', scheme = 'https')"},
 		{"quoting", DBConfig{Name: "a`b", Type: "mysql", Host: "h", Port: 1, User: `o'x\`, Password: "p", Database: "d"},
 			"CREATE DATABASE `a``b` WITH (type = 'mysql', host = 'h', port = 1, user = 'o''x\\\\', password = '', database = 'd')"},
 	}
@@ -83,6 +86,15 @@ func TestOpenDatabaseOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cr.Close()
+	e, err := openDatabase(DBConfig{Name: "e", Type: "es", Host: "::1", Port: 9200, Options: map[string]string{"scheme": "https", "read_timeout": "7"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	if e.ES.BaseURL != "https://[::1]:9200" || e.ES.HTTP.Timeout != 7*time.Second || e.ES.HTTP.Transport.(*http.Transport).MaxIdleConnsPerHost != 50 {
+		t.Errorf("es client: url=%s timeout=%v", e.ES.BaseURL, e.ES.HTTP.Timeout)
+	}
+
 	if o := cr.Redis.(*redis.ClusterClient).Options(); o.PoolSize != 100 || o.MaxRetries != 3 || o.ConnMaxIdleTime != 5*time.Minute {
 		t.Errorf("credis defaults: pool=%d retries=%d idle=%v", o.PoolSize, o.MaxRetries, o.ConnMaxIdleTime)
 	}

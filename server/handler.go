@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -48,16 +47,17 @@ func (c *conn) query(ctx context.Context, text string) error {
 	if m := useRawRe.FindStringSubmatch(text); m != nil && strings.Trim(m[2], " \t\r\n;") != "" {
 		return c.forwardOnce(ctx, m[1], m[2])
 	}
-	toks, err := tokenize(text)
+	toks, spans, err := tokenizeSpans(text)
 	if err == nil {
 		for len(toks) > 0 && toks[len(toks)-1].kind == 'y' && toks[len(toks)-1].text == ";" {
 			toks = toks[:len(toks)-1]
+			spans = spans[:len(spans)-1]
 		}
 		if len(toks) == 0 {
 			return newErr(1065, "42000", "Query was empty")
 		}
 		if isGatewayStmt(toks) {
-			return c.gatewayQuery(ctx, toks)
+			return c.gatewayQuery(ctx, text, toks, spans)
 		}
 	}
 	return c.forward(ctx, text, toks, err)
@@ -115,8 +115,8 @@ func isGatewayStmt(toks []token) bool {
 }
 
 // gatewayQuery 处理网关语句，调用前已由 isGatewayStmt 确认语句归网关。
-func (c *conn) gatewayQuery(ctx context.Context, toks []token) error {
-	p := &parser{toks: toks}
+func (c *conn) gatewayQuery(ctx context.Context, text string, toks []token, spans []tokenSpan) error {
+	p := &parser{toks: toks, src: text, spans: spans}
 	switch {
 	case p.kw("SELECT"):
 		return c.selectStmt(ctx, p)
@@ -151,59 +151,24 @@ func (c *conn) gatewayQuery(ctx context.Context, toks []token) error {
 	return newErr(1105, "HY000", "unsupported statement")
 }
 
-// selectStmt 支持无 FROM 的 SELECT：系统变量、字面量以及少量内置函数。
+// selectStmt 支持无 FROM 的 SELECT：每一列是一个表达式（见 expr.go），可带 AS 别名。
+// 列名为别名；没有别名时取表达式的原文，字符串字面量取其内容（与 MySQL 一致）。
 func (c *conn) selectStmt(ctx context.Context, p *parser) error {
 	if err := c.require(ctx, permRead); err != nil {
 		return err
 	}
+	e := &exprParser{c: c, ctx: ctx, p: p}
 	var cols []string
 	var row []sql.NullString
 	for {
-		t := p.next()
-		var name string
-		var val sql.NullString
-		switch t.kind {
-		case 'v':
-			scope, vname, ok := splitVar(t.text)
-			if !ok || strings.HasPrefix(t.text, "@@@") || !strings.HasPrefix(t.text, "@@") {
-				return newErr(1193, "HY000", "Unknown system variable '%s'", strings.TrimLeft(t.text, "@"))
-			}
-			v, err := c.getVar(ctx, scope, vname)
-			if err != nil {
-				return err
-			}
-			name, val = t.text, sql.NullString{String: v, Valid: true}
-		case 's', 'n':
-			name, val = t.text, sql.NullString{String: t.text, Valid: true}
-		case 'w':
-			name = t.text
-			if strings.EqualFold(t.text, "NULL") {
-				break
-			}
-			if !p.sym("(") || !p.sym(")") {
-				return syntaxErr(p.peek().text)
-			}
-			name += "()"
-			switch strings.ToUpper(t.text) {
-			case "VERSION":
-				v, err := c.getVar(ctx, "global", "version")
-				if err != nil {
-					return err
-				}
-				val = sql.NullString{String: v, Valid: true}
-			case "DATABASE", "SCHEMA":
-				val = sql.NullString{String: c.db, Valid: c.db != ""}
-			case "USER", "SESSION_USER", "SYSTEM_USER":
-				val = sql.NullString{String: c.user + "@" + c.host, Valid: true}
-			case "CURRENT_USER":
-				val = sql.NullString{String: c.user + "@" + c.userHost, Valid: true}
-			case "CONNECTION_ID":
-				val = sql.NullString{String: strconv.FormatUint(uint64(c.id), 10), Valid: true}
-			default:
-				return newErr(1305, "42000", "FUNCTION %s does not exist", t.text)
-			}
-		default:
-			return syntaxErr(t.text)
+		start := p.pos
+		v, err := e.expr()
+		if err != nil {
+			return err
+		}
+		name := p.text(start, p.pos)
+		if p.pos-start == 1 && p.toks[start].kind == 's' {
+			name = p.toks[start].text
 		}
 		if p.kw("AS") {
 			a := p.next()
@@ -216,7 +181,7 @@ func (c *conn) selectStmt(ctx context.Context, p *parser) error {
 			name = p.next().text
 		}
 		cols = append(cols, name)
-		row = append(row, val)
+		row = append(row, v.text())
 		if !p.sym(",") {
 			break
 		}
