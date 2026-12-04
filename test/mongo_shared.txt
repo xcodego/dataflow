@@ -1,0 +1,79 @@
+# mongo_shared 与 Dataflow SQL / shell 覆盖回归测试
+
+请直接执行一套完整的 mongo_shared 兼容性覆盖测试，比较「直连 MongoDB（mongos / 分片）」与「经 Dataflow 转发到 mongo_shared」的行为差异，并产出报告。
+
+**本任务只负责测试与报告，不要修改 Dataflow / mongo 产品代码。** 发现的不一致记入报告即可；修复由后续单独任务处理。
+
+可新建脚手架：`test/mongo_shared_compat/`（建议 `cases.go` + `main.go`，风格对齐 `test/mongo_compat/`）。允许扩展用例与对比逻辑；Dataflow 两轮必须使用完全相同的语句集。
+
+本轮测逻辑库 **`mongo_shared`**（`type='mongo_shared'`，与文件名一致；本机 Dataflow 已存在该逻辑库时**不要**再 `CREATE DATABASE`）。不要与 `mongo` / 其它逻辑库混在同一对比里。
+
+## 连接（均关闭 TLS）
+
+连接账号只从本机未跟踪文件 `.cursor/local-test-databases.md` 读取（统一密码、mongo_shared 后端参数；逻辑库名用全称 `mongo_shared`）；**不要**把真实 password / host 实值写进会进 git 的源码常量、用例或报告样例。用 flag / 环境变量 / 本地未跟踪配置传入。
+
+| 端 | 说明 |
+|---|---|
+| MongoDB 直连 | mongos / 分片入口（见 local-test-databases：通常 announce IP `:27027,:27028`，user/password 同统一账号，`database=test`，`auth_source=admin`） |
+| Dataflow | `127.0.0.1:3206`，MySQL 协议登录（账号见 Dataflow 本地配置 / README 默认），逻辑库名 `mongo_shared` |
+
+- Dataflow 非 TLS 认证需支持公钥检索（Go 驱动用 `mysql.Config` 构造 DSN；mysql CLI 加 `--get-server-public-key`）。
+- 直连用官方 Go mongo driver（连 mongos）；经 Dataflow 时以 MySQL 文本查询发出 SQL 或 mongo shell 语句。
+- **mongo 无原生 MySQL SQL**：直连阶段执行与用例 **语义等价** 的 driver 操作，结果规范化到可对比形态；Dataflow 阶段发 SQL / shell。
+- 本轮可用未分片集合（写入自动创建即可）；不要测 `CREATE DATABASE` / `dropDatabase` / 改分片配置。
+- 连接配置缺失或连不上时先询问；**不要**自行创建 Dataflow 逻辑库。
+
+## 三阶段流程
+
+### 第一阶段：直连 MongoDB（mongos）
+
+1. 生成 / 更新覆盖面完整的测试集（对齐 `test/mongo.txt` 覆盖范围；集合前缀改用 `compat_mgs_`，避免与 `mongo` 回归冲突）。
+2. 初始化干净环境后（删除本轮 `compat_mgs_*` 集合），按顺序执行。
+3. 记录：成功/失败、错误码（映射到 MySQL 错误号便于对比）、结果数据（规范化后）、耗时。
+4. 保存完整 JSON 记录。
+
+### 第二阶段：经 Dataflow
+
+1. 使用**完全相同**的语句测试集（禁止为 Dataflow 单独改写语义；允许仅在「发出形式」上加 `USE name` 前缀）。
+2. 再次初始化到与第一阶段相同的初始状态后执行。
+3. 记录维度与第一阶段相同。
+4. 保存完整 JSON 记录。
+
+### 第三阶段：对比与报告
+
+按用例 ID 逐条对比，生成 Markdown 报告。对比项与差异报告原则与 `test/mongo.txt` 相同。
+
+报告写在 `test/mongo_shared_compat/report.md`；中间结果目录：`test/mongo_shared_compat/out/`（`phase1_mongo_shared.json`、`phase2_dataflow_session.json`、`phase3_dataflow_once.json`、`diff_*.json`）。
+
+## 覆盖范围
+
+与 `test/mongo.txt` 相同能力面，集合前缀 **`compat_mgs_`**：
+
+- 集合生命周期（无 `CREATE TABLE` / `ALTER TABLE`）；`DROP TABLE`；`SHOW TABLES` / `SHOW COLUMNS` / `SHOW CREATE TABLE`  
+- DML：`INSERT` / `UPDATE` / `DELETE`（含 `_id`、嵌套字段）  
+- SELECT / 聚合 / 表达式列 / shell 子集  
+- 边界与守卫（无 LIMIT、超限 LIMIT/OFFSET、无 WHERE UPDATE/DELETE、JOIN/GROUP BY/CREATE TABLE 等）
+
+## 回归重点
+
+与 `test/mongo.txt` 相同，外加：
+
+9. **双路径一致性**：会话 `USE mongo_shared` vs `USE mongo_shared <stmt>`（会话当前库 ≠ `mongo_shared`）。  
+10. **分片入口**：经 mongos 与经 Dataflow `mongo_shared` 的常规读写是否一致（本轮不强制测分片键 / balancer）。
+
+## 安全与隔离
+
+- 仅在上述专用本地环境执行。  
+- 所有测试集合使用固定前缀 `compat_mgs_`；每轮开始前按前缀删除。  
+- 两轮不得互相污染；阶段结束后再次清理。  
+- Dataflow 两轮语句集完全一致。  
+- 单连接顺序执行。  
+
+## 执行要求
+
+- 必须实际连接并跑完各轮 + 对比。  
+- 跑前确认 mongos 与 Dataflow `3206`、逻辑库 `mongo_shared` 可用；**不要**自行创建该逻辑库。  
+- 最终在对话中给出：总用例、一致/不一致、主要差异结论，并给出 `report.md` 路径。  
+
+-- 其余约束同 test/mongo.txt（守卫、无 ORDER BY 多重集合、双路径 USE、不测阻塞/管理/SQL 翻译无关项等）
+-- 所有测试用例，Dataflow 要两种方式：USE mongo_shared 后执行；以及每条 USE mongo_shared <stmt>（会话不要停在 mongo_shared）

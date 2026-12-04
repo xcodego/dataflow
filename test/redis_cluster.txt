@@ -1,0 +1,118 @@
+# redis_cluster 与 Dataflow 命令覆盖回归测试
+
+请直接执行一套完整的 redis_cluster 兼容性覆盖测试，比较「直连 Redis Cluster」与「经 Dataflow 转发到 redis_cluster」的行为差异，并产出报告。
+
+**本任务只负责测试与报告，不要修改 Dataflow / redis 产品代码。** 发现的不一致记入报告即可；修复由后续单独任务处理。
+
+可新建脚手架：`test/redis_cluster_compat/`（建议 `cases.go` + `main.go`，风格对齐 `test/redis_compat/`）。允许扩展用例与对比逻辑，但两轮必须使用完全相同的命令集。
+
+本轮测逻辑库 **`redis_cluster`**（`type='redis_cluster'`，与文件名一致；本机 Dataflow 已存在该逻辑库时**不要**再 `CREATE DATABASE`）。不要与单机 `redis` 混在同一对比里。
+
+## 连接（均关闭 TLS）
+
+连接账号只从本机未跟踪文件 `.cursor/local-test-databases.md` 读取（统一密码、`redis_cluster` 后端参数；逻辑库名用全称 `redis_cluster`）；**不要**把真实 password / host 实值写进会进 git 的源码常量、用例或报告样例。用 flag / 环境变量 / 本地未跟踪配置传入。
+
+| 端 | 说明 |
+|---|---|
+| Redis Cluster 直连 | 种子节点（见 local-test-databases：通常 announce IP `:7001`，user/password 同统一账号；可用 `go-redis` ClusterClient） |
+| Dataflow | `127.0.0.1:3206`，MySQL 协议登录（账号见 Dataflow 本地配置 / README 默认），逻辑库名 `redis_cluster` |
+
+- Dataflow 非 TLS 认证需支持公钥检索（Go 驱动用 `mysql.Config` 构造 DSN；mysql CLI 加 `--get-server-public-key`）。
+- 直连用 Cluster 客户端；经 Dataflow 时命令以 MySQL 文本查询发出（如 `SET k v`、`USE redis_cluster GET k`）。
+- **多键命令**（`MSET`/`MGET`/`SINTER`/`EXISTS` 多键等）须使用 **hash tag**（如 `compat:{c}:...`），保证同槽，避免 CROSSSLOT 干扰主对比；另可保留少量无 tag 的观察用例记现象。
+- 连接配置缺失或连不上时先询问，不要自行假设。
+- **不要**创建 Dataflow 逻辑库；若看不到 `redis_cluster` 先询问用户。
+
+## 三阶段流程
+
+### 第一阶段：直连 Redis Cluster
+
+1. 生成 / 更新覆盖面完整的命令测试集（见下文「覆盖范围」与「回归重点」）。
+2. 初始化干净环境后（删除本轮 `compat:*` 等前缀键；集群需遍历主节点 `SCAN`+`DEL`），按顺序执行全部命令。
+3. 记录：成功/失败、错误码/错误信息（直连为 Redis 错误；经 Dataflow 为 MySQL 错误码）、结果数据（规范化后）、耗时。
+4. 保存完整 JSON 记录。
+
+### 第二阶段：经 Dataflow
+
+1. 使用**完全相同**的命令测试集（禁止为 Dataflow 单独改写命令语义；允许仅在「发出形式」上加 `USE name` 前缀，见文末双路径说明）。
+2. 再次初始化到与第一阶段相同的初始状态后执行。
+3. 记录维度与第一阶段相同（结果需规范化到可对比形态）。
+4. 保存完整 JSON 记录。
+
+### 第三阶段：对比与报告
+
+按用例 ID 逐条对比，生成 Markdown 报告。
+
+对比项：
+
+1. 成功 / 失败是否一致  
+2. 错误码是否一致（直连 redis 错误需映射/对照到 Dataflow 返回的 MySQL 错误号；映射规则写进报告「测试说明」）  
+3. 错误信息：语法类 / arity 类错误不要求文案一致；其它错误仍比较规范化后的文案  
+4. 结果数据是否一致（含 nil / 空数组 / 整数 / 批量键值 / SCAN 游标页）  
+5. Dataflow 结果集形态：字段数量、字段名是否符合文档约定（如单列 `result`，或 `key`/`value`，或 `cursor`/`key`/`value`）  
+
+结果顺序：
+
+- 对文档约定「行序与服务端返回一致」的命令（如 `HGETALL`），按顺序比较。  
+- 对集合类无序结果（如 `SMEMBERS`、无序 set 成员），按多重集合比较，不能仅因行序不同判不一致。  
+- `SCAN` / `HSCAN` / `SSCAN` / `ZSCAN`：比较本页元素多重集合与结束条件（`cursor=0`）；不要要求与直连「同游标数值」逐步一致（实现/分片可能导致游标编码不同），但同一初始状态下完整迭代得到的键/成员集合应一致。
+
+报告写在 `test/redis_cluster_compat/report.md`（与 `main.go` 同级）；中间结果目录：`test/redis_cluster_compat/out/`（`phase1_redis_cluster.json`、`phase2_dataflow_session.json`、`phase3_dataflow_once.json`、`diff_*.json`）。
+
+**差异报告原则（强制）**：凡对比项上两端不一致，一律写入报告（汇总计数 + 不一致明细），不得因「设计如此」「已知限制」「守卫边界」「观察用例」「类型归类等同」「错误文案」「NULL/包装形态」等原因省略或从不一致中剔除。允许在明细中标注「设计差异」与「产品缺陷」分类，但分类不能替代报告；读报告必须能定位每一处差异。
+
+## 覆盖范围
+
+必须覆盖（统一使用键前缀 `compat:{c}:`，不要测 database 级管理语句）：
+
+- **字符串**：`SET` / `GET` / `MSET` / `MGET` / `APPEND` / `STRLEN` / `INCR` / `DECR` / `SETNX` / `GETDEL`（若服务端支持）  
+- **哈希**：`HSET` / `HGET` / `HMGET` / `HGETALL` / `HDEL` / `HLEN` / `HEXISTS` / `HINCRBY`  
+- **列表**：`LPUSH` / `RPUSH` / `LPOP` / `RPOP` / `LRANGE` / `LLEN` / `LINDEX`  
+- **集合**：`SADD` / `SREM` / `SMEMBERS` / `SISMEMBER` / `SMISMEMBER` / `SCARD` / `SINTER`（小集合，同槽）  
+- **有序集合**：`ZADD` / `ZREM` / `ZRANGE` / `ZREVRANGE` / `ZRANGEBYSCORE`（含/不含 `WITHSCORES`、`LIMIT`） / `ZCARD` / `ZSCORE` / `ZCOUNT`  
+- **键与扫描**：`EXISTS` / `DEL` / `TYPE` / `EXPIRE` / `TTL` / `SCAN` / `HSCAN` / `SSCAN` / `ZSCAN`（带 `MATCH`/`COUNT`）  
+- **结果形态对照**：与 `test/redis.txt` 相同  
+- **边界 / 异常**：未知命令、arity 错误、WRONGTYPE、空结果、`MGET`/`HMGET` 部分缺失  
+- **守卫相关边界**：超 `max_redis_count` 的 `HGETALL` / `SMEMBERS` / `LRANGE` / `MGET` / 过大 `SCAN COUNT`（本轮不测 `KEYS`/管理命令/阻塞命令/SQL，与 redis.txt 文末一致）  
+
+**不要测**：`CREATE DATABASE` / `DROP DATABASE`；不要 `FLUSHDB` / `FLUSHALL` / `CONFIG` / `SHUTDOWN`。
+
+## 回归重点（首次可作基线；之后每次必须重新验证）
+
+在报告「主要发现」中点名以下类别是否仍存在或已消失：
+
+1. **结果集列形态**  
+2. **NULL / 缺失语义**  
+3. **元素数守卫**（`max_redis_count`）  
+4. **载荷一致性**（含集群同槽 hash tag 场景）  
+5. **双路径一致性**：会话 `USE redis_cluster` vs `USE redis_cluster <cmd>`  
+6. **错误码映射**：直连 Redis 错误 vs Dataflow 1105/1064  
+7. **SCAN 在集群**：直连与经 Dataflow 本页元素 / 结束条件是否可对照  
+
+基线报告可参考：`test/redis_cluster_compat/report.md`（若仍存在）。不要把旧报告当作本轮结果；必须重新执行各轮。
+
+## 安全与隔离
+
+- 仅在上述专用本地环境执行。  
+- 所有测试键使用固定前缀（`compat:{c}:`）；每轮开始前按前缀清理（各主节点 `SCAN` + `DEL`，禁止 `FLUSHDB`）。  
+- 两轮不得互相污染；阶段结束后再次清理。  
+- 命令集两端语义完全一致。  
+- 单连接顺序执行（经 Dataflow 用同一 MySQL 会话）。  
+
+## 执行要求
+
+- 必须实际连接并跑完各轮 + 对比，不能只生成命令或只写程序不跑。  
+- 跑前确认 Redis Cluster（种子可达、`cluster_state:ok`）与 Dataflow `3206`、逻辑库 `redis_cluster` 可用。  
+- 最终在对话中给出：总用例、一致/不一致、主要差异结论，并给出 `report.md` 路径。  
+
+-- dataflow 的 max_redis_count / 禁用命令 / 阻塞命令 限制是正常设计；守卫边界用例仍必须对比并写入报告，标注为「设计差异」，不得省略
+-- 无序集合类结果按多重集合比较
+-- SCAN 族不要求游标数值逐步相同，要求本页元素与结束条件可对照；完整迭代集合一致
+-- 语法错误 / arity 错误的 message / 错误码若不一致，一律写入报告并说明对照
+-- 所有测试用例，Dataflow 要两种方式来跑：连接后 USE redis_cluster 再执行；以及每条 USE redis_cluster <cmd>（会话当前库不要是 redis_cluster）
+-- dataflow不支持所有阻塞模式的命令,不用测试这种命令
+-- dataflow 屏蔽了 keys,以及管理命令,不用测试
+-- 不用测试 sql 语句
+-- 守卫是正常设计，但直连与 Dataflow 表现不一致时仍必须写入报告并标注「设计差异」
+-- NULL / 缺失槽位形态差异不得忽略，一律写入报告（可标注设计/包装类）
+-- 多键命令使用 hash tag，避免把 CROSSSLOT 误判为网关缺陷；若仍出现槽位相关不一致须写入报告
