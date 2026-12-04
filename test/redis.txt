@@ -1,30 +1,30 @@
-# Redis 与 Dataflow 命令覆盖回归测试
+# redis 与 Dataflow 命令覆盖回归测试
 
-请直接执行一套完整的 Redis 兼容性覆盖测试，比较「直连 Redis」与「经 Dataflow 转发到 Redis」的行为差异，并产出报告。
+请直接执行一套完整的 redis 兼容性覆盖测试，比较「直连 redis」与「经 Dataflow 转发到 redis」的行为差异，并产出报告。
 
-**本任务只负责测试与报告，不要修改 Dataflow / Redis 产品代码。** 发现的不一致记入报告即可；修复由后续单独任务处理。
+**本任务只负责测试与报告，不要修改 Dataflow / redis 产品代码。** 发现的不一致记入报告即可；修复由后续单独任务处理。
 
 可新建脚手架：`test/redis_compat/`（建议 `cases.go` + `main.go`，风格对齐 `test/tidb_compat/`）。允许扩展用例与对比逻辑，但两轮必须使用完全相同的命令集。
 
-本轮默认测逻辑库 **`sredis`**（`type='redis'` 单机）；若时间允许可另开一轮对逻辑库 **`credis`**（`type='redis_cluster'`）做子集回归，但不要把两套命令混在同一对比里。
+本轮默认测逻辑库 **`redis`**（`type='redis'` 单机，后端服务名亦为 `redis`，与文件名一致）；若时间允许可另开一轮对逻辑库 **`redis_cluster`**（`type='redis_cluster'`，后端服务 `redis_cluster`）做子集回归，但不要把两套命令混在同一对比里。
 
 ## 连接（均关闭 TLS）
 
-连接账号只从本机未跟踪文件 `.cursor/local-test-databases.md` 读取（统一密码、`redis` / `redis_cluster` 的 CREATE DATABASE 参数）；**不要**把真实 password / host 实值写进会进 git 的源码常量、用例或报告样例。用 flag / 环境变量 / 本地未跟踪配置传入。
+连接账号只从本机未跟踪文件 `.cursor/local-test-databases.md` 读取（统一密码、逻辑库 `redis` / 后端服务 `redis` 的 CREATE DATABASE 参数）；**不要**把真实 password / host 实值写进会进 git 的源码常量、用例或报告样例。用 flag / 环境变量 / 本地未跟踪配置传入。
 
 | 端 | 说明 |
 |---|---|
-| Redis 直连 | 与逻辑库 `redis` 指向的同一后端（见 local-test-databases：通常 `127.0.0.1:6379`，user/password 同统一账号） |
-| Dataflow | `127.0.0.1:3206`，MySQL 协议登录（user `root` / password `root`），逻辑库名 `redis`（`type='redis'`） |
+| redis 直连 | 后端服务 `redis`（见 local-test-databases：通常 `127.0.0.1:6379`，user/password 同统一账号） |
+| Dataflow | `127.0.0.1:3206`，MySQL 协议登录（账号见 Dataflow 本地配置 / README 默认），逻辑库名 `redis`（`type='redis'`，后端服务 `redis`） |
 
 - Dataflow 非 TLS 认证需支持公钥检索（Go 驱动用 `mysql.Config` 构造 DSN；mysql CLI 加 `--get-server-public-key`）。
-- 直连 Redis 可用 `go-redis` 或 `redis-cli`；经 Dataflow 时命令以 MySQL 文本查询发出（如 `SET k v`、`USE sredis GET k`）。
+- 直连 redis 可用 `go-redis` 或 `redis-cli`；经 Dataflow 时命令以 MySQL 文本查询发出（如 `SET k v`、`USE redis GET k`）。
 - 连接配置缺失或连不上时先询问，不要自行假设。
 - 密码等连接信息只用于本地执行，不要写入会进 git 的源码常量。
 
 ## 三阶段流程
 
-### 第一阶段：直连 Redis
+### 第一阶段：直连 redis
 
 1. 生成 / 更新覆盖面完整的命令测试集（见下文「覆盖范围」与「回归重点」）。
 2. 初始化干净环境后（删除本轮 `compat:*` 等前缀键），按顺序执行全部命令。
@@ -45,7 +45,7 @@
 对比项：
 
 1. 成功 / 失败是否一致  
-2. 错误码是否一致（直连 Redis 错误需映射/对照到 Dataflow 返回的 MySQL 错误号；映射规则写进报告「测试说明」）  
+2. 错误码是否一致（直连 redis 错误需映射/对照到 Dataflow 返回的 MySQL 错误号；映射规则写进报告「测试说明」）  
 3. 错误信息：语法类 / arity 类错误不要求文案一致；其它错误仍比较规范化后的文案  
 4. 结果数据是否一致（含 nil / 空数组 / 整数 / 批量键值 / SCAN 游标页）  
 5. Dataflow 结果集形态：字段数量、字段名是否符合文档约定（如单列 `result`，或 `key`/`value`，或 `cursor`/`key`/`value`）  
@@ -114,11 +114,11 @@
 ## 执行要求
 
 - 必须实际连接并跑完各轮 + 对比，不能只生成命令或只写程序不跑。  
-- 跑前确认 Redis 后端与 Dataflow `3206`、逻辑库 `redis` 可用。  
+- 跑前确认后端服务 `redis` 与 Dataflow `3206`、逻辑库 `redis` 可用。  
 - 最终在对话中给出：总用例、一致/不一致、主要差异结论，并给出 `REPORT.md` 路径。  
 
 -- dataflow 的 max_redis_count / 禁用命令 / 阻塞命令 限制是正常设计；主对比用例写在允许范围内，超限与禁用命令另作「守卫边界」用例记录现象，不把「直连成功 vs Dataflow 1105」算作产品缺陷
 -- 无序集合类结果按多重集合比较，不能仅因行序不同判不一致
 -- SCAN 族不要求游标数值逐步相同，要求同一初始状态下完整迭代的成员集合一致
 -- 语法错误 / arity 错误不要求错误 message 一致；错误码需有明确对照说明
--- 所有测试用例，Dataflow 要两种方式来跑：一种是连接后 USE sredis 再执行命令；另一种是每条都 USE sredis <cmd>；还需要补充一点：USE sredis <cmd> 执行时，会话当前库不要是 sredis（先 USE 到其它逻辑库，如 db），并校验执行后 DATABASE() 仍不是 sredis
+-- 所有测试用例，Dataflow 要两种方式来跑：一种是连接后 USE redis 再执行命令；另一种是每条都 USE redis <cmd>；还需要补充一点：USE redis <cmd> 执行时，会话当前库不要是 redis（先 USE 到其它逻辑库，如 mysql 或 tidb），并校验执行后 DATABASE() 仍不是 redis

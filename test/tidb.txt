@@ -1,17 +1,19 @@
-# TiDB 与 Dataflow SQL 覆盖回归测试
+# tidb 与 Dataflow SQL 覆盖回归测试
 
-请直接执行一套完整的 TiDB SQL 兼容性覆盖测试，比较「直连 TiDB」与「经 Dataflow 转发到 TiDB」的行为差异，并产出报告。
+请直接执行一套完整的 tidb SQL 兼容性覆盖测试，比较「直连 tidb」与「经 Dataflow 转发到 tidb」的行为差异，并产出报告。
 
-**本任务只负责测试与报告，不要修改 Dataflow / TiDB 产品代码。** 发现的不一致记入报告即可；修复由后续单独任务处理。
+**本任务只负责测试与报告，不要修改 Dataflow / tidb 产品代码。** 发现的不一致记入报告即可；修复由后续单独任务处理。
 
 可复用已有脚手架：`test/tidb_compat/`（`cases.go` + `main.go`）。允许扩展用例与对比逻辑，但两轮必须使用完全相同的 SQL 集。
 
 ## 连接（均关闭 TLS）
 
-| 端 | host | port | user | password | database |
-|---|---|---:|---|---|---|
-| TiDB 直连 | 127.0.0.1 | 4000 | root | `FLpctysTdHMPG6!f` | `test` |
-| Dataflow | 127.0.0.1 | 3206 | root | `root` | `tidb`（逻辑库，后端为 TiDB） |
+连接账号只从本机未跟踪文件 `.cursor/local-test-databases.md` 读取（统一密码、逻辑库 `tidb` / 后端服务 `tidb` 的 CREATE DATABASE 参数）；**不要**把真实 password 写进会进 git 的源码常量、用例、提示词或报告样例。用 flag / 环境变量 / 本地未跟踪配置传入。
+
+| 端 | 说明 |
+|---|---|
+| tidb 直连 | 后端服务 `tidb`（见 local-test-databases：通常 `127.0.0.1:4000`，user/password 同统一账号，database 为该服务上的业务库） |
+| Dataflow | `127.0.0.1:3206`，MySQL 协议登录（账号见 Dataflow 本地配置 / README 默认），逻辑库名 `tidb`（`type='mysql'`，后端服务 `tidb`） |
 
 - Dataflow 非 TLS 认证需支持公钥检索（Go 驱动用 `mysql.Config` 构造 DSN；mysql CLI 加 `--get-server-public-key`）。
 - 连接配置缺失或连不上时先询问，不要自行假设。
@@ -19,7 +21,7 @@
 
 ## 三阶段流程
 
-### 第一阶段：直连 TiDB
+### 第一阶段：直连 tidb
 
 1. 生成 / 更新覆盖面完整的 SQL 测试集（见下文「覆盖范围」与「回归重点」）。
 2. 初始化干净环境后，按顺序执行全部 SQL。
@@ -101,7 +103,7 @@
 ## 执行要求
 
 - 必须实际连接并跑完两轮 + 对比，不能只生成 SQL 或只写程序不跑。  
-- 跑前确认 TiDB `4000` 与 Dataflow `3206` 可用。  
+- 跑前确认后端服务 `tidb`（`4000`）与 Dataflow `3206`、逻辑库 `tidb` 可用。  
 - 最终在对话中给出：总用例、一致/不一致、主要差异结论，并给出 `REPORT.md` 路径。  
 
 -- dataflow limit offset where 限制是正常设计,不再报告这个问题,以dataflow 支持的限制来做对比测试

@@ -1,0 +1,119 @@
+# mysql 与 Dataflow SQL 覆盖回归测试
+
+请直接执行一套完整的 mysql SQL 兼容性覆盖测试，比较「直连 mysql」与「经 Dataflow 转发到 mysql」的行为差异，并产出报告。
+
+**本任务只负责测试与报告，不要修改 Dataflow / mysql 产品代码。** 发现的不一致记入报告即可；修复由后续单独任务处理。
+
+可新建脚手架：`test/mysql_compat/`（建议 `cases.go` + `main.go`，风格对齐 `test/tidb_compat/`）。允许扩展用例与对比逻辑，但各轮必须使用完全相同的 SQL 集。
+
+本轮测逻辑库 **`mysql`**（`type='mysql'`，后端服务名亦为 `mysql`，与文件名一致）。不要与 `tidb`（同为 `type='mysql'` 但后端服务是 `tidb`）混在同一对比里。
+
+## 连接（均关闭 TLS）
+
+连接账号只从本机未跟踪文件 `.cursor/local-test-databases.md` 读取（统一密码、逻辑库 `mysql` / 后端服务 `mysql` 的 CREATE DATABASE 参数）；**不要**把真实 password 写进会进 git 的源码常量、用例、提示词或报告样例。用 flag / 环境变量 / 本地未跟踪配置传入。
+
+| 端 | 说明 |
+|---|---|
+| mysql 直连 | 后端服务 `mysql`（见 local-test-databases：通常 `127.0.0.1:3306`，user/password 同统一账号，database 为该服务上的业务库） |
+| Dataflow | `127.0.0.1:3206`，MySQL 协议登录（账号见 Dataflow 本地配置 / README 默认），逻辑库名 `mysql`（`type='mysql'`，后端服务 `mysql`） |
+
+- Dataflow 非 TLS 认证需支持公钥检索（Go 驱动用 `mysql.Config` 构造 DSN；mysql CLI 加 `--get-server-public-key`）。
+- 连接配置缺失或连不上时先询问，不要自行假设。
+- 密码等连接信息只用于本地执行，不要写入会进 git 的源码常量。
+
+## 三阶段流程
+
+### 第一阶段：直连 mysql
+
+1. 生成 / 更新覆盖面完整的 SQL 测试集（见下文「覆盖范围」与「回归重点」）。
+2. 初始化干净环境后，按顺序执行全部 SQL。
+3. 记录：成功/失败、错误码、错误信息、RowsAffected、LastInsertId、结果行、字段名/类型/可空、耗时。
+4. 保存完整 JSON 记录。
+
+### 第二阶段：经 Dataflow
+
+1. 使用**完全相同**的 SQL 测试集（禁止为 Dataflow 单独改写 SQL；允许仅在「发出形式」上加 `USE name` 前缀，见文末双路径说明）。
+2. 再次初始化到与第一阶段相同的初始状态后执行。
+3. 记录维度与第一阶段相同。
+4. 保存完整 JSON 记录。
+
+### 第三阶段：对比与报告
+
+按用例 ID 逐条对比，生成 Markdown 报告。
+
+对比项：
+
+1. 成功 / 失败是否一致  
+2. 错误码、错误信息是否一致  
+3. RowsAffected 是否一致  
+4. LastInsertId 是否一致  
+5. 结果集数据是否一致（含 NULL / DECIMAL / JSON / DATETIME 等）  
+6. 字段数量、字段名、字段类型是否一致  
+
+结果集顺序：无 `ORDER BY` 的查询按多重集合比较，不能仅因行序不同判不一致。
+
+报告至少包含：
+
+- 总用例数；两端成功/失败数；完全一致数；不一致数  
+- 耗时统计（总和 / 平均）  
+- 按差异类型与按 Category 的汇总  
+- 不一致明细（醒目标记）：原始 SQL、两端结果、具体差异  
+- 对「仅字段类型不同、行数据相同」与「两端都成功但行数据不同」分开统计  
+- 会话模式 vs 一次性模式 的一致性汇总  
+
+输出目录建议：`test/mysql_compat/out/`（`REPORT.md`、`phase1_mysql.json`、`phase2_dataflow_session.json`、`phase3_dataflow_once.json`、`diff_*.json`）。
+
+## 覆盖范围
+
+必须覆盖（可在 `compat_*` 表体系上扩展，不要测 database 级操作）：
+
+- **DDL**：`CREATE` / `ALTER` / `DROP` / `INDEX` / `TRUNCATE`；`SHOW TABLES` / `DESCRIBE` / `SHOW INDEX`  
+- **DML**：`INSERT` / `UPDATE` / `DELETE` / `REPLACE` / `INSERT ... ON DUPLICATE KEY UPDATE`；`INSERT ... SELECT`  
+- **SELECT**：`WHERE` / `ORDER BY` / `LIMIT` / `OFFSET` / `DISTINCT`；有/无 `ORDER BY`  
+- **聚合**：`COUNT` / `SUM` / `AVG` / `MIN` / `MAX` / `GROUP BY` / `HAVING`  
+- **JOIN**：`INNER` / `LEFT` / `RIGHT`；子查询；相关子查询  
+- **类型**：整数、浮点、`DECIMAL`、`VARCHAR`/`CHAR`/`TEXT`、`BLOB`、`JSON`、`DATE`/`DATETIME`/`TIMESTAMP`、`BOOLEAN`、`NULL`  
+- **事务**：`BEGIN` / `START TRANSACTION` / `COMMIT` / `ROLLBACK`，以及回滚后可见性（mysql 类型支持显式事务；钉住连接期间同库 `USE` / `USE name <stmt>` 应放行）  
+- **预处理**：Prepare + Query/Exec（含参数绑定；含 `DATE_FORMAT` 等表达式）  
+- **函数/表达式**：`UPPER`/`LENGTH`/`COALESCE`/`IF`/`CONCAT`/`DATE_FORMAT`/`JSON_OBJECT`/`CAST`；**同时覆盖有 `FROM` 与无 `FROM` 的 SELECT**  
+- **库名改写**：带当前逻辑库限定的表名（如 `` `mysql`.`compat_users` ``）经转发后应落到后端真实 `database`；跨逻辑库名限定应 1105  
+- **边界/异常**：语法错误、不存在的表/列、唯一键冲突、NOT NULL、类型错误、空结果集、0 行 DML  
+- **守卫相关边界**（必须保留，用于回归；见文末：超限用例记现象，但主对比以允许范围内用例为准）：无 `LIMIT` 的 `SELECT`；超大 `LIMIT` / `OFFSET`；无 `WHERE` 的 `UPDATE`/`DELETE`  
+
+**不要测**：`CREATE DATABASE` / `DROP DATABASE` 及任何 database 级管理语句（含 Dataflow 的逻辑库管理）。
+
+## 回归重点（首次可作基线；之后每次必须重新验证）
+
+在报告「主要发现」中点名以下类别是否仍存在或已消失：
+
+1. **列类型元数据**：转发结果集字段类型是否与 MySQL 直连一致（`BIGINT`/`DECIMAL`/`JSON` 等），还是被抹成 `VARCHAR`。  
+2. **LastInsertId**：自增 `INSERT`/`REPLACE`/`UPSERT` 经 Dataflow 是否与直连一致。  
+3. **事务**：`BEGIN`/`COMMIT`/`ROLLBACK`/`START TRANSACTION` 是否成功；事务内写入可见性/回滚是否与直连一致；钉住连接期间切到其它逻辑库是否仍被拒绝、同库 `USE` 是否放行。  
+4. **预处理**：Prepare + 绑定参数（含 `DATE_FORMAT`）是否与直连一致，是否仍出现 1295。  
+5. **转发守卫**：无 `LIMIT` 的 `SELECT`、超限 `LIMIT`/`OFFSET`、无 `WHERE` 的 `UPDATE`/`DELETE` 的行为（设计限制，见文末）。  
+6. **无 FROM 的 SELECT**：是否仍由网关本地求值（如裸 `CAST`/`DATE_FORMAT`），与带 `FROM` 转发 MySQL 的路径对比。  
+7. **行数据一致性**：在忽略列类型后，带合法 `LIMIT`/`WHERE` 的常规 DDL/DML/SELECT/JOIN/聚合结果是否一致。  
+8. **双路径一致性**：会话 `USE mysql` 后执行，与 `USE mysql <stmt>`（会话当前库 ≠ `mysql`）结果是否一致。  
+
+基线报告可参考：`test/mysql_compat/out/REPORT.md`（若仍存在）。不要把旧报告当作本轮结果；必须重新执行各轮。可对照 `test/tidb_compat/` 的用例组织方式，但 SQL/断言以后端服务 `mysql` 为准。
+
+## 安全与隔离
+
+- 仅在上述专用本地环境执行。  
+- 两轮使用相同初始状态；每轮开始前清理并重建测试对象（如 `DROP TABLE IF EXISTS compat_*`）。  
+- 各轮不得互相污染；阶段结束后再次清理测试表。  
+- SQL 集两端语义完全一致。  
+- 单连接顺序执行（事务用同一连接）。  
+
+## 执行要求
+
+- 必须实际连接并跑完各轮 + 对比，不能只生成 SQL 或只写程序不跑。  
+- 跑前确认后端服务 `mysql`（`3306`）与 Dataflow `3206`、逻辑库 `mysql` 可用。  
+- 最终在对话中给出：总用例、一致/不一致、主要差异结论，并给出 `REPORT.md` 路径。  
+
+-- dataflow 的 LIMIT / OFFSET / WHERE 限制是正常设计；主对比用例写在允许范围内，超限与无 WHERE 另作「守卫边界」用例记录现象，不把「直连成功 vs Dataflow 1105」算作产品缺陷
+-- mysql select 没有 order by 的情况下（如 SELECT balance FROM compat_users WHERE id = 1 LIMIT 1），两次执行不保证返回同一套数据，因此不能算作差异；无确定性 ORDER BY 的结果按多重集合比较或不比较行序
+-- sql 语法错误（1064）不要求错误 message 一致；错误码仍比较
+-- 所有测试用例，Dataflow 要两种方式来跑：一种是连接后 USE mysql 再执行 stmt；另一种是每条都 USE mysql <stmt>；还需要补充一点：USE mysql <stmt> 执行时，会话当前库不要是 mysql（先 USE 到其它逻辑库，如 tidb 或 redis），并校验执行后 DATABASE() 仍不是 mysql
+-- 非 use xxx <stmt> stmt 不允许指定库名,这是设计要求,不是差异
+-- 无 from 的 select 忽略类型差异,VARCHAR text longtext 都算是相等,但是不能是 varchar int ,int float 这种,就是把它归类为数字,字符串,数字分为整形,浮点型,就可以了
