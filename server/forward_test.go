@@ -362,7 +362,7 @@ func TestCheckRedis(t *testing.T) {
 func TestForwardRedis(t *testing.T) {
 	c, buf := newTestConn(t)
 	port := itoa(startFakeRedis(t, "", ""))
-	if got := run(t, c, buf, "CREATE DATABASE r WITH (type='sredis', host='127.0.0.1', port="+port+")"); got.kind != 0 {
+	if got := run(t, c, buf, "CREATE DATABASE r WITH (type='redis', host='127.0.0.1', port="+port+")"); got.kind != 0 {
 		t.Fatalf("create: %+v", got)
 	}
 	if got := run(t, c, buf, "USE R"); got.kind != 0 {
@@ -490,7 +490,7 @@ func TestForwardOnce(t *testing.T) {
 	if got := run(t, c, buf, "CREATE DATABASE om WITH (type='mysql', host='127.0.0.1', port="+mysqlPort+", user='u', password='p', database='shop')"); got.kind != 0 {
 		t.Fatalf("create mysql: %+v", got)
 	}
-	if got := run(t, c, buf, "CREATE DATABASE orr WITH (type='sredis', host='127.0.0.1', port="+redisPort+")"); got.kind != 0 {
+	if got := run(t, c, buf, "CREATE DATABASE orr WITH (type='redis', host='127.0.0.1', port="+redisPort+")"); got.kind != 0 {
 		t.Fatalf("create redis: %+v", got)
 	}
 	// 会话当前库是 redis，验证 USE name 语句不改变它
@@ -603,7 +603,7 @@ func TestForwardOnce(t *testing.T) {
 func TestForwardRedisPrivilege(t *testing.T) {
 	c, buf := newTestConn(t)
 	port := itoa(startFakeRedis(t, "", ""))
-	if got := run(t, c, buf, "CREATE DATABASE pr WITH (type='sredis', host='127.0.0.1', port="+port+")"); got.kind != 0 {
+	if got := run(t, c, buf, "CREATE DATABASE pr WITH (type='redis', host='127.0.0.1', port="+port+")"); got.kind != 0 {
 		t.Fatalf("create: %+v", got)
 	}
 	for _, q := range []string{"CREATE USER ro IDENTIFIED BY 'x'", "GRANT READ ON *.* TO ro"} {
@@ -645,7 +645,7 @@ func TestForwardRedisPrivilege(t *testing.T) {
 func TestForwardRedisHash(t *testing.T) {
 	c, buf := newTestConn(t)
 	port := itoa(startFakeRedis(t, "", ""))
-	if got := run(t, c, buf, "CREATE DATABASE h WITH (type='sredis', host='127.0.0.1', port="+port+")"); got.kind != 0 {
+	if got := run(t, c, buf, "CREATE DATABASE h WITH (type='redis', host='127.0.0.1', port="+port+")"); got.kind != 0 {
 		t.Fatalf("create: %+v", got)
 	}
 	if got := run(t, c, buf, "USE h"); got.kind != 0 {
@@ -843,7 +843,7 @@ func TestCheckSQLRules(t *testing.T) {
 func TestCheckRedisLimit(t *testing.T) {
 	c, buf := newTestConn(t)
 	port := itoa(startFakeRedis(t, "", ""))
-	if got := run(t, c, buf, "CREATE DATABASE lr WITH (type='sredis', host='127.0.0.1', port="+port+")"); got.kind != 0 {
+	if got := run(t, c, buf, "CREATE DATABASE lr WITH (type='redis', host='127.0.0.1', port="+port+")"); got.kind != 0 {
 		t.Fatalf("create: %+v", got)
 	}
 	if got := run(t, c, buf, "USE lr"); got.kind != 0 {
@@ -1113,7 +1113,7 @@ func TestForwardQualifiedDB(t *testing.T) {
 	if got := run(t, c, buf, "CREATE DATABASE qm WITH (type='mysql', host='127.0.0.1', port="+mysqlPort+", user='u', password='p', database='shop')"); got.kind != 0 {
 		t.Fatalf("create mysql: %+v", got)
 	}
-	if got := run(t, c, buf, "CREATE DATABASE qr WITH (type='sredis', host='127.0.0.1', port="+redisPort+")"); got.kind != 0 {
+	if got := run(t, c, buf, "CREATE DATABASE qr WITH (type='redis', host='127.0.0.1', port="+redisPort+")"); got.kind != 0 {
 		t.Fatalf("create redis: %+v", got)
 	}
 
@@ -1158,7 +1158,7 @@ func TestStatementFlow(t *testing.T) {
 	if got := run(t, c, buf, "CREATE DATABASE fm WITH (type='mysql', host='127.0.0.1', port="+mysqlPort+", user='u', password='p', database='shop')"); got.kind != 0 {
 		t.Fatalf("create mysql: %+v", got)
 	}
-	if got := run(t, c, buf, "CREATE DATABASE fr WITH (type='sredis', host='127.0.0.1', port="+redisPort+")"); got.kind != 0 {
+	if got := run(t, c, buf, "CREATE DATABASE fr WITH (type='redis', host='127.0.0.1', port="+redisPort+")"); got.kind != 0 {
 		t.Fatalf("create redis: %+v", got)
 	}
 
@@ -1216,7 +1216,7 @@ func TestMySQLTransaction(t *testing.T) {
 	if got := run(t, c, buf, "CREATE DATABASE txm WITH (type='mysql', host='127.0.0.1', port="+mysqlPort+", user='u', password='p', database='shop')"); got.kind != 0 {
 		t.Fatalf("create mysql: %+v", got)
 	}
-	if got := run(t, c, buf, "CREATE DATABASE txr WITH (type='rw', host='127.0.0.1', port="+pgPort+", user='u', password='p', database='dev')"); got.kind != 0 {
+	if got := run(t, c, buf, "CREATE DATABASE txr WITH (type='risingwave', host='127.0.0.1', port="+pgPort+", user='u', password='p', database='dev')"); got.kind != 0 {
 		t.Fatalf("create rw: %+v", got)
 	}
 	if got := run(t, c, buf, "USE txm"); got.kind != 0 {

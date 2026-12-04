@@ -38,7 +38,7 @@ func TestDropES(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(es.Close)
-	if got := run(t, c, buf, "CREATE DATABASE e WITH (type='es', host='127.0.0.1', port="+itoa(es.Listener.Addr().(*net.TCPAddr).Port)+")"); got.kind != 0 {
+	if got := run(t, c, buf, "CREATE DATABASE e WITH (type='elasticsearch', host='127.0.0.1', port="+itoa(es.Listener.Addr().(*net.TCPAddr).Port)+")"); got.kind != 0 {
 		t.Fatalf("create es: %+v", got)
 	}
 	run(t, c, buf, "USE e")
@@ -111,7 +111,7 @@ func TestDropES(t *testing.T) {
 	}
 
 	// 重建后测权限
-	if got := run(t, c, buf, "CREATE DATABASE e WITH (type='es', host='127.0.0.1', port="+itoa(es.Listener.Addr().(*net.TCPAddr).Port)+")"); got.kind != 0 {
+	if got := run(t, c, buf, "CREATE DATABASE e WITH (type='elasticsearch', host='127.0.0.1', port="+itoa(es.Listener.Addr().(*net.TCPAddr).Port)+")"); got.kind != 0 {
 		t.Fatalf("recreate es: %+v", got)
 	}
 	run(t, c, buf, "USE e")

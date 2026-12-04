@@ -41,10 +41,10 @@ func TestMongoIntegration(t *testing.T) {
 		if from, to := os.Getenv("DATAFLOW_TEST_RMONGO_HOST_FROM"), os.Getenv("DATAFLOW_TEST_RMONGO_HOST_TO"); from != "" && to != "" {
 			extra += ", host_from='" + from + "', host_to='" + to + "'"
 		}
-		t.Run("rmongo", func(t *testing.T) { mongoScenario(t, "rmongo", rmongo, extra) })
+		t.Run("mongo", func(t *testing.T) { mongoScenario(t, "mongo", rmongo, extra) })
 	}
 	if smongo != "" {
-		t.Run("smongo", func(t *testing.T) { mongoScenario(t, "smongo", smongo, "") })
+		t.Run("mongo_shared", func(t *testing.T) { mongoScenario(t, "mongo_shared", smongo, "") })
 	}
 }
 
@@ -77,7 +77,7 @@ func mongoScenario(t *testing.T, typ, addr, extra string) {
 		}
 		return bson.NewDateTimeFromTime(tm)
 	}
-	if typ == "smongo" {
+	if typ == "mongo_shared" {
 		// 分片集合：$collStats 在 mongos 上按分片返回多个文档，查询与采样都经过 mongos
 		cmd := bson.D{{Key: "shardCollection", Value: dbName + ".logs"}, {Key: "key", Value: bson.D{{Key: "_id", Value: "hashed"}}}}
 		if err := db.Mongo.Database("admin").RunCommand(ctx, cmd).Err(); err != nil {
@@ -195,7 +195,7 @@ func mongoScenario(t *testing.T, typ, addr, extra string) {
 	}
 	// 分片键的 hashed 索引：特殊索引没有排序方向
 	wantHashed := [][]string{}
-	if typ == "smongo" {
+	if typ == "mongo_shared" {
 		wantHashed = [][]string{{"logs", "1", "_id_hashed", "1", "_id", "NULL", "NULL", "NULL", "NULL", "YES", "HASH", "", "", "YES", "NULL"}}
 	}
 	if len(hashed) != len(wantHashed) || len(hashed) > 0 && !reflect.DeepEqual(hashed, wantHashed) {
@@ -502,20 +502,20 @@ func TestCreateMongoDatabaseValidation(t *testing.T) {
 		name string
 		opts string
 	}{
-		{"missing database", "type='rmongo', host='h'"},
-		{"missing host", "type='rmongo', database='d'"},
-		{"password without user", "type='rmongo', host='h', database='d', password='p'"},
-		{"bad read preference", "type='smongo', host='h', database='d', read_preference='bogus'"},
-		{"empty replica set", "type='rmongo', host='h', database='d', replica_set=''"},
-		{"empty auth source", "type='rmongo', host='h', database='d', auth_source=''"},
-		{"replica set on smongo", "type='smongo', host='h', database='d', replica_set='rs0'"},
-		{"unsupported option", "type='rmongo', host='h', database='d', scheme='https'"},
-		{"bad host", "type='rmongo', host='a,,b', database='d'"},
-		{"port not supported", "type='rmongo', host='h', port=27017, database='d'"},
-		{"host_from alone", "type='rmongo', host='h', database='d', host_from='mongodb'"},
-		{"bad pool size", "type='rmongo', host='h', database='d', pool_size=0"},
+		{"missing database", "type='mongo', host='h'"},
+		{"missing host", "type='mongo', database='d'"},
+		{"password without user", "type='mongo', host='h', database='d', password='p'"},
+		{"bad read preference", "type='mongo_shared', host='h', database='d', read_preference='bogus'"},
+		{"empty replica set", "type='mongo', host='h', database='d', replica_set=''"},
+		{"empty auth source", "type='mongo', host='h', database='d', auth_source=''"},
+		{"replica set on mongo_shared", "type='mongo_shared', host='h', database='d', replica_set='rs0'"},
+		{"unsupported option", "type='mongo', host='h', database='d', scheme='https'"},
+		{"bad host", "type='mongo', host='a,,b', database='d'"},
+		{"port not supported", "type='mongo', host='h', port=27017, database='d'"},
+		{"host_from alone", "type='mongo', host='h', database='d', host_from='mongodb'"},
+		{"bad pool size", "type='mongo', host='h', database='d', pool_size=0"},
 		{"min idle option is mongo only", "type='mysql', host='h', user='u', database='d', auth_source='x'"},
-		{"unreachable", "type='smongo', host='127.0.0.1:1', database='d', connect_timeout=1"},
+		{"unreachable", "type='mongo_shared', host='127.0.0.1:1', database='d', connect_timeout=1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

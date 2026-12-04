@@ -237,12 +237,12 @@ func fakePostgresReply(nc net.Conn, q string) error {
 func TestCreateRWDatabase(t *testing.T) {
 	c, buf := newTestConn(t)
 	port := itoa(startFakePostgres(t))
-	sql := "CREATE DATABASE rw WITH (type='rw', host='127.0.0.1', port=" + port + ", user='root', password='p', database='dev')"
+	sql := "CREATE DATABASE rw WITH (type='risingwave', host='127.0.0.1', port=" + port + ", user='root', password='p', database='dev')"
 	if got := run(t, c, buf, sql); got.kind != 0 {
 		t.Fatalf("create: %+v", got)
 	}
 	db := app.GetDatabase("rw")
-	if db == nil || db.Type != "rw" || db.SQL == nil || db.Redis != nil || db.Schema != "dev" {
+	if db == nil || db.Type != "risingwave" || db.SQL == nil || db.Redis != nil || db.Schema != "dev" {
 		t.Fatalf("after create: %+v", db)
 	}
 	if err := db.SQL.Ping(); err != nil {
@@ -252,7 +252,7 @@ func TestCreateRWDatabase(t *testing.T) {
 	if err := app.Meta.QueryRow(`SELECT create_sql FROM databases WHERE name = 'rw'`).Scan(&createSQL); err != nil {
 		t.Fatal(err)
 	}
-	wantSQL := "CREATE DATABASE `rw` WITH (type = 'rw', host = '127.0.0.1', port = " + port + ", user = 'root', password = '', database = 'dev')"
+	wantSQL := "CREATE DATABASE `rw` WITH (type = 'risingwave', host = '127.0.0.1', port = " + port + ", user = 'root', password = '', database = 'dev')"
 	if createSQL != wantSQL {
 		t.Fatalf("create_sql = %q, want %q", createSQL, wantSQL)
 	}
@@ -274,11 +274,11 @@ func TestCreateRWDatabaseValidation(t *testing.T) {
 		sql  string
 		code uint16
 	}{
-		{"missing user", "CREATE DATABASE x WITH (type='rw', host='h', database='d')", 1105},
-		{"missing database", "CREATE DATABASE x WITH (type='rw', host='h', user='u')", 1105},
-		{"bad port", "CREATE DATABASE x WITH (type='rw', host='h', port=0, user='u', database='d')", 1105},
-		{"unreachable", "CREATE DATABASE x WITH (type='rw', host='127.0.0.1', port=1, user='u', database='d')", 1105},
-		{"default port missing host connect", "CREATE DATABASE x WITH (type='rw', host='127.0.0.1', user='u', database='d')", 1105},
+		{"missing user", "CREATE DATABASE x WITH (type='risingwave', host='h', database='d')", 1105},
+		{"missing database", "CREATE DATABASE x WITH (type='risingwave', host='h', user='u')", 1105},
+		{"bad port", "CREATE DATABASE x WITH (type='risingwave', host='h', port=0, user='u', database='d')", 1105},
+		{"unreachable", "CREATE DATABASE x WITH (type='risingwave', host='127.0.0.1', port=1, user='u', database='d')", 1105},
+		{"default port missing host connect", "CREATE DATABASE x WITH (type='risingwave', host='127.0.0.1', user='u', database='d')", 1105},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -296,7 +296,7 @@ func TestCreateRWDatabaseValidation(t *testing.T) {
 func TestForwardRW(t *testing.T) {
 	c, buf := newTestConn(t)
 	port := itoa(startFakePostgres(t))
-	if got := run(t, c, buf, "CREATE DATABASE rw WITH (type='rw', host='127.0.0.1', port="+port+", user='root', password='', database='dev')"); got.kind != 0 {
+	if got := run(t, c, buf, "CREATE DATABASE rw WITH (type='risingwave', host='127.0.0.1', port="+port+", user='root', password='', database='dev')"); got.kind != 0 {
 		t.Fatalf("create: %+v", got)
 	}
 	if got := run(t, c, buf, "USE rw"); got.kind != 0 {
@@ -353,7 +353,7 @@ func TestForwardRW(t *testing.T) {
 func TestForwardRWRewritesSchema(t *testing.T) {
 	c, buf := newTestConn(t)
 	port := itoa(startFakePostgres(t))
-	if got := run(t, c, buf, "CREATE DATABASE rws WITH (type='rw', host='127.0.0.1', port="+port+", user='root', database='dev')"); got.kind != 0 {
+	if got := run(t, c, buf, "CREATE DATABASE rws WITH (type='risingwave', host='127.0.0.1', port="+port+", user='root', database='dev')"); got.kind != 0 {
 		t.Fatalf("create: %+v", got)
 	}
 	if got := run(t, c, buf, "USE rws"); got.kind != 0 {

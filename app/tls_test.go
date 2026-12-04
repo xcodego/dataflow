@@ -59,7 +59,7 @@ func TestTLSConfig(t *testing.T) {
 		t.Fatalf("tls=off: cfg=%v err=%v", cfg, err)
 	}
 
-	esTLS := DBConfig{Type: "es", Host: "es.example.com", Options: map[string]string{"tls": "on"}}
+	esTLS := DBConfig{Type: "elasticsearch", Host: "es.example.com", Options: map[string]string{"tls": "on"}}
 	if !esTLS.TLSEnabled() {
 		t.Fatal("tls=on should enable TLS for es")
 	}
@@ -68,12 +68,12 @@ func TestTLSConfig(t *testing.T) {
 		t.Fatalf("es tls: cfg=%v err=%v", cfg, err)
 	}
 	// 旧记录兼容：仅有 scheme=https 时仍视为开启 TLS
-	legacy := DBConfig{Type: "es", Host: "legacy.es", Options: map[string]string{"scheme": "https"}}
+	legacy := DBConfig{Type: "elasticsearch", Host: "legacy.es", Options: map[string]string{"scheme": "https"}}
 	if !legacy.TLSEnabled() {
 		t.Fatal("legacy scheme=https should still enable TLS")
 	}
 
-	insecure := DBConfig{Type: "rw", Host: "rw", Options: map[string]string{"tls": "true", "tls_insecure": "1"}}
+	insecure := DBConfig{Type: "risingwave", Host: "rw", Options: map[string]string{"tls": "true", "tls_insecure": "1"}}
 	cfg, err = insecure.TLSConfig()
 	if err != nil || cfg == nil || !cfg.InsecureSkipVerify {
 		t.Fatalf("insecure: cfg=%v err=%v", cfg, err)

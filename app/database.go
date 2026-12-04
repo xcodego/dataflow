@@ -33,7 +33,7 @@ import (
 )
 
 // DBConfig 描述一个外部数据库连接，对应 databases 表中的一行。
-// 各类型通用的字段放在固定列；类型专属的选项（如 credis 的 host_from）放在 Options，
+// 各类型通用的字段放在固定列；类型专属的选项（如 redis_cluster 的 host_from）放在 Options，
 // 以 JSON 存入 options 列，新增类型不需要再改表结构。
 type DBConfig struct {
 	Name     string
@@ -61,15 +61,15 @@ var DBIntOptions = map[string]map[string]DBIntOption{
 		"conn_max_lifetime":  {1800, 0, 86400},
 		"conn_max_idle_time": {300, 0, 86400},
 	},
-	// rw（RisingWave）走 PostgreSQL 协议：连接池参数与 mysql 相同；单次查询超时由转发 context 控制，没有独立的读写超时选项。
-	"rw": {
+	// risingwave 走 PostgreSQL 协议：连接池参数与 mysql 相同；单次查询超时由转发 context 控制，没有独立的读写超时选项。
+	"risingwave": {
 		"connect_timeout":    {5, 1, 300},
 		"max_open_conns":     {100, 1, 1000},
 		"max_idle_conns":     {50, 0, 1000},
 		"conn_max_lifetime":  {1800, 0, 86400},
 		"conn_max_idle_time": {300, 0, 86400},
 	},
-	"sredis": {
+	"redis": {
 		"connect_timeout":    {5, 1, 300},
 		"read_timeout":       {3, 1, 300},
 		"write_timeout":      {3, 1, 300},
@@ -78,7 +78,7 @@ var DBIntOptions = map[string]map[string]DBIntOption{
 		"max_retries":        {3, 0, 10},
 		"conn_max_idle_time": {300, 1, 86400},
 	},
-	"credis": {
+	"redis_cluster": {
 		"connect_timeout":    {5, 1, 300},
 		"read_timeout":       {3, 1, 300},
 		"write_timeout":      {3, 1, 300},
@@ -87,9 +87,9 @@ var DBIntOptions = map[string]map[string]DBIntOption{
 		"max_retries":        {3, 0, 10},
 		"conn_max_idle_time": {300, 1, 86400},
 	},
-	// es 基于 net/http：read_timeout 是单个请求的总超时；max_idle_conns 同时是总空闲连接数与单个主机的空闲连接数，
+	// elasticsearch 基于 net/http：read_timeout 是单个请求的总超时；max_idle_conns 同时是总空闲连接数与单个主机的空闲连接数，
 	// 标准库中 0 表示不限，所以下限为 1。
-	"es": {
+	"elasticsearch": {
 		"connect_timeout":    {5, 1, 300},
 		"read_timeout":       {30, 1, 3600},
 		"max_idle_conns":     {50, 1, 1000},
@@ -97,8 +97,8 @@ var DBIntOptions = map[string]map[string]DBIntOption{
 	},
 	// mongo 驱动没有按连接的读写超时，单次操作的超时由转发语句的 context 控制；connect_timeout 同时是选择节点的超时。
 	// pool_size、min_idle_conns 是每个节点各自的连接池大小。
-	"rmongo": mongoIntOptions,
-	"smongo": mongoIntOptions,
+	"mongo":        mongoIntOptions,
+	"mongo_shared": mongoIntOptions,
 }
 
 var mongoIntOptions = map[string]DBIntOption{
@@ -200,7 +200,7 @@ func (c DBConfig) createSQL() string {
 		"host = " + quote(c.Host),
 	}
 	// mongo 的端口写在 host 里，不单独输出 port
-	if c.Type != "rmongo" && c.Type != "smongo" {
+	if c.Type != "mongo" && c.Type != "mongo_shared" {
 		opts = append(opts, "port = "+strconv.Itoa(c.Port))
 	}
 	if c.User != "" {
@@ -262,10 +262,10 @@ func (e *ESClient) do(ctx context.Context, method, path, contentType string, bod
 
 // Database 是一个已建立的外部数据库连接。按 Type 判断该用哪个客户端字段，其余字段为 nil：
 //
-//	mysql, rw     -> SQL（rw 为 RisingWave，PostgreSQL 协议，*sql.DB 经 pgx/stdlib）
-//	sredis, credis -> Redis（sredis 实际是 *redis.Client，credis 是 *redis.ClusterClient）
-//	es            -> ES（Elasticsearch 的 HTTP 客户端）
-//	rmongo, smongo -> Mongo（rmongo 连副本集，smongo 连分片集群的 mongos，都是 *mongo.Client）
+//	mysql, risingwave              -> SQL（risingwave 为 PostgreSQL 协议，*sql.DB 经 pgx/stdlib）
+//	redis, redis_cluster           -> Redis（redis 实际是 *redis.Client，redis_cluster 是 *redis.ClusterClient）
+//	elasticsearch                  -> ES（Elasticsearch 的 HTTP 客户端）
+//	mongo, mongo_shared            -> Mongo（mongo 连副本集，mongo_shared 连分片集群的 mongos，都是 *mongo.Client）
 type Database struct {
 	Name string
 	Type string
@@ -378,7 +378,7 @@ func openDatabase(c DBConfig) (*Database, error) {
 		d.SQL.SetConnMaxLifetime(c.durOpt("conn_max_lifetime"))
 		d.SQL.SetConnMaxIdleTime(c.durOpt("conn_max_idle_time"))
 		return d, nil
-	case "rw":
+	case "risingwave":
 		// RisingWave 兼容 PostgreSQL 协议；默认 sslmode=disable，tls=on 时启用 TLS。
 		sslmode := "disable"
 		if tlsCfg != nil {
@@ -406,7 +406,7 @@ func openDatabase(c DBConfig) (*Database, error) {
 		d.SQL.SetConnMaxLifetime(c.durOpt("conn_max_lifetime"))
 		d.SQL.SetConnMaxIdleTime(c.durOpt("conn_max_idle_time"))
 		return d, nil
-	case "sredis":
+	case "redis":
 		index := 0
 		if c.Database != "" {
 			var err error
@@ -433,7 +433,7 @@ func openDatabase(c DBConfig) (*Database, error) {
 			TLSConfig:       tlsCfg,
 		})
 		return d, nil
-	case "credis":
+	case "redis_cluster":
 		retries := c.intOpt("max_retries")
 		if retries == 0 {
 			retries = -1 // go-redis 中 0 表示默认的 3 次，-1 才是不重试
@@ -465,7 +465,7 @@ func openDatabase(c DBConfig) (*Database, error) {
 		}
 		d.Redis = redis.NewClusterClient(opt)
 		return d, nil
-	case "es":
+	case "elasticsearch":
 		scheme := "http"
 		if tlsCfg != nil {
 			scheme = "https"
@@ -491,7 +491,7 @@ func openDatabase(c DBConfig) (*Database, error) {
 			},
 		}
 		return d, nil
-	case "rmongo", "smongo":
+	case "mongo", "mongo_shared":
 		hosts, err := mongoHosts(c.Host)
 		if err != nil {
 			return nil, err
@@ -508,7 +508,7 @@ func openDatabase(c DBConfig) (*Database, error) {
 			opt.SetTLSConfig(tlsCfg)
 		}
 		// 副本集/分片通告的节点地址可能是内网主机名（如 Docker 里的 mongodb），外网解析不了：
-		// 拨号时把 host_from 换成 host_to（与 credis 相同）。
+		// 拨号时把 host_from 换成 host_to（与 redis_cluster 相同）。
 		from, to := c.Options["host_from"], c.Options["host_to"]
 		if from != "" && to != "" {
 			opt.SetDialer(hostMapDialer{
@@ -524,7 +524,7 @@ func openDatabase(c DBConfig) (*Database, error) {
 			}
 			opt.SetAuth(options.Credential{Username: c.User, Password: c.Password, PasswordSet: c.Password != "", AuthSource: source})
 		}
-		if rs := c.Options["replica_set"]; rs != "" && c.Type == "rmongo" {
+		if rs := c.Options["replica_set"]; rs != "" && c.Type == "mongo" {
 			opt.SetReplicaSet(rs)
 		}
 		if mode := c.Options["read_preference"]; mode != "" {

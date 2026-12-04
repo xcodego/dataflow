@@ -75,7 +75,7 @@ func TestStatementComments(t *testing.T) {
 	if got := run(t, c, buf, "CREATE DATABASE fm WITH (type='mysql', host='127.0.0.1', port="+mysqlPort+", user='u', password='p', database='shop')"); got.kind != 0 {
 		t.Fatalf("create mysql: %+v", got)
 	}
-	if got := run(t, c, buf, "CREATE DATABASE fr WITH (type='sredis', host='127.0.0.1', port="+redisPort+")"); got.kind != 0 {
+	if got := run(t, c, buf, "CREATE DATABASE fr WITH (type='redis', host='127.0.0.1', port="+redisPort+")"); got.kind != 0 {
 		t.Fatalf("create redis: %+v", got)
 	}
 

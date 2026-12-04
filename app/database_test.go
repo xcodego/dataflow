@@ -21,20 +21,20 @@ func TestCreateSQL(t *testing.T) {
 	}{
 		{"full", DBConfig{Name: "db", Type: "mysql", Host: "127.0.0.1", Port: 3306, User: "root", Password: "123456", Database: "shop"},
 			"CREATE DATABASE `db` WITH (type = 'mysql', host = '127.0.0.1', port = 3306, user = 'root', password = '', database = 'shop')"},
-		{"rw", DBConfig{Name: "rw", Type: "rw", Host: "127.0.0.1", Port: 4566, User: "root", Password: "p", Database: "dev"},
-			"CREATE DATABASE `rw` WITH (type = 'rw', host = '127.0.0.1', port = 4566, user = 'root', password = '', database = 'dev')"},
+		{"rw", DBConfig{Name: "rw", Type: "risingwave", Host: "127.0.0.1", Port: 4566, User: "root", Password: "p", Database: "dev"},
+			"CREATE DATABASE `rw` WITH (type = 'risingwave', host = '127.0.0.1', port = 4566, user = 'root', password = '', database = 'dev')"},
 		{"no password", DBConfig{Name: "db", Type: "mysql", Host: "h", Port: 1, User: "u", Database: "d"},
 			"CREATE DATABASE `db` WITH (type = 'mysql', host = 'h', port = 1, user = 'u', password = '', database = 'd')"},
-		{"redis no user", DBConfig{Name: "r", Type: "sredis", Host: "h", Port: 6379, Password: "p", Database: "2"},
-			"CREATE DATABASE `r` WITH (type = 'sredis', host = 'h', port = 6379, password = '', database = '2')"},
-		{"credis options sorted", DBConfig{Name: "c", Type: "credis", Host: "h", Port: 7001, Password: "p0",
+		{"redis no user", DBConfig{Name: "r", Type: "redis", Host: "h", Port: 6379, Password: "p", Database: "2"},
+			"CREATE DATABASE `r` WITH (type = 'redis', host = 'h', port = 6379, password = '', database = '2')"},
+		{"redis_cluster options sorted", DBConfig{Name: "c", Type: "redis_cluster", Host: "h", Port: 7001, Password: "p0",
 			Options: map[string]string{"host_to": "8.8.8.8", "host_from": "10.0.0.1"}},
-			"CREATE DATABASE `c` WITH (type = 'credis', host = 'h', port = 7001, password = '', host_from = '10.0.0.1', host_to = '8.8.8.8')"},
-		{"es", DBConfig{Name: "e", Type: "es", Host: "h", Port: 9200, User: "elastic", Password: "p0", Options: map[string]string{"tls": "on"}},
-			"CREATE DATABASE `e` WITH (type = 'es', host = 'h', port = 9200, user = 'elastic', password = '', tls = 'on')"},
-		{"rmongo", DBConfig{Name: "m", Type: "rmongo", Host: "a:27017,b:27017", User: "u", Password: "p0", Database: "shop",
+			"CREATE DATABASE `c` WITH (type = 'redis_cluster', host = 'h', port = 7001, password = '', host_from = '10.0.0.1', host_to = '8.8.8.8')"},
+		{"es", DBConfig{Name: "e", Type: "elasticsearch", Host: "h", Port: 9200, User: "elastic", Password: "p0", Options: map[string]string{"tls": "on"}},
+			"CREATE DATABASE `e` WITH (type = 'elasticsearch', host = 'h', port = 9200, user = 'elastic', password = '', tls = 'on')"},
+		{"mongo", DBConfig{Name: "m", Type: "mongo", Host: "a:27017,b:27017", User: "u", Password: "p0", Database: "shop",
 			Options: map[string]string{"replica_set": "rs0", "auth_source": "admin", "read_preference": "secondaryPreferred", "host_from": "mongodb", "host_to": "127.0.0.1"}},
-			"CREATE DATABASE `m` WITH (type = 'rmongo', host = 'a:27017,b:27017', user = 'u', password = '', database = 'shop', auth_source = 'admin', host_from = 'mongodb', host_to = '127.0.0.1', read_preference = 'secondaryPreferred', replica_set = 'rs0')"},
+			"CREATE DATABASE `m` WITH (type = 'mongo', host = 'a:27017,b:27017', user = 'u', password = '', database = 'shop', auth_source = 'admin', host_from = 'mongodb', host_to = '127.0.0.1', read_preference = 'secondaryPreferred', replica_set = 'rs0')"},
 		{"quoting", DBConfig{Name: "a`b", Type: "mysql", Host: "h", Port: 1, User: `o'x\`, Password: "p", Database: "d"},
 			"CREATE DATABASE `a``b` WITH (type = 'mysql', host = 'h', port = 1, user = 'o''x\\\\', password = '', database = 'd')"},
 	}
@@ -78,7 +78,7 @@ func TestOpenDatabaseOptions(t *testing.T) {
 		t.Errorf("mysql max_open_conns = %d, want 7", got)
 	}
 
-	rw, err := openDatabase(DBConfig{Name: "rw", Type: "rw", Host: "127.0.0.1", Port: 4566, User: "root", Database: "dev",
+	rw, err := openDatabase(DBConfig{Name: "rw", Type: "risingwave", Host: "127.0.0.1", Port: 4566, User: "root", Database: "dev",
 		Options: map[string]string{"max_open_conns": "9"}})
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +88,7 @@ func TestOpenDatabaseOptions(t *testing.T) {
 		t.Errorf("rw: fields=%+v max_open=%d", rw, rw.SQL.Stats().MaxOpenConnections)
 	}
 
-	r, err := openDatabase(DBConfig{Name: "r", Type: "sredis", Host: "127.0.0.1", Port: 6379,
+	r, err := openDatabase(DBConfig{Name: "r", Type: "redis", Host: "127.0.0.1", Port: 6379,
 		Options: map[string]string{"pool_size": "9", "max_retries": "0"}})
 	if err != nil {
 		t.Fatal(err)
@@ -96,15 +96,15 @@ func TestOpenDatabaseOptions(t *testing.T) {
 	defer r.Close()
 	// go-redis 把配置的 -1 规范化为 0，即不重试
 	if o := r.Redis.(*redis.Client).Options(); o.PoolSize != 9 || o.MaxRetries != 0 || o.DialTimeout != 5*time.Second || o.MinIdleConns != 10 {
-		t.Errorf("sredis options: pool=%d retries=%d dial=%v minIdle=%d", o.PoolSize, o.MaxRetries, o.DialTimeout, o.MinIdleConns)
+		t.Errorf("redis options: pool=%d retries=%d dial=%v minIdle=%d", o.PoolSize, o.MaxRetries, o.DialTimeout, o.MinIdleConns)
 	}
 
-	cr, err := openDatabase(DBConfig{Name: "cr", Type: "credis", Host: "127.0.0.1", Port: 7001})
+	cr, err := openDatabase(DBConfig{Name: "cr", Type: "redis_cluster", Host: "127.0.0.1", Port: 7001})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cr.Close()
-	e, err := openDatabase(DBConfig{Name: "e", Type: "es", Host: "::1", Port: 9200, Options: map[string]string{"tls": "on", "tls_insecure": "true", "read_timeout": "7"}})
+	e, err := openDatabase(DBConfig{Name: "e", Type: "elasticsearch", Host: "::1", Port: 9200, Options: map[string]string{"tls": "on", "tls_insecure": "true", "read_timeout": "7"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestOpenDatabaseOptions(t *testing.T) {
 	if e.ES.BaseURL != "https://[::1]:9200" || e.ES.HTTP.Timeout != 7*time.Second || e.ES.HTTP.Transport.(*http.Transport).MaxIdleConnsPerHost != 50 {
 		t.Errorf("es client: url=%s timeout=%v", e.ES.BaseURL, e.ES.HTTP.Timeout)
 	}
-	eHTTP, err := openDatabase(DBConfig{Name: "e2", Type: "es", Host: "127.0.0.1", Port: 9200})
+	eHTTP, err := openDatabase(DBConfig{Name: "e2", Type: "elasticsearch", Host: "127.0.0.1", Port: 9200})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestOpenDatabaseOptions(t *testing.T) {
 	}
 
 	if o := cr.Redis.(*redis.ClusterClient).Options(); o.PoolSize != 100 || o.MaxRetries != 3 || o.ConnMaxIdleTime != 5*time.Minute {
-		t.Errorf("credis defaults: pool=%d retries=%d idle=%v", o.PoolSize, o.MaxRetries, o.ConnMaxIdleTime)
+		t.Errorf("redis_cluster defaults: pool=%d retries=%d idle=%v", o.PoolSize, o.MaxRetries, o.ConnMaxIdleTime)
 	}
 }
 
@@ -193,7 +193,7 @@ func TestMongoHosts(t *testing.T) {
 
 // mongo 客户端只创建，不会立即连接；类型对应的字段只设置 Mongo。
 func TestOpenMongoDatabase(t *testing.T) {
-	for _, typ := range []string{"rmongo", "smongo"} {
+	for _, typ := range []string{"mongo", "mongo_shared"} {
 		d, err := openDatabase(DBConfig{Name: "m", Type: typ, Host: "127.0.0.1,127.0.0.2:27018", User: "u", Password: "p", Database: "shop",
 			Options: map[string]string{"replica_set": "rs0", "read_preference": "nearest", "pool_size": "9"}})
 		if err != nil {
@@ -206,14 +206,14 @@ func TestOpenMongoDatabase(t *testing.T) {
 			t.Errorf("%s: close: %v", typ, err)
 		}
 	}
-	if _, err := openDatabase(DBConfig{Name: "m", Type: "rmongo", Host: "h", Options: map[string]string{"read_preference": "bogus"}}); err == nil {
+	if _, err := openDatabase(DBConfig{Name: "m", Type: "mongo", Host: "h", Options: map[string]string{"read_preference": "bogus"}}); err == nil {
 		t.Error("invalid read_preference: want error")
 	}
-	if _, err := openDatabase(DBConfig{Name: "m", Type: "rmongo", Host: "a,,b"}); err == nil {
+	if _, err := openDatabase(DBConfig{Name: "m", Type: "mongo", Host: "a,,b"}); err == nil {
 		t.Error("invalid host: want error")
 	}
 	// host_from / host_to 只影响拨号，创建客户端本身不报错
-	d, err := openDatabase(DBConfig{Name: "m", Type: "rmongo", Host: "127.0.0.1:27017",
+	d, err := openDatabase(DBConfig{Name: "m", Type: "mongo", Host: "127.0.0.1:27017",
 		Options: map[string]string{"host_from": "mongodb", "host_to": "127.0.0.1"}})
 	if err != nil {
 		t.Fatal(err)

@@ -33,8 +33,8 @@ func TestRedactSQL(t *testing.T) {
 		{"unterminated", "CREATE USER u IDENTIFIED BY 'abc", "CREATE USER u IDENTIFIED BY ''", true},
 		{"create database password only", "CREATE DATABASE c WITH (type='mysql', password='p', user='u')", "CREATE DATABASE c WITH (type='mysql', password='', user='')", true},
 		{"create database keeps host_from/host_to",
-			"CREATE DATABASE redis WITH (type = 'credis', host = '203.0.113.10', port = 7001, password = 'your-redis-password', host_from = '172.16.0.10', host_to = '203.0.113.10')",
-			"CREATE DATABASE redis WITH (type = 'credis', host = '203.0.113.10', port = 7001, password = '', host_from = '172.16.0.10', host_to = '203.0.113.10')", true},
+			"CREATE DATABASE redis WITH (type = 'redis_cluster', host = '203.0.113.10', port = 7001, password = 'your-redis-password', host_from = '172.16.0.10', host_to = '203.0.113.10')",
+			"CREATE DATABASE redis WITH (type = 'redis_cluster', host = '203.0.113.10', port = 7001, password = '', host_from = '172.16.0.10', host_to = '203.0.113.10')", true},
 		{"host_from before password untouched", "CREATE DATABASE c WITH (host_from='a', password='p')", "CREATE DATABASE c WITH (host_from='a', password='')", true},
 		{"truncate", "SELECT '" + strings.Repeat("a", maxAuditSQL) + "'", "SELECT '" + strings.Repeat("a", maxAuditSQL-8) + "...(truncated)", false},
 	}
@@ -93,7 +93,7 @@ func TestSecretValues(t *testing.T) {
 		want []string
 	}{
 		{"no keyword", "SELECT 'a'", nil},
-		{"empty password", "CREATE DATABASE c WITH (type = 'sredis', password = '')", nil},
+		{"empty password", "CREATE DATABASE c WITH (type = 'redis', password = '')", nil},
 		{"password", "CREATE DATABASE c WITH (password = 'p')", []string{"p", "p"}},
 		{"escaped", "CREATE USER u IDENTIFIED BY 'a''b'", []string{"a''b", "a'b"}},
 		{"host_from kept", "CREATE DATABASE c WITH (password = 'p', host_from = '10.0.0.1')", []string{"p", "p"}},

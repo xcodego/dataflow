@@ -30,14 +30,14 @@ var dbTypes = map[string]struct {
 	required []string
 	optional []string
 }{
-	"mysql":  {3306, []string{"host", "user", "database"}, withTLS("port", "password")},
-	"rw":     {4566, []string{"host", "user", "database"}, withTLS("port", "password")}, // RisingWave，PostgreSQL 协议
-	"sredis": {6379, []string{"host"}, withTLS("port", "user", "password", "database")},
-	"credis": {6379, []string{"host"}, withTLS("port", "user", "password", "host_from", "host_to")},
-	"es":     {9200, []string{"host"}, withTLS("port", "user", "password")},
+	"mysql":         {3306, []string{"host", "user", "database"}, withTLS("port", "password")},
+	"risingwave":    {4566, []string{"host", "user", "database"}, withTLS("port", "password")}, // RisingWave，PostgreSQL 协议
+	"redis":         {6379, []string{"host"}, withTLS("port", "user", "password", "database")},
+	"redis_cluster": {6379, []string{"host"}, withTLS("port", "user", "password", "host_from", "host_to")},
+	"elasticsearch": {9200, []string{"host"}, withTLS("port", "user", "password")},
 	// mongo 的 host 自带端口（如 host:27017），可写多个节点逗号分隔；database 是 mongo 中的库名，转发的语句都在它里面执行
-	"rmongo": {0, []string{"host", "database"}, withTLS("user", "password", "replica_set", "auth_source", "read_preference", "host_from", "host_to")},
-	"smongo": {0, []string{"host", "database"}, withTLS("user", "password", "auth_source", "read_preference", "host_from", "host_to")},
+	"mongo":        {0, []string{"host", "database"}, withTLS("user", "password", "replica_set", "auth_source", "read_preference", "host_from", "host_to")},
+	"mongo_shared": {0, []string{"host", "database"}, withTLS("user", "password", "auth_source", "read_preference", "host_from", "host_to")},
 }
 
 // createDatabase 处理 CREATE DATABASE [IF NOT EXISTS] name WITH (key = value, ...)。
@@ -101,7 +101,7 @@ func (c *conn) createDatabase(ctx context.Context, p *parser) error {
 	}
 	spec, ok := dbTypes[cfg.Type]
 	if !ok {
-		return newErr(1105, "HY000", "unsupported database type '%s', supported: mysql, rw, sredis, credis, es, rmongo, smongo", opts["type"])
+		return newErr(1105, "HY000", "unsupported database type '%s', supported: mysql, risingwave, redis, redis_cluster, elasticsearch, mongo, mongo_shared", opts["type"])
 	}
 	cfg.Port = spec.port
 	intOpts := app.DBIntOptions[cfg.Type]
@@ -123,17 +123,17 @@ func (c *conn) createDatabase(ctx context.Context, p *parser) error {
 		}
 		cfg.Port = port
 	}
-	if s := opts["database"]; cfg.Type == "sredis" && s != "" {
+	if s := opts["database"]; cfg.Type == "redis" && s != "" {
 		if n, err := strconv.Atoi(s); err != nil || n < 0 {
 			return newErr(1105, "HY000", "invalid redis database '%s', must be a non-negative integer", s)
 		}
 	}
-	if cfg.Type == "es" {
+	if cfg.Type == "elasticsearch" {
 		if opts["password"] != "" && opts["user"] == "" {
 			return newErr(1105, "HY000", "option 'password' requires option 'user'")
 		}
 	}
-	if cfg.Type == "rmongo" || cfg.Type == "smongo" {
+	if cfg.Type == "mongo" || cfg.Type == "mongo_shared" {
 		if opts["password"] != "" && opts["user"] == "" {
 			return newErr(1105, "HY000", "option 'password' requires option 'user'")
 		}
@@ -159,7 +159,7 @@ func (c *conn) createDatabase(ctx context.Context, p *parser) error {
 			cfg.Options["read_preference"] = mode
 		}
 	}
-	// host_from / host_to 必须成对出现，都没填就不替换（credis / rmongo / smongo）
+	// host_from / host_to 必须成对出现，都没填就不替换（redis_cluster / mongo / mongo_shared）
 	if (opts["host_from"] == "") != (opts["host_to"] == "") {
 		return newErr(1105, "HY000", "options 'host_from' and 'host_to' must be used together")
 	}
@@ -211,7 +211,7 @@ func (c *conn) createDatabase(ctx context.Context, p *parser) error {
 	return c.writeOK(0)
 }
 
-// applyTLSOptions 校验并写入 TLS 相关 Options。所有 type 共用；es 的 http/https 由 tls 决定。
+// applyTLSOptions 校验并写入 TLS 相关 Options。所有 type 共用；elasticsearch 的 http/https 由 tls 决定。
 func applyTLSOptions(cfg *app.DBConfig, opts map[string]string) error {
 	ensure := func() {
 		if cfg.Options == nil {

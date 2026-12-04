@@ -79,7 +79,7 @@ func (c *conn) forward(ctx context.Context, text string, toks []token, lexErr er
 				return err
 			}
 			// mysql 用反引号；rw（PostgreSQL）用双引号
-			text = rewriteDBQualifiers(text, spans, qual, db.Schema, db.Type == "rw")
+			text = rewriteDBQualifiers(text, spans, qual, db.Schema, db.Type == "risingwave")
 		}
 	}
 	return c.forwardTo(ctx, db, text, toks, lexErr)
@@ -88,9 +88,9 @@ func (c *conn) forward(ctx context.Context, text string, toks []token, lexErr er
 // forwardTo 把语句转发给 db（语句处理流程第三、四步）：按库的类型先判断是否是该类型的原生语句，
 // 原生语句检查权限后原样转发；否则必须是 SQL 语句，解析 SQL、检查权限、翻译成该类型的原生语句后转发。
 //   - redis：语句全部是原生命令（SQL 关键字开头的语句被拒绝）；
-//   - rmongo / smongo：db.<...> 形式的 shell 语句是原生语句，其余是 SQL，转为 mongo 查询；
+//   - mongo / mongo_shared：db.<...> 形式的 shell 语句是原生语句，其余是 SQL，转为 mongo 查询；
 //   - es：没有原生语句，SQL 转为 _search 等请求；
-//   - mysql / rw：SQL 即原生语句，检查后原样转发（rw 为 PostgreSQL 语法，不做翻译）。
+//   - mysql / risingwave：SQL 即原生语句，检查后原样转发（rw 为 PostgreSQL 语法，不做翻译）。
 //
 // toks 非空且已去掉结尾的 ;，lexErr 是 SQL 词法分析的错误；redis 不使用 SQL 词法，所以只在其它类型时返回。
 func (c *conn) forwardTo(ctx context.Context, db *app.Database, text string, toks []token, lexErr error) error {
@@ -126,7 +126,7 @@ func isDatabaseStmt(toks []token) bool {
 	return false
 }
 
-// errESForward 是转发给 es 库时的错误：目前只支持 SELECT、INSERT、UPDATE、DELETE、DROP/CREATE/ALTER TABLE 与 SHOW（见 forwardES），其余语句还没有转发。
+// errESForward 是转发给 elasticsearch 库时的错误：目前只支持 SELECT、INSERT、UPDATE、DELETE、DROP/CREATE/ALTER TABLE 与 SHOW（见 forwardES），其余语句还没有转发。
 func errESForward(db *app.Database) error {
 	return newErr(1105, "HY000", "forwarding statements to elasticsearch database '%s' is not supported yet", db.Name)
 }
@@ -270,7 +270,7 @@ func (c *conn) endSQL(ctx context.Context, db *app.Database, text string) error 
 	return c.writeOK(0)
 }
 
-// forwardSQL 检查后把语句转发给 mysql / rw 类型的外部库。
+// forwardSQL 检查后把语句转发给 mysql / risingwave 类型的外部库。
 // 语法只做本地预检（单条语句、语句类型、括号配对），其余由远端服务端判断。
 // mysql 错误码与 SQLSTATE 原样返回；rw（PostgreSQL）用远端 SQLSTATE，错误号统一为 1105。
 // mysql 显式事务期间语句走会话钉住的 *sql.Conn；rw 不支持事务语句。
@@ -636,7 +636,7 @@ func isRedisName(s string) bool {
 	return true
 }
 
-// forwardRedis 把 redis 命令转发给 sredis 或 credis 类型的外部库。
+// forwardRedis 把 redis 命令转发给 redis 或 redis_cluster 类型的外部库。
 // 结果统一为单列 result：数组每个元素占一行，其它应答为一行；应答整体为 nil（如 key 不存在）时返回零行。
 // HGETALL、HMGET、MGET 例外，结果为 key、value 两列，且省略 value 为 NULL 的行（见 redisPairRows、redisFieldRows）；
 // SMISMEMBER 同为 key、value 两列，key 为请求的成员，value 为 1（存在）或 0（不存在）；

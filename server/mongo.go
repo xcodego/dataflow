@@ -19,7 +19,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-// forwardMongo 处理转发给 mongo 库（rmongo、smongo）的语句，集合视为表。目前支持：
+// forwardMongo 处理转发给 mongo 库（mongo、mongo_shared）的语句，集合视为表。目前支持：
 //
 //	db.adminCommand({ ... }) / db.runCommand({ ... })（mongo shell 原生命令，见 forwardMongoShell）
 //	db.<collection>.find(...) / findOne(...)（可链式 .sort/.skip/.limit，见 forwardMongoShell）

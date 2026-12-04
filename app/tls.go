@@ -34,12 +34,12 @@ func ParseBoolOption(s string) (bool, bool) {
 }
 
 // TLSEnabled 判断该连接是否启用 TLS。
-// 旧版 es 曾用 scheme=https 表示 TLS，加载已有记录时仍兼容。
+// 旧版 elasticsearch 曾用 scheme=https 表示 TLS，加载已有记录时仍兼容。
 func (c DBConfig) TLSEnabled() bool {
 	if v, ok := ParseBoolOption(c.Options[optTLS]); ok {
 		return v
 	}
-	return c.Type == "es" && strings.EqualFold(c.Options["scheme"], "https")
+	return c.Type == "elasticsearch" && strings.EqualFold(c.Options["scheme"], "https")
 }
 
 // TLSConfig 按 Options 构造 *tls.Config；未启用 TLS 时返回 nil。
@@ -53,7 +53,7 @@ func (c DBConfig) TLSConfig() (*tls.Config, error) {
 	}
 	if sn := c.Options[optTLSServerName]; sn != "" {
 		cfg.ServerName = sn
-	} else if c.Host != "" && c.Type != "rmongo" && c.Type != "smongo" {
+	} else if c.Host != "" && c.Type != "mongo" && c.Type != "mongo_shared" {
 		// mongo 的 host 可能是多节点列表，由驱动按节点设置；其它类型默认用连接 host 做 SNI
 		cfg.ServerName = c.Host
 	}

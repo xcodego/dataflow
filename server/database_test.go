@@ -292,7 +292,7 @@ func TestShowTables(t *testing.T) {
 	port := startTarget(t)
 	redisPort := itoa(startFakeRedis(t, "", ""))
 	for _, sql := range []string{
-		"CREATE DATABASE r WITH (type='sredis', host='127.0.0.1', port=" + redisPort + ")",
+		"CREATE DATABASE r WITH (type='redis', host='127.0.0.1', port=" + redisPort + ")",
 		// 背后连接是服务自身，它登录时选中的库是 r，因此转发后的结果来自 r（空集合）
 		"CREATE DATABASE m WITH (type='mysql', host='127.0.0.1', port=" + itoa(port) + ", user='root', password='root', database='r')",
 	} {
@@ -378,7 +378,7 @@ func TestShowTablesES(t *testing.T) {
 			{"index":".kibana","health":"green","status":"open","docs.count":"5","pri.store.size":"50","creation.date":"1700000000000"}]`)
 	}))
 	t.Cleanup(es.Close)
-	if got := run(t, c, buf, "CREATE DATABASE e WITH (type='es', host='127.0.0.1', port="+itoa(es.Listener.Addr().(*net.TCPAddr).Port)+")"); got.kind != 0 {
+	if got := run(t, c, buf, "CREATE DATABASE e WITH (type='elasticsearch', host='127.0.0.1', port="+itoa(es.Listener.Addr().(*net.TCPAddr).Port)+")"); got.kind != 0 {
 		t.Fatalf("create es: %+v", got)
 	}
 
@@ -460,7 +460,7 @@ func TestShowCreateTableES(t *testing.T) {
 		}
 	}))
 	t.Cleanup(es.Close)
-	if got := run(t, c, buf, "CREATE DATABASE e WITH (type='es', host='127.0.0.1', port="+itoa(es.Listener.Addr().(*net.TCPAddr).Port)+")"); got.kind != 0 {
+	if got := run(t, c, buf, "CREATE DATABASE e WITH (type='elasticsearch', host='127.0.0.1', port="+itoa(es.Listener.Addr().(*net.TCPAddr).Port)+")"); got.kind != 0 {
 		t.Fatalf("create es: %+v", got)
 	}
 
@@ -728,46 +728,46 @@ func TestCreateRedisDatabases(t *testing.T) {
 		return
 	}
 
-	if got := create("r", "type='sredis', host='127.0.0.1', port="+single+", password='pw', database=2"); got.kind != 0 {
+	if got := create("r", "type='redis', host='127.0.0.1', port="+single+", password='pw', database=2"); got.kind != 0 {
 		t.Fatalf("create redis: %+v", got)
 	}
 	if err := ping("r"); err != nil {
 		t.Fatalf("redis client: %v", err)
 	}
-	if db := app.GetDatabase("r"); db.Type != "sredis" {
-		t.Fatalf("type = %q, want sredis", db.Type)
+	if db := app.GetDatabase("r"); db.Type != "redis" {
+		t.Fatalf("type = %q, want redis", db.Type)
 	} else if _, ok := db.Redis.(*redis.Client); !ok {
 		t.Fatalf("redis client is %T, want *redis.Client", db.Redis)
 	}
-	if sql, opts := stored("r"); sql != "CREATE DATABASE `r` WITH (type = 'sredis', host = '127.0.0.1', port = "+single+", password = '', database = '2')" || opts != "" {
+	if sql, opts := stored("r"); sql != "CREATE DATABASE `r` WITH (type = 'redis', host = '127.0.0.1', port = "+single+", password = '', database = '2')" || opts != "" {
 		t.Errorf("redis create_sql=%q options=%q", sql, opts)
 	}
 
 	hostMap := "host_from='internal.invalid', host_to='127.0.0.1'"
-	if got := create("cr", "type='credis', host='127.0.0.1', port="+cluster+", password='pw', "+hostMap); got.kind != 0 {
-		t.Fatalf("create credis: %+v", got)
+	if got := create("cr", "type='redis_cluster', host='127.0.0.1', port="+cluster+", password='pw', "+hostMap); got.kind != 0 {
+		t.Fatalf("create redis_cluster: %+v", got)
 	}
 	if err := ping("cr"); err != nil {
-		t.Fatalf("credis ping: %v", err)
+		t.Fatalf("redis_cluster ping: %v", err)
 	}
-	if db := app.GetDatabase("cr"); db.Type != "credis" {
-		t.Fatalf("type = %q, want credis", db.Type)
+	if db := app.GetDatabase("cr"); db.Type != "redis_cluster" {
+		t.Fatalf("type = %q, want redis_cluster", db.Type)
 	} else if _, ok := db.Redis.(*redis.ClusterClient); !ok {
-		t.Fatalf("credis client is %T, want *redis.ClusterClient", db.Redis)
+		t.Fatalf("redis_cluster client is %T, want *redis.ClusterClient", db.Redis)
 	}
 	sql, opts := stored("cr")
-	if want := "CREATE DATABASE `cr` WITH (type = 'credis', host = '127.0.0.1', port = " + cluster + ", password = '', host_from = 'internal.invalid', host_to = '127.0.0.1')"; sql != want {
-		t.Errorf("credis create_sql=%q, want %q", sql, want)
+	if want := "CREATE DATABASE `cr` WITH (type = 'redis_cluster', host = '127.0.0.1', port = " + cluster + ", password = '', host_from = 'internal.invalid', host_to = '127.0.0.1')"; sql != want {
+		t.Errorf("redis_cluster create_sql=%q, want %q", sql, want)
 	}
 	if opts != `{"host_from":"internal.invalid","host_to":"127.0.0.1"}` {
-		t.Errorf("credis options=%q", opts)
+		t.Errorf("redis_cluster options=%q", opts)
 	}
 
 	// 没有 host_from 时集群通告的地址连不上，创建失败且不留记录
-	if got := create("nr", "type='credis', host='127.0.0.1', port="+cluster+", password='pw'"); got.kind != 0xff || got.code != 1105 {
-		t.Errorf("credis without host_from: %+v", got)
+	if got := create("nr", "type='redis_cluster', host='127.0.0.1', port="+cluster+", password='pw'"); got.kind != 0xff || got.code != 1105 {
+		t.Errorf("redis_cluster without host_from: %+v", got)
 	}
-	if got := create("bad", "type='sredis', host='127.0.0.1', port="+single+", password='x'"); got.kind != 0xff || got.code != 1105 {
+	if got := create("bad", "type='redis', host='127.0.0.1', port="+single+", password='x'"); got.kind != 0xff || got.code != 1105 {
 		t.Errorf("wrong password: %+v", got)
 	}
 	for _, name := range []string{"nr", "bad"} {
@@ -808,37 +808,37 @@ func TestCreateDatabaseOptions(t *testing.T) {
 		name string
 		opts string
 	}{
-		{"host_from alone", "type='credis', host='h', host_from='a'"},
-		{"host_to alone", "type='credis', host='h', host_to='a'"},
-		{"host_from empty", "type='credis', host='h', host_from='', host_to='a'"},
+		{"host_from alone", "type='redis_cluster', host='h', host_from='a'"},
+		{"host_to alone", "type='redis_cluster', host='h', host_to='a'"},
+		{"host_from empty", "type='redis_cluster', host='h', host_from='', host_to='a'"},
 		{"host_from on mysql", "type='mysql', host='h', user='u', database='d', host_from='a', host_to='b'"},
-		{"host_from on redis", "type='sredis', host='h', host_from='a', host_to='b'"},
-		{"database on credis", "type='credis', host='h', database=1"},
+		{"host_from on redis", "type='redis', host='h', host_from='a', host_to='b'"},
+		{"database on redis_cluster", "type='redis_cluster', host='h', database=1"},
 		{"user missing on mysql", "type='mysql', host='h', database='d'"},
-		{"redis database not number", "type='sredis', host='h', database='x'"},
-		{"redis database negative", "type='sredis', host='h', database='-1'"},
-		{"credis missing host", "type='credis', port=7001"},
-		{"redis bad port", "type='sredis', host='h', port=0"},
+		{"redis database not number", "type='redis', host='h', database='x'"},
+		{"redis database negative", "type='redis', host='h', database='-1'"},
+		{"redis_cluster missing host", "type='redis_cluster', port=7001"},
+		{"redis bad port", "type='redis', host='h', port=0"},
 		{"mysql max_open_conns zero", "type='mysql', host='h', user='u', database='d', max_open_conns=0"},
 		{"mysql max_open_conns too big", "type='mysql', host='h', user='u', database='d', max_open_conns=1001"},
 		{"mysql read_timeout not number", "type='mysql', host='h', user='u', database='d', read_timeout='abc'"},
 		{"mysql pool_size", "type='mysql', host='h', user='u', database='d', pool_size=10"},
-		{"redis conn_max_idle_time zero", "type='sredis', host='h', conn_max_idle_time=0"},
-		{"redis max_retries too big", "type='credis', host='h', max_retries=11"},
-		{"redis max_open_conns", "type='sredis', host='h', max_open_conns=1"},
-		{"es missing host", "type='es', port=9200"},
-		{"es database", "type='es', host='h', database='d'"},
-		{"es scheme removed", "type='es', host='h', scheme='https'"},
-		{"es password without user", "type='es', host='h', password='p'"},
-		{"es max_idle_conns zero", "type='es', host='h', max_idle_conns=0"},
-		{"es max_open_conns", "type='es', host='h', max_open_conns=1"},
+		{"redis conn_max_idle_time zero", "type='redis', host='h', conn_max_idle_time=0"},
+		{"redis max_retries too big", "type='redis_cluster', host='h', max_retries=11"},
+		{"redis max_open_conns", "type='redis', host='h', max_open_conns=1"},
+		{"es missing host", "type='elasticsearch', port=9200"},
+		{"es database", "type='elasticsearch', host='h', database='d'"},
+		{"es scheme removed", "type='elasticsearch', host='h', scheme='https'"},
+		{"es password without user", "type='elasticsearch', host='h', password='p'"},
+		{"es max_idle_conns zero", "type='elasticsearch', host='h', max_idle_conns=0"},
+		{"es max_open_conns", "type='elasticsearch', host='h', max_open_conns=1"},
 		{"scheme unknown", "type='mysql', host='h', user='u', database='d', scheme='http'"},
 		{"tls bad value", "type='mysql', host='h', user='u', database='d', tls='maybe'"},
 		{"tls_ca without tls", "type='mysql', host='h', user='u', database='d', tls_ca='/ca.pem'"},
 		{"tls_insecure without tls", "type='mysql', host='h', user='u', database='d', tls_insecure='true'"},
 		{"tls_cert alone", "type='mysql', host='h', user='u', database='d', tls='on', tls_cert='/c.pem'"},
-		{"tls_key alone", "type='sredis', host='h', tls='on', tls_key='/k.pem'"},
-		{"tls_ca empty", "type='rw', host='h', user='u', database='d', tls='on', tls_ca=''"},
+		{"tls_key alone", "type='redis', host='h', tls='on', tls_key='/k.pem'"},
+		{"tls_ca empty", "type='risingwave', host='h', user='u', database='d', tls='on', tls_ca=''"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -875,7 +875,7 @@ func TestCreateDatabaseTLSOptions(t *testing.T) {
 	}
 
 	// es tls=on：选项校验通过后因不可达返回连接错误 1105（不是未知选项/语法错误）
-	if got := run(t, c, buf, "CREATE DATABASE es_tls WITH (type='es', host='127.0.0.1', port=1, tls='on', tls_insecure='true')"); got.kind != 0xff || got.code != 1105 {
+	if got := run(t, c, buf, "CREATE DATABASE es_tls WITH (type='elasticsearch', host='127.0.0.1', port=1, tls='on', tls_insecure='true')"); got.kind != 0xff || got.code != 1105 {
 		t.Fatalf("es tls=on: %+v", got)
 	}
 }
@@ -895,13 +895,13 @@ func TestCreateESDatabase(t *testing.T) {
 	create := func(name, opts string) reply {
 		return run(t, c, buf, "CREATE DATABASE "+name+" WITH ("+opts+")")
 	}
-	base := "type='ES', host='127.0.0.1', port=" + itoa(port)
+	base := "type='ELASTICSEARCH', host='127.0.0.1', port=" + itoa(port)
 
 	if got := create("e", base+", user='elastic', password='pw', read_timeout=10"); got.kind != 0 {
 		t.Fatalf("create es: %+v", got)
 	}
 	db := app.GetDatabase("e")
-	if db == nil || db.Type != "es" || db.ES == nil || db.SQL != nil || db.Redis != nil {
+	if db == nil || db.Type != "elasticsearch" || db.ES == nil || db.SQL != nil || db.Redis != nil {
 		t.Fatalf("after create: %+v", db)
 	}
 	if err := db.Ping(context.Background()); err != nil {
@@ -914,7 +914,7 @@ func TestCreateESDatabase(t *testing.T) {
 	if err := app.Meta.QueryRow(`SELECT create_sql, password FROM databases WHERE name = 'e'`).Scan(&createSQL, &pwd); err != nil {
 		t.Fatal(err)
 	}
-	want := "CREATE DATABASE `e` WITH (type = 'es', host = '127.0.0.1', port = " + itoa(port) + ", user = 'elastic', password = '', read_timeout = '10')"
+	want := "CREATE DATABASE `e` WITH (type = 'elasticsearch', host = '127.0.0.1', port = " + itoa(port) + ", user = 'elastic', password = '', read_timeout = '10')"
 	if createSQL != want || pwd == "" || pwd == "pw" {
 		t.Errorf("create_sql=%q password=%q, want create_sql=%q", createSQL, pwd, want)
 	}
@@ -940,7 +940,7 @@ func TestCreateESDatabase(t *testing.T) {
 	if got := create("noauth", base); got.kind != 0xff || got.code != 1105 {
 		t.Errorf("no credentials: %+v", got)
 	}
-	if got := create("dead", "type='es', host='127.0.0.1', port=1"); got.kind != 0xff || got.code != 1105 {
+	if got := create("dead", "type='elasticsearch', host='127.0.0.1', port=1"); got.kind != 0xff || got.code != 1105 {
 		t.Errorf("unreachable: %+v", got)
 	}
 	for _, name := range []string{"bad", "noauth", "dead"} {

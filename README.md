@@ -20,7 +20,7 @@ mysql -h 127.0.0.1 -P 3206 -u root -proot
 
 下面列出的是网关自己处理的语句。其余语句（包括与它们同名关键字的其它形式，如 `CREATE TABLE`、`SELECT ... FROM`）会转发给 `USE` 选中的外部库，见 [转发](#转发)。除特别说明外，语句末尾的 `;` 可有可无，关键字不区分大小写，名称可用反引号引用。
 
-**所有语句都支持注释**：`/* ... */`、`--`（`--` 后需要有空白或换行）、`#`、`//` 四种写法，可以出现在语句的任意位置（包括 `USE name <语句>` 的前面、中间与末尾），注释不影响结果。`USE name` 之后只有注释或 `;` 时，等同于 `USE name`。转发给 mysql / rw 的语句在发送前去掉注释（注释处替换为一个空格，字符串中的注释符号不受影响），因此远端收到的语句不含注释，`/*! ... */` 也不会被执行；mongo、es 的语句只使用解析后的结构，不转发原文。例外是 redis：redis 命令没有注释语法，`#` 等字符可能是 key 的一部分，因此 redis 命令的参数原样解析，不去除注释。
+**所有语句都支持注释**：`/* ... */`、`--`（`--` 后需要有空白或换行）、`#`、`//` 四种写法，可以出现在语句的任意位置（包括 `USE name <语句>` 的前面、中间与末尾），注释不影响结果。`USE name` 之后只有注释或 `;` 时，等同于 `USE name`。转发给 mysql / risingwave 的语句在发送前去掉注释（注释处替换为一个空格，字符串中的注释符号不受影响），因此远端收到的语句不含注释，`/*! ... */` 也不会被执行；mongo、es 的语句只使用解析后的结构，不转发原文。例外是 redis：redis 命令没有注释语法，`#` 等字符可能是 key 的一部分，因此 redis 命令的参数原样解析，不去除注释。
 
 ### 外部数据库连接
 
@@ -38,18 +38,18 @@ CREATE DATABASE [IF NOT EXISTS] db WITH (
 
 -- RisingWave（PostgreSQL 协议），默认端口 4566
 CREATE DATABASE rw WITH (
-    type = 'rw', host = '127.0.0.1', port = 4566, user = 'root', password = '', database = 'dev'
+    type = 'risingwave', host = '127.0.0.1', port = 4566, user = 'root', password = '', database = 'dev'
 );
 
 -- redis 集群，节点返回内网 IP 时用 host_from -> host_to 换成外网 IP
 CREATE DATABASE redis WITH (
-    type = 'credis', host = '203.0.113.10', port = 7001, password = 'your-redis-password',
+    type = 'redis_cluster', host = '203.0.113.10', port = 7001, password = 'your-redis-password',
     host_from = '172.16.0.10', host_to = '203.0.113.10'
 );
 
 -- Elasticsearch，开启了安全认证时带 user / password；https 由 tls='on' 决定
 CREATE DATABASE es WITH (
-    type = 'es', host = '127.0.0.1', port = 9200, user = 'elastic', password = 'your-es-password', tls = 'on'
+    type = 'elasticsearch', host = '127.0.0.1', port = 9200, user = 'elastic', password = 'your-es-password', tls = 'on'
 );
 
 -- 任意类型可开启 TLS；需要自定义 CA / 客户端证书时一并写在 WITH 里
@@ -58,16 +58,16 @@ CREATE DATABASE secure_mysql WITH (
     tls = 'on', tls_ca = '/etc/certs/ca.pem', tls_server_name = 'db.example.com'
 );
 
--- MongoDB 副本集（rmongo）：host 自带端口，可写多个节点逗号分隔；database 是 mongo 中的库名
--- 副本集通告 Docker 内网主机名时，用 host_from -> host_to 换成可达地址（与 credis 相同）
+-- MongoDB 副本集（mongo）：host 自带端口，可写多个节点逗号分隔；database 是 mongo 中的库名
+-- 副本集通告 Docker 内网主机名时，用 host_from -> host_to 换成可达地址（与 redis_cluster 相同）
 CREATE DATABASE mg WITH (
-    type = 'rmongo', host = '127.0.0.1:27017', user = 'app', password = 'your-mongo-password',
+    type = 'mongo', host = '127.0.0.1:27017', user = 'app', password = 'your-mongo-password',
     database = 'shop', replica_set = 'rs0', host_from = 'mongodb', host_to = '127.0.0.1'
 );
 
--- MongoDB 分片集群（smongo）：连接 mongos；通告内网主机名时同样可用 host_from / host_to
+-- MongoDB 分片集群（mongo_shared）：连接 mongos；通告内网主机名时同样可用 host_from / host_to
 CREATE DATABASE mgs WITH (
-    type = 'smongo', host = '10.0.0.4:27017,10.0.0.5:27017', user = 'app', password = 'your-mongo-password',
+    type = 'mongo_shared', host = '10.0.0.4:27017,10.0.0.5:27017', user = 'app', password = 'your-mongo-password',
     database = 'shop', host_from = 'mongos', host_to = '10.0.0.4'
 );
 
@@ -81,18 +81,18 @@ SHOW CREATE DATABASE db;
 | type | 说明 | 必填 | 可选（默认值） | 业务代码获取 |
 | --- | --- | --- | --- | --- |
 | `mysql` | MySQL | `host`、`user`、`database` | `port`（3306）、`password`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).SQL`（`*sql.DB`） |
-| `rw` | RisingWave（PostgreSQL 协议） | `host`、`user`、`database` | `port`（4566）、`password`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).SQL`（`*sql.DB`，经 `pgx`） |
-| `sredis` | Redis 单机 | `host` | `port`（6379）、`user`、`password`、`database`（库序号，非负整数，默认 0），以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Redis`（`redis.UniversalClient`，`sredis` 实际是 `*redis.Client`） |
-| `credis` | Redis Cluster | `host` | `port`（6379）、`user`、`password`、`host_from`、`host_to`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Redis`（`redis.UniversalClient`，`credis` 实际是 `*redis.ClusterClient`） |
-| `es` | Elasticsearch | `host` | `port`（9200）、`user`、`password`（必须同时指定 `user`），以及下表的数值选项与 TLS 选项（`tls='on'` 时用 https，否则 http） | `GetDatabase(name).ES`（`*app.ESClient`，见下文） |
-| `rmongo` | MongoDB 副本集 | `host`、`database` | `user`、`password`（必须同时指定 `user`）、`replica_set`（副本集名称）、`auth_source`（认证库，默认 `admin`）、`read_preference`（`primary`（默认）、`primaryPreferred`、`secondary`、`secondaryPreferred`、`nearest`，不区分大小写）、`host_from`、`host_to`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Mongo`（`*mongo.Client`，`go.mongodb.org/mongo-driver/v2`），库名为 `GetDatabase(name).Schema` |
-| `smongo` | MongoDB 分片集群 | `host`、`database` | 同 `rmongo`，但没有 `replica_set` | 同 `rmongo` |
+| `risingwave` | RisingWave（PostgreSQL 协议） | `host`、`user`、`database` | `port`（4566）、`password`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).SQL`（`*sql.DB`，经 `pgx`） |
+| `redis` | Redis 单机 | `host` | `port`（6379）、`user`、`password`、`database`（库序号，非负整数，默认 0），以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Redis`（`redis.UniversalClient`，`redis` 实际是 `*redis.Client`） |
+| `redis_cluster` | Redis Cluster | `host` | `port`（6379）、`user`、`password`、`host_from`、`host_to`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Redis`（`redis.UniversalClient`，`redis_cluster` 实际是 `*redis.ClusterClient`） |
+| `elasticsearch` | Elasticsearch | `host` | `port`（9200）、`user`、`password`（必须同时指定 `user`），以及下表的数值选项与 TLS 选项（`tls='on'` 时用 https，否则 http） | `GetDatabase(name).ES`（`*app.ESClient`，见下文） |
+| `mongo` | MongoDB 副本集 | `host`、`database` | `user`、`password`（必须同时指定 `user`）、`replica_set`（副本集名称）、`auth_source`（认证库，默认 `admin`）、`read_preference`（`primary`（默认）、`primaryPreferred`、`secondary`、`secondaryPreferred`、`nearest`，不区分大小写）、`host_from`、`host_to`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Mongo`（`*mongo.Client`，`go.mongodb.org/mongo-driver/v2`），库名为 `GetDatabase(name).Schema` |
+| `mongo_shared` | MongoDB 分片集群 | `host`、`database` | 同 `mongo`，但没有 `replica_set` | 同 `mongo` |
 
 TLS 选项（所有 type 共用，创建时选择是否开启；路径为服务端本地文件）：
 
 | 选项 | 说明 |
 | --- | --- |
-| `tls` | `on` / `off`（也接受 `true`/`false`/`1`/`0`），默认 `off`。`es` 开启后使用 `https`，关闭时使用 `http` |
+| `tls` | `on` / `off`（也接受 `true`/`false`/`1`/`0`），默认 `off`。`elasticsearch` 开启后使用 `https`，关闭时使用 `http` |
 | `tls_ca` | CA 证书 PEM 文件路径，用于校验服务端证书 |
 | `tls_cert` / `tls_key` | 客户端证书与私钥 PEM 路径，**必须成对** |
 | `tls_insecure` | `true` / `false`，跳过证书校验（仅测试环境） |
@@ -102,26 +102,26 @@ TLS 选项（所有 type 共用，创建时选择是否开启；路径为服务�
 
 数值选项（超时、连接池等）都是整数，时间单位为秒。未指定时使用括号中的默认值，取值超出范围返回 1105：
 
-| 选项 | mysql（默认值，范围） | rw（默认值，范围） | sredis / credis（默认值，范围） | es（默认值，范围） | rmongo / smongo（默认值，范围） | 说明 |
+| 选项 | mysql（默认值，范围） | risingwave（默认值，范围） | redis / redis_cluster（默认值，范围） | elasticsearch（默认值，范围） | mongo / mongo_shared（默认值，范围） | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `connect_timeout` | 5（1–300） | 5（1–300） | 5（1–300） | 5（1–300） | 5（1–300） | 建立连接的超时（es 含 TLS 握手），也用于创建时的 ping。mongo 中同时是选择节点的超时 |
-| `read_timeout` | 30（1–3600） | — | 3（1–300） | 30（1–3600） | — | 读超时，防止请求长时间挂起。需要执行更慢的查询时调大。es 为单个请求的总超时。rw 的单次查询超时由转发 context（30 秒）控制 |
+| `read_timeout` | 30（1–3600） | — | 3（1–300） | 30（1–3600） | — | 读超时，防止请求长时间挂起。需要执行更慢的查询时调大。elasticsearch 为单个请求的总超时。risingwave 的单次查询超时由转发 context（30 秒）控制 |
 | `write_timeout` | 30（1–3600） | — | 3（1–300） | — | — | 写超时 |
 | `max_open_conns` | 100（1–1000） | 100（1–1000） | — | — | — | 连接池最大连接数 |
 | `max_idle_conns` | 50（0–1000） | 50（0–1000） | — | 50（1–1000） | — | 连接池最大空闲连接数 |
 | `conn_max_lifetime` | 1800（0–86400） | 1800（0–86400） | — | — | — | 连接最长存活时间，0 表示不限 |
 | `conn_max_idle_time` | 300（0–86400） | 300（0–86400） | 300（1–86400） | 300（0–86400） | 300（0–86400） | 连接最长空闲时间，0 表示不限（redis 不接受 0）。应小于中间负载均衡器的空闲断开时间 |
-| `pool_size` | — | — | 100（1–1000） | — | 100（1–1000） | 连接池大小。credis 下每个主节点各有这么多连接，mongo 下每个节点各有这么多连接 |
+| `pool_size` | — | — | 100（1–1000） | — | 100（1–1000） | 连接池大小。redis_cluster 下每个主节点各有这么多连接，mongo 下每个节点各有这么多连接 |
 | `min_idle_conns` | — | — | 10（0–1000） | — | 0（0–1000） | 连接池保持的最少空闲连接数 |
 | `max_retries` | — | — | 3（0–10） | — | — | 网络错误时的重试次数，0 表示不重试 |
 
 - 数值选项未指定时不保存，也不出现在 `create_sql` 中，而是在连接时取当前版本的默认值。因此升级后，未指定这些选项的已有连接会在下次启动时使用新默认值（如 mysql 的 `max_open_conns` 从不限变为 100）。需要固定某个值时，建连时显式指定即可。
-- `es` 创建时请求 `GET /` 验证连通与认证（需返回 200），所以认证失败、TLS 与服务端不符都会创建失败。`user` 非空时使用 Basic 认证；`tls='on'` 时用 https（可用 `tls_ca` / `tls_insecure` 等），否则 http；不使用环境变量中的代理。`USE es` 之后可以用 SQL 查询，见 [转发](#转发)。业务代码用 `GetDatabase(name).ES.Do(ctx, method, path, body)` 发请求（`path` 以 `/` 开头，调用方关闭响应体）。
-- `rw` 创建时 ping 验证连通与认证（PostgreSQL 协议；默认不使用 TLS，`tls='on'` 时启用），认证失败或节点不可达都会创建失败。`database` 是 RisingWave 中的库名（默认常见为 `dev`），转发的语句都在这个库里执行，网关库名与 RW 库名可以不同。`USE name` 之后用 PostgreSQL 语法的 SQL，网关检查权限后**原样转发**（不做 SQL 翻译），见 [转发](#转发)。
-- `rmongo`、`smongo` 创建时 ping 验证连通与认证（`user` 非空时用 SCRAM 认证，认证库为 `auth_source`），所以认证失败、节点不可达都会创建失败。`host` 自带端口（如 `'10.0.0.1:27017'`），可以写多个节点，逗号分隔；没有写端口的节点默认 `27017`（IPv6 写作 `[::1]:27017`）。不支持单独的 `port` 选项。`rmongo` 填副本集的成员（驱动会发现其余成员，`replica_set` 指定副本集名称，建议填写），`smongo` 填 mongos 路由节点。`read_preference` 决定读取的节点，默认 `primary`。`database` 是 mongo 中的库名，转发的语句都在这个库里执行，网关库名与 mongo 的库名可以不同。默认不使用 TLS（`tls='on'` 时启用），连接池大小是每个节点各自的。副本集/分片通告的节点地址可能是 Docker 内网主机名（如 `mongodb`），外网解析不了，此时与 `credis` 一样用 `host_from` / `host_to` 在拨号时替换主机名（精确匹配，端口不变）。`USE name` 之后可以用 SQL 查询，也可以发 `db.adminCommand` / `db.runCommand` / `db.<collection>.find` 等 shell 原生命令，见 [转发](#转发)。业务代码用 `GetDatabase(name).Mongo.Database(GetDatabase(name).Schema)` 取得 `*mongo.Database`。
+- `elasticsearch` 创建时请求 `GET /` 验证连通与认证（需返回 200），所以认证失败、TLS 与服务端不符都会创建失败。`user` 非空时使用 Basic 认证；`tls='on'` 时用 https（可用 `tls_ca` / `tls_insecure` 等），否则 http；不使用环境变量中的代理。`USE es` 之后可以用 SQL 查询，见 [转发](#转发)。业务代码用 `GetDatabase(name).ES.Do(ctx, method, path, body)` 发请求（`path` 以 `/` 开头，调用方关闭响应体）。
+- `risingwave` 创建时 ping 验证连通与认证（PostgreSQL 协议；默认不使用 TLS，`tls='on'` 时启用），认证失败或节点不可达都会创建失败。`database` 是 RisingWave 中的库名（默认常见为 `dev`），转发的语句都在这个库里执行，网关库名与 RW 库名可以不同。`USE name` 之后用 PostgreSQL 语法的 SQL，网关检查权限后**原样转发**（不做 SQL 翻译），见 [转发](#转发)。
+- `mongo`、`mongo_shared` 创建时 ping 验证连通与认证（`user` 非空时用 SCRAM 认证，认证库为 `auth_source`），所以认证失败、节点不可达都会创建失败。`host` 自带端口（如 `'10.0.0.1:27017'`），可以写多个节点，逗号分隔；没有写端口的节点默认 `27017`（IPv6 写作 `[::1]:27017`）。不支持单独的 `port` 选项。`mongo` 填副本集的成员（驱动会发现其余成员，`replica_set` 指定副本集名称，建议填写），`mongo_shared` 填 mongos 路由节点。`read_preference` 决定读取的节点，默认 `primary`。`database` 是 mongo 中的库名，转发的语句都在这个库里执行，网关库名与 mongo 的库名可以不同。默认不使用 TLS（`tls='on'` 时启用），连接池大小是每个节点各自的。副本集/分片通告的节点地址可能是 Docker 内网主机名（如 `mongodb`），外网解析不了，此时与 `redis_cluster` 一样用 `host_from` / `host_to` 在拨号时替换主机名（精确匹配，端口不变）。`USE name` 之后可以用 SQL 查询，也可以发 `db.adminCommand` / `db.runCommand` / `db.<collection>.find` 等 shell 原生命令，见 [转发](#转发)。业务代码用 `GetDatabase(name).Mongo.Database(GetDatabase(name).Schema)` 取得 `*mongo.Database`。
 - `host` 是主机名或 IP（mongo 为 `host:port`），`database` 是外部数据库中的库名；`type` 对所有类型必填，不区分大小写。
-- `credis` 的 `host:port` 是种子节点，其余节点由集群返回。集群返回的节点地址可能是内网 IP，外网连不上，此时用 `host_from` / `host_to` 把节点地址里的主机部分（精确匹配，端口不变）换成外网地址。两者**必须成对出现**，都不填就不替换；只填一个返回 1105。创建时会 ping 所有主节点，所以替换后的地址不可达会直接报错。`rmongo` / `smongo` 的 `host_from` / `host_to` 语义相同。
-- 业务代码通过 `app.GetDatabase(name)` 取得 `*app.Database`（不存在返回 `nil`），用它的 `Type` 判断类型，再用对应字段：`mysql` / `rw` 用 `SQL`，`sredis` / `credis` 用 `Redis`，`es` 用 `ES`，`rmongo` / `smongo` 用 `Mongo`，其余字段为 `nil`。
+- `redis_cluster` 的 `host:port` 是种子节点，其余节点由集群返回。集群返回的节点地址可能是内网 IP，外网连不上，此时用 `host_from` / `host_to` 把节点地址里的主机部分（精确匹配，端口不变）换成外网地址。两者**必须成对出现**，都不填就不替换；只填一个返回 1105。创建时会 ping 所有主节点，所以替换后的地址不可达会直接报错。`mongo` / `mongo_shared` 的 `host_from` / `host_to` 语义相同。
+- 业务代码通过 `app.GetDatabase(name)` 取得 `*app.Database`（不存在返回 `nil`），用它的 `Type` 判断类型，再用对应字段：`mysql` / `risingwave` 用 `SQL`，`redis` / `redis_cluster` 用 `Redis`，`elasticsearch` 用 `ES`，`mongo` / `mongo_shared` 用 `Mongo`，其余字段为 `nil`。
 
 - `db` 是连接的名称，不区分大小写，保存时统一转为小写，不能重复。
 - 创建时会真正连接并 ping（超时 5 秒），失败则返回错误，不保存记录。
@@ -228,9 +228,9 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
 - `name` 为裸标识符或反引号标识符，不区分大小写；库不存在返回 1049。
 - 转发前的语法预检、权限与拦截规则与普通转发完全相同（见下文各类型的说明）：mysql 的首个关键字、单条语句、括号配对、`LIMIT` / `WHERE` 规则，redis 的命令名、参数个数与禁用命令，权限按语句类型区分 `READ` / `WRITE` / `ADMIN`。
 
-没有 `USE name` 前缀的 SQL 语句，表名可以带库名限定（如 `` SELECT * FROM `db`.`t` ``），但库名限定不能选库：它只能是会话的当前库本身（不区分大小写），否则按跨库语句返回 1105，没有选库时仍返回 1046。库名只在表名位置识别（`FROM`、`JOIN`、`UPDATE`、`INTO`、`TABLE`，以及 `FROM` 子句中逗号之后），列引用如 `t.id` 不算。mysql / rw 类型转发前，库名限定会改写为该库的真实库名（`database` 选项）：mysql 用反引号（如 `` `shop_real`.`t` ``），rw 用双引号（如 `"dev".t`），因此网关库名与外部库名可以不同；`database` 为空时不改写。
+没有 `USE name` 前缀的 SQL 语句，表名可以带库名限定（如 `` SELECT * FROM `db`.`t` ``），但库名限定不能选库：它只能是会话的当前库本身（不区分大小写），否则按跨库语句返回 1105，没有选库时仍返回 1046。库名只在表名位置识别（`FROM`、`JOIN`、`UPDATE`、`INTO`、`TABLE`，以及 `FROM` 子句中逗号之后），列引用如 `t.id` 不算。mysql / risingwave 类型转发前，库名限定会改写为该库的真实库名（`database` 选项）：mysql 用反引号（如 `` `shop_real`.`t` ``），risingwave 用双引号（如 `"dev".t`），因此网关库名与外部库名可以不同；`database` 为空时不改写。
 
-- **mysql / rw**：语句发给外部库执行，结果集或影响行数原样返回。mysql 的错误码与 SQLSTATE 原样返回；rw（PostgreSQL）保留远端 SQLSTATE，错误号统一为 1105。转发前做本地预检：必须是单条语句，首个关键字为下表之一，括号配对。其余语法由远端服务端判断。rw 使用 PostgreSQL 语法，**不做 SQL 翻译**（`CREATE MATERIALIZED VIEW`、`CREATE SOURCE` 等以 `CREATE` 开头的语句同样转发）。**mysql** 支持显式事务：`BEGIN` / `BEGIN WORK` / `START TRANSACTION`（含 `READ ONLY` 等选项）/ `COMMIT` / `ROLLBACK`；事务期间会话钉住一条后端连接，OK/EOF 带 `SERVER_STATUS_IN_TRANS`。不支持 `SAVEPOINT`、`XA`，以及 `SET autocommit=0` 的隐式事务（`SET` 仍只改网关变量）。**rw** 不转发事务语句，返回 1064。其它非网关形式的 `SET` 对两者均返回 1064。事务进行中 `USE` / `COM_INIT_DB` / `USE name <语句>`：目标库与当前钉住的库一致则放行（一次性转发仍走钉住连接），不一致则拒绝；客户端断开或 `COM_RESET_CONNECTION` 时自动 `ROLLBACK` 并归还连接。DDL（`CREATE`/`ALTER`/`DROP`/`TRUNCATE`）在 MySQL 上会隐式提交并释放钉住的连接。
+- **mysql / risingwave**：语句发给外部库执行，结果集或影响行数原样返回。mysql 的错误码与 SQLSTATE 原样返回；risingwave（PostgreSQL）保留远端 SQLSTATE，错误号统一为 1105。转发前做本地预检：必须是单条语句，首个关键字为下表之一，括号配对。其余语法由远端服务端判断。risingwave 使用 PostgreSQL 语法，**不做 SQL 翻译**（`CREATE MATERIALIZED VIEW`、`CREATE SOURCE` 等以 `CREATE` 开头的语句同样转发）。**mysql** 支持显式事务：`BEGIN` / `BEGIN WORK` / `START TRANSACTION`（含 `READ ONLY` 等选项）/ `COMMIT` / `ROLLBACK`；事务期间会话钉住一条后端连接，OK/EOF 带 `SERVER_STATUS_IN_TRANS`。不支持 `SAVEPOINT`、`XA`，以及 `SET autocommit=0` 的隐式事务（`SET` 仍只改网关变量）。**risingwave** 不转发事务语句，返回 1064。其它非网关形式的 `SET` 对两者均返回 1064。事务进行中 `USE` / `COM_INIT_DB` / `USE name <语句>`：目标库与当前钉住的库一致则放行（一次性转发仍走钉住连接），不一致则拒绝；客户端断开或 `COM_RESET_CONNECTION` 时自动 `ROLLBACK` 并归还连接。DDL（`CREATE`/`ALTER`/`DROP`/`TRUNCATE`）在 MySQL 上会隐式提交并释放钉住的连接。
 
   | 首个关键字 | 所需权限 |
   | --- | --- |
@@ -242,11 +242,11 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
   通过预检后还会拦截危险语句，违反时返回 1105，语句不会发给远端。只检查最外层的子句，子查询里的 `LIMIT`、`WHERE` 不算；`WITH` 语句按其主语句（`SELECT` / `UPDATE` / `DELETE`）检查：
   - `SELECT` 必须带 `LIMIT`，`LIMIT` 不能超过 `max_query_limit`，`OFFSET` 不能超过 `max_query_offset`。`LIMIT` 的数字必须是字面量，三种写法 `LIMIT n`、`LIMIT offset, n`、`LIMIT n OFFSET offset` 都会检查。因此 `SELECT COUNT(*) FROM t` 这类聚合查询也要写 `LIMIT`；
   - `UPDATE`、`DELETE` 必须带 `WHERE`（不判断条件是否恒真）；
-  - 语句含 `/*! ... */`、`/*M! ... */` 时拒绝（MySQL 会执行其中的内容；rw 同样拒绝以免绕过检查）。
+  - 语句含 `/*! ... */`、`/*M! ... */` 时拒绝（MySQL 会执行其中的内容；risingwave 同样拒绝以免绕过检查）。
 
-  `SHOW TABLES` / `SHOW TABLE STATUS` 由网关处理：mysql 原样转发给远端；rw 查 `information_schema.tables`（排除系统 schema），列名与 mysql 的 `SHOW TABLES` 一致，`LIKE` 在网关侧按 MySQL 规则匹配。
+  `SHOW TABLES` / `SHOW TABLE STATUS` 由网关处理：mysql 原样转发给远端；risingwave 查 `information_schema.tables`（排除系统 schema），列名与 mysql 的 `SHOW TABLES` 一致，`LIKE` 在网关侧按 MySQL 规则匹配。
 
-- **sredis / credis**：按空白切分命令，支持 `"..."` 与 `'...'` 引号。转发前检查：
+- **redis / redis_cluster**：按空白切分命令，支持 `"..."` 与 `'...'` 引号。转发前检查：
   - 首个词是上表中的 SQL 关键字时返回 1064（SQL 不能发给 redis）；
   - 命令名必须存在于服务端的 `COMMAND` 表，参数个数须符合 arity，否则返回 1064；
   - `AUTH`、`HELLO`、`MULTI`、`EXEC`、`WATCH`、`MONITOR`、`SUBSCRIBE` 等会改变或阻塞连接状态的命令返回 1105，连接池中的连接会被多个请求复用；
@@ -277,7 +277,7 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
   - `SET` 有两种形式：`SET NAMES ...`、`SET PASSWORD ...`、`SET [GLOBAL | SESSION | LOCAL] name = ...`、`SET @@var = ...` 由网关处理，其余（如 `SET key value`）转发。`SELECT` 不带 `FROM` 时始终由网关处理，不转发给 redis（库序号使用 `database` 选项指定）。
   - `HSCAN key cursor [MATCH pattern] [COUNT count]`、`ZSCAN key cursor [MATCH pattern] [COUNT count]`：列名为 `cursor`、`key`、`value`，每个字段（ZSCAN 为成员）占一行，`key` 为字段名或成员，`value` 为值（ZSCAN 为分数）。每行都带本次应答的下一游标 `cursor`，客户端取任意一行的 `cursor` 即可继续翻页，`cursor` 为 `0` 时遍历结束；本页没有元素时仍返回一行，`key`、`value` 为 `NULL`，保证游标不丢失；
   - `SCAN cursor [MATCH pattern] [COUNT count]`、`SSCAN key cursor [MATCH pattern] [COUNT count]`：列名为 `cursor`、`value`，每个元素占一行，`value` 为键名或集合成员。与 `HSCAN` 相同，每行都带下一游标 `cursor`，本页没有元素时仍返回一行，`value` 为 `NULL`；
-- **es**：`SHOW CREATE TABLE`、`SHOW COLUMNS`、`SHOW INDEX` 按 mapping 返回表结构（index 视为表，嵌套对象展开为 `a.b` 列），`SELECT` 转成 `_search` 请求，`INSERT` 转成 `_bulk` 请求，`UPDATE` 转成 `_update_by_query` 请求，`DELETE` 转成 `_delete_by_query` 请求，`CREATE TABLE` / `ALTER TABLE` / `DROP TABLE` 管理 index 与 mapping（见下文），其余语句返回 1105。`SELECT` 的语法：
+- **elasticsearch**：`SHOW CREATE TABLE`、`SHOW COLUMNS`、`SHOW INDEX` 按 mapping 返回表结构（index 视为表，嵌套对象展开为 `a.b` 列），`SELECT` 转成 `_search` 请求，`INSERT` 转成 `_bulk` 请求，`UPDATE` 转成 `_update_by_query` 请求，`DELETE` 转成 `_delete_by_query` 请求，`CREATE TABLE` / `ALTER TABLE` / `DROP TABLE` 管理 index 与 mapping（见下文），其余语句返回 1105。`SELECT` 的语法：
 
   ```sql
   SELECT * | expr [AS alias] | agg [AS alias], ...
@@ -328,7 +328,7 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
     - 列类型与 `CREATE TABLE` 相同。只支持 `ADD`；`DROP` / `MODIFY` / `CHANGE` / `RENAME` 等返回 1105（es 不能改或删已有字段类型）。
     - 列已存在返回 1060；index 不存在返回 1146。
     - 不支持 `INSERT ... SELECT`、`ON DUPLICATE KEY UPDATE`、`REPLACE`，返回 1105。
-- **rmongo / smongo**：集合视为表，SQL 转成对 mongo 的查询，语法与限制同 es（见上文），写法完全一致，区别在 mongo 没有 schema。`SHOW TABLES`、`SHOW TABLE STATUS` 列出库中的集合（不含 `system.` 开头的），`SHOW CREATE TABLE`、`SHOW COLUMNS`、`SHOW INDEX` 见下，`INSERT`、`UPDATE`、`DELETE`、`DROP TABLE` 见下。另支持 mongo shell 风格的原生命令（与 SQL 转换互不影响）：
+- **mongo / mongo_shared**：集合视为表，SQL 转成对 mongo 的查询，语法与限制同 es（见上文），写法完全一致，区别在 mongo 没有 schema。`SHOW TABLES`、`SHOW TABLE STATUS` 列出库中的集合（不含 `system.` 开头的），`SHOW CREATE TABLE`、`SHOW COLUMNS`、`SHOW INDEX` 见下，`INSERT`、`UPDATE`、`DELETE`、`DROP TABLE` 见下。另支持 mongo shell 风格的原生命令（与 SQL 转换互不影响）：
 
   ```text
   db.adminCommand({ hello: 1 })   -- 在 admin 库上 RunCommand
@@ -382,7 +382,7 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
   - 不带聚合函数时必须带 `LIMIT`，受 `max_query_limit`、`max_query_offset` 限制；`ORDER BY` 升序时 `NULL`（含缺失）在前，降序时在后，与 MySQL 一致。`SELECT` 只取回用到的字段（投影）。大 `OFFSET` 在 mongo 中需要跳过文档，较慢。
   - 结果列转为文本：布尔为 `1`/`0`，`ObjectId` 为十六进制串，日期为 `YYYY-MM-DD HH:MM:SS.fff`（UTC），UUID 带连字符，`Decimal128` 与数字保持精度，子文档与数组为 JSON 文本（键按字节序排序），缺失的字段与 `null` 为 `NULL`。
   - `SHOW INDEX` 返回集合的真实索引（每个键一行）：`Non_unique` 为 0 表示唯一（`_id_` 总是唯一），`Collation` 为 `A`/`D`（升序/降序），`text`、`hashed`、`2dsphere` 等特殊索引的 `Collation` 为 `NULL`，`Index_type` 分别为 `FULLTEXT`、`HASH`、`SPATIAL`，其余为 `BTREE`；稀疏、TTL、部分索引记在 `Index_comment`。
-  - `SHOW TABLE STATUS` 逐个集合用 `$collStats` 读取：`Rows` 为文档数，`Avg_row_length` 为平均文档大小，`Data_length` 为数据大小，`Engine` 为 `MongoDB`，`Create_time` 为 `NULL`；视图或没有权限时统计列为 `NULL`。集合很多时较慢。**smongo** 中 `Rows`、`Data_length` 是各分片之和，`Comment` 为 `shards=N`（多于一个分片时）；查询经 mongos 路由，对分片集合同样有效，表结构采样与查询的结果顺序以 mongos 返回为准。**rmongo** 按 `read_preference` 选择读取的节点，从节点上的数据可能落后。
+  - `SHOW TABLE STATUS` 逐个集合用 `$collStats` 读取：`Rows` 为文档数，`Avg_row_length` 为平均文档大小，`Data_length` 为数据大小，`Engine` 为 `MongoDB`，`Create_time` 为 `NULL`；视图或没有权限时统计列为 `NULL`。集合很多时较慢。**mongo_shared** 中 `Rows`、`Data_length` 是各分片之和，`Comment` 为 `shards=N`（多于一个分片时）；查询经 mongos 路由，对分片集合同样有效，表结构采样与查询的结果顺序以 mongos 返回为准。**mongo** 按 `read_preference` 选择读取的节点，从节点上的数据可能落后。
   - **INSERT**：`INSERT [INTO] [db.]collection (col, ...) VALUES (v, ...)[, (v, ...)]`，每行一个文档，最多 1000 行，用 `insertMany` 按顺序写入，需要 `WRITE` 权限。
     - 列名必须指定（否则 1105）。列名可以是嵌套路径（`user.id`），不能包含以 `$` 开头的片段（与 `SELECT` 一样返回 1105）。列名不要求出现在采样得到的列中，`a` 与 `a.b` 同时出现时返回 1105。
     - `_id` 列作为文档的 `_id`，不能为 NULL（1048）；不指定时由 mongo 生成。与已有文档的 `_id` 重复时返回 1062。集合不存在时自动创建，与 mongo 一致，不返回 1146。
