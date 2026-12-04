@@ -45,4 +45,4 @@ go.work.sum
 *.key
 
 # Compat / build intermediate output directories (report.md lives beside main.go)
-out/
+**/out/
