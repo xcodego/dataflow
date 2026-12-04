@@ -1235,14 +1235,23 @@ func TestMySQLTransaction(t *testing.T) {
 	if !c.inTrans || c.sqlConn == nil {
 		t.Fatal("pin lost after insert")
 	}
-	if got := run(t, c, buf, "USE txm"); got.kind != 0xff || got.code != 1105 {
-		t.Fatalf("use same db in tx: %+v, want 1105", got)
+	if got := run(t, c, buf, "USE txm"); got.kind != 0 {
+		t.Fatalf("use same db in tx: %+v, want OK", got)
+	}
+	if got := run(t, c, buf, "USE `TXM`"); got.kind != 0 {
+		t.Fatalf("use same db (quoted/case) in tx: %+v, want OK", got)
+	}
+	if !c.inTrans || c.sqlConn == nil || c.sqlConnDB != "txm" {
+		t.Fatalf("pin lost after use same: inTrans=%v conn=%v db=%q", c.inTrans, c.sqlConn != nil, c.sqlConnDB)
 	}
 	if got := run(t, c, buf, "USE txr"); got.kind != 0xff || got.code != 1105 {
 		t.Fatalf("use other db in tx: %+v, want 1105", got)
 	}
-	if got := run(t, c, buf, "USE txm SELECT id FROM t LIMIT 1"); got.kind != 0xff || got.code != 1105 {
-		t.Fatalf("forwardOnce same db in tx: %+v, want 1105", got)
+	if got := run(t, c, buf, "USE txm SELECT id FROM t LIMIT 1"); got.kind != 'r' {
+		t.Fatalf("forwardOnce same db in tx: %+v, want resultset", got)
+	}
+	if !c.inTrans || c.sqlConn == nil {
+		t.Fatal("pin lost after forwardOnce same db")
 	}
 	if got := run(t, c, buf, "USE txr SELECT 1 LIMIT 1"); got.kind != 0xff || got.code != 1105 {
 		t.Fatalf("forwardOnce other db in tx: %+v, want 1105", got)

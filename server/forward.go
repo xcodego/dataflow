@@ -26,14 +26,14 @@ const forwardTimeout = 30 * time.Second
 // 固定转发给该库，不改变会话的当前库。网关不处理指定了库的语句，库的 CREATE / DROP / SHOW CREATE 属于网关，
 // 与 USE name 连用是非法语句。不解析、不改写表名中的库名限定，语句文本原样发出。
 // ident 是 name 的原文（裸标识符或反引号标识符），text 是其后的语句原文（可以带注释）。
-// 事务进行中禁止 USE name <语句>：一次性转发不走钉住的事务连接，也不能改会话库。
+// 事务进行中仅允许 name 与钉住库一致（走钉住连接）；切到其它库拒绝。
 func (c *conn) forwardOnce(ctx context.Context, ident, text string) error {
-	if c.inTrans {
-		return newErr(1105, "HY000", "USE database statement is not allowed while a transaction is active")
-	}
 	name := ident
 	if strings.HasPrefix(ident, "`") {
 		name = strings.ReplaceAll(ident[1:len(ident)-1], "``", "`")
+	}
+	if err := c.ensureTxDB(name); err != nil {
+		return err
 	}
 	db := app.GetDatabase(strings.ToLower(name))
 	if db == nil {
@@ -179,9 +179,12 @@ func txStmtKind(toks []token) string {
 	return ""
 }
 
-// ensureNoTxUSE 在事务进行中禁止 USE / COM_INIT_DB（含切到当前库）。
-func (c *conn) ensureNoTxUSE() error {
+// ensureNoTxUSE 在事务进行中校验 USE / COM_INIT_DB 的目标库：与钉住库一致则放行，否则拒绝。
+func (c *conn) ensureNoTxUSE(name string) error {
 	if !c.inTrans {
+		return nil
+	}
+	if strings.EqualFold(c.sqlConnDB, name) {
 		return nil
 	}
 	return newErr(1105, "HY000", "Cannot change database while a transaction is active on '%s'", c.sqlConnDB)

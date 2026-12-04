@@ -25,10 +25,11 @@ func (c *conn) dispatch(ctx context.Context, cmd byte, body []byte) error {
 	case comPing:
 		return c.writeOK(0)
 	case comInitDB:
-		if err := c.ensureNoTxUSE(); err != nil {
+		name := string(body)
+		if err := c.ensureNoTxUSE(name); err != nil {
 			return err
 		}
-		c.db = string(body)
+		c.db = name
 		return c.writeOK(0)
 	case comResetConn:
 		c.abortSQLConn()
@@ -165,7 +166,7 @@ func (c *conn) gatewayQuery(ctx context.Context, text string, toks []token, span
 		if (t.kind != 'w' && t.kind != 'i') || !p.done() {
 			return syntaxErr(t.text)
 		}
-		if err := c.ensureNoTxUSE(); err != nil {
+		if err := c.ensureNoTxUSE(t.text); err != nil {
 			return err
 		}
 		c.db = t.text
