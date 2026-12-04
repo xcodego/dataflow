@@ -56,8 +56,19 @@ type DiffItem struct {
 	Category string     `json:"category"`
 	SQL      string     `json:"sql"`
 	Diffs    []string   `json:"diffs"`
-	TiDB     StmtResult `json:"tidb"`
-	Dataflow StmtResult `json:"dataflow"`
+	TiDB     StmtResult `json:"tidb"`     // 对比左侧（历史字段名）
+	Dataflow StmtResult `json:"dataflow"` // 对比右侧（历史字段名）
+}
+
+// phaseOpts 控制一轮执行如何访问目标库。
+type phaseOpts struct {
+	Name      string
+	DSN       string
+	LogicalDB string // 语句实际目标库（Dataflow 逻辑库；TiDB 直连可空）
+	UseOnce   bool   // true：每条写成 USE logicalDB <stmt>
+	// SessionDB：一次性模式下会话当前库，必须与 LogicalDB 不同，用于证明
+	// USE name <stmt> 不依赖、也不应要求会话已选中 name。
+	SessionDB string
 }
 
 func main() {
@@ -72,16 +83,17 @@ func main() {
 	dfPort := flag.Int("df-port", 3206, "Dataflow port")
 	dfUser := flag.String("df-user", "root", "Dataflow user")
 	dfPass := flag.String("df-pass", "", "Dataflow password")
-	dfDB := flag.String("df-db", "tidb", "Dataflow logical database")
+	dfDB := flag.String("df-db", "tidb", "Dataflow logical database (target of cases)")
+	dfOther := flag.String("df-other-db", "db", "session DB for once-mode; must differ from -df-db")
 	flag.Parse()
 
 	cases := buildCases()
 	if *regenReport {
-		tidbPhase := loadPhase(filepath.Join(*outDir, "phase1_tidb.json"))
-		dfPhase := loadPhase(filepath.Join(*outDir, "phase2_dataflow.json"))
-		diffs := comparePhases(cases, tidbPhase, dfPhase)
-		writeJSON(filepath.Join(*outDir, "diff.json"), diffs)
-		writeReport(*outDir, cases, tidbPhase, dfPhase, diffs)
+		writeAllReports(*outDir, cases,
+			loadPhase(filepath.Join(*outDir, "phase1_tidb.json")),
+			loadPhase(filepath.Join(*outDir, "phase2_dataflow_session.json")),
+			loadPhase(filepath.Join(*outDir, "phase3_dataflow_once.json")),
+		)
 		return
 	}
 
@@ -89,33 +101,70 @@ func main() {
 		fmt.Fprintln(os.Stderr, "both -tidb-pass and -df-pass are required")
 		os.Exit(2)
 	}
+	if strings.EqualFold(*dfDB, *dfOther) {
+		fmt.Fprintln(os.Stderr, "-df-other-db must differ from -df-db (once-mode session must not be the target DB)")
+		os.Exit(2)
+	}
 	if err := os.MkdirAll(*outDir, 0o755); err != nil {
 		fatal(err)
 	}
 
 	tidbDSN := buildDSN(*tidbUser, *tidbPass, *tidbHost, *tidbPort, *tidbDB)
-	dfDSN := buildDSN(*dfUser, *dfPass, *dfHost, *dfPort, *dfDB)
+	dfSessionDSN := buildDSN(*dfUser, *dfPass, *dfHost, *dfPort, *dfDB)
+	// 一次性模式：会话选中其它库（默认 db），每条语句再用 USE tidb <stmt>
+	dfOnceDSN := buildDSN(*dfUser, *dfPass, *dfHost, *dfPort, *dfOther)
 
 	fmt.Printf("cases=%d\n", len(cases))
+	fmt.Printf("dataflow once-mode: session=%s target=%s (USE %s <stmt>)\n", *dfOther, *dfDB, *dfDB)
 
 	fmt.Println("=== Phase 1: TiDB direct ===")
-	tidbPhase, err := runPhase(context.Background(), "tidb", tidbDSN, cases)
+	tidbPhase, err := runPhase(context.Background(), phaseOpts{Name: "tidb", DSN: tidbDSN}, cases)
 	if err != nil {
 		fatal(err)
 	}
 	writeJSON(filepath.Join(*outDir, "phase1_tidb.json"), tidbPhase)
 
-	fmt.Println("=== Phase 2: Dataflow ===")
-	dfPhase, err := runPhase(context.Background(), "dataflow", dfDSN, cases)
+	fmt.Println("=== Phase 2: Dataflow session (USE then stmt) ===")
+	dfSession, err := runPhase(context.Background(), phaseOpts{
+		Name: "dataflow_session", DSN: dfSessionDSN, LogicalDB: *dfDB, UseOnce: false,
+	}, cases)
 	if err != nil {
 		fatal(err)
 	}
-	writeJSON(filepath.Join(*outDir, "phase2_dataflow.json"), dfPhase)
+	writeJSON(filepath.Join(*outDir, "phase2_dataflow_session.json"), dfSession)
+	writeJSON(filepath.Join(*outDir, "phase2_dataflow.json"), dfSession) // 兼容旧文件名
 
-	fmt.Println("=== Phase 3: Compare ===")
-	diffs := comparePhases(cases, tidbPhase, dfPhase)
-	writeJSON(filepath.Join(*outDir, "diff.json"), diffs)
-	writeReport(*outDir, cases, tidbPhase, dfPhase, diffs)
+	fmt.Println("=== Phase 3: Dataflow once (session≠target, USE name <stmt>) ===")
+	dfOnce, err := runPhase(context.Background(), phaseOpts{
+		Name: "dataflow_once", DSN: dfOnceDSN, LogicalDB: *dfDB, UseOnce: true, SessionDB: *dfOther,
+	}, cases)
+	if err != nil {
+		fatal(err)
+	}
+	writeJSON(filepath.Join(*outDir, "phase3_dataflow_once.json"), dfOnce)
+
+	fmt.Println("=== Phase 4: Compare ===")
+	writeAllReports(*outDir, cases, tidbPhase, dfSession, dfOnce)
+}
+
+func writeAllReports(outDir string, cases []Case, tidb, dfSession, dfOnce *PhaseReport) {
+	diffSession := comparePhases(cases, tidb, dfSession, "tidb", "dataflow_session")
+	diffOnce := comparePhases(cases, tidb, dfOnce, "tidb", "dataflow_once")
+	diffModes := comparePhases(cases, dfSession, dfOnce, "dataflow_session", "dataflow_once")
+	writeJSON(filepath.Join(outDir, "diff_session.json"), diffSession)
+	writeJSON(filepath.Join(outDir, "diff_once.json"), diffOnce)
+	writeJSON(filepath.Join(outDir, "diff_modes.json"), diffModes)
+	writeJSON(filepath.Join(outDir, "diff.json"), diffSession)
+
+	report := renderReport(cases, tidb, dfSession, dfOnce, diffSession, diffOnce, diffModes)
+	reportPath := filepath.Join(outDir, "REPORT.md")
+	if err := os.WriteFile(reportPath, []byte(report), 0o644); err != nil {
+		fatal(err)
+	}
+	fmt.Printf("report: %s\n", reportPath)
+	fmt.Printf("tidb_vs_session match=%d mismatch=%d\n", len(cases)-len(diffSession), len(diffSession))
+	fmt.Printf("tidb_vs_once    match=%d mismatch=%d\n", len(cases)-len(diffOnce), len(diffOnce))
+	fmt.Printf("session_vs_once match=%d mismatch=%d\n", len(cases)-len(diffModes), len(diffModes))
 }
 
 func loadPhase(path string) *PhaseReport {
@@ -128,16 +177,6 @@ func loadPhase(path string) *PhaseReport {
 		fatal(err)
 	}
 	return &p
-}
-
-func writeReport(outDir string, cases []Case, tidb, df *PhaseReport, diffs []DiffItem) {
-	report := renderReport(cases, tidb, df, diffs)
-	reportPath := filepath.Join(outDir, "REPORT.md")
-	if err := os.WriteFile(reportPath, []byte(report), 0o644); err != nil {
-		fatal(err)
-	}
-	fmt.Printf("report: %s\n", reportPath)
-	fmt.Printf("match=%d mismatch=%d\n", len(cases)-len(diffs), len(diffs))
 }
 
 func buildDSN(user, pass, host string, port int, db string) string {
@@ -189,10 +228,10 @@ func openDB(dsn string) (*sql.DB, error) {
 	return db, nil
 }
 
-func runPhase(ctx context.Context, name, dsn string, cases []Case) (*PhaseReport, error) {
-	db, err := openDB(dsn)
+func runPhase(ctx context.Context, opt phaseOpts, cases []Case) (*PhaseReport, error) {
+	db, err := openDB(opt.DSN)
 	if err != nil {
-		return nil, fmt.Errorf("%s connect: %w", name, err)
+		return nil, fmt.Errorf("%s connect: %w", opt.Name, err)
 	}
 	defer db.Close()
 
@@ -204,18 +243,37 @@ func runPhase(ctx context.Context, name, dsn string, cases []Case) (*PhaseReport
 
 	started := time.Now()
 	rep := &PhaseReport{
-		Name:      name,
+		Name:      opt.Name,
 		StartedAt: started.Format(time.RFC3339Nano),
 		Results:   make([]StmtResult, 0, len(cases)),
 	}
 
-	if err := resetEnv(ctx, conn); err != nil {
-		return nil, fmt.Errorf("%s reset: %w", name, err)
+	if opt.UseOnce {
+		// 会话必须停在非目标库上；DSN 已选 SessionDB，这里再显式 USE 并校验。
+		if opt.SessionDB == "" || strings.EqualFold(opt.SessionDB, opt.LogicalDB) {
+			return nil, fmt.Errorf("%s: once-mode requires SessionDB different from LogicalDB %q", opt.Name, opt.LogicalDB)
+		}
+		if _, err := conn.ExecContext(ctx, useIdent(opt.SessionDB)); err != nil {
+			return nil, fmt.Errorf("%s USE session %s: %w", opt.Name, opt.SessionDB, err)
+		}
+		if cur, err := currentDatabase(ctx, conn); err != nil {
+			return nil, fmt.Errorf("%s DATABASE(): %w", opt.Name, err)
+		} else if !strings.EqualFold(cur, opt.SessionDB) {
+			return nil, fmt.Errorf("%s: want session DB %q, got %q", opt.Name, opt.SessionDB, cur)
+		}
+	} else if opt.LogicalDB != "" {
+		if _, err := conn.ExecContext(ctx, useIdent(opt.LogicalDB)); err != nil {
+			return nil, fmt.Errorf("%s USE %s: %w", opt.Name, opt.LogicalDB, err)
+		}
+	}
+
+	if err := resetEnv(ctx, conn, opt); err != nil {
+		return nil, fmt.Errorf("%s reset: %w", opt.Name, err)
 	}
 
 	for i, c := range cases {
-		fmt.Printf("[%s] %3d/%d %s\n", name, i+1, len(cases), c.ID)
-		res := execCase(ctx, conn, c)
+		fmt.Printf("[%s] %3d/%d %s\n", opt.Name, i+1, len(cases), c.ID)
+		res := execCase(ctx, conn, c, opt)
 		rep.Results = append(rep.Results, res)
 		if res.OK {
 			rep.Success++
@@ -223,31 +281,70 @@ func runPhase(ctx context.Context, name, dsn string, cases []Case) (*PhaseReport
 			rep.Failed++
 		}
 		rep.TotalMS += res.DurationMS
+
+		// 一次性模式：每条后确认会话仍停在非目标库（USE name <stmt> 不应改会话库）
+		if opt.UseOnce {
+			if cur, err := currentDatabase(ctx, conn); err != nil {
+				return nil, fmt.Errorf("%s after %s DATABASE(): %w", opt.Name, c.ID, err)
+			} else if strings.EqualFold(cur, opt.LogicalDB) {
+				return nil, fmt.Errorf("%s after %s: session DB became target %q (want stay on %q)", opt.Name, c.ID, cur, opt.SessionDB)
+			} else if !strings.EqualFold(cur, opt.SessionDB) {
+				return nil, fmt.Errorf("%s after %s: session DB=%q, want %q", opt.Name, c.ID, cur, opt.SessionDB)
+			}
+		}
 	}
 
-	// 阶段结束后再次清理，避免残留污染
-	_ = resetEnv(ctx, conn)
+	_ = resetEnv(ctx, conn, opt)
 
 	rep.EndedAt = time.Now().Format(time.RFC3339Nano)
 	return rep, nil
 }
 
-func resetEnv(ctx context.Context, conn *sql.Conn) error {
-	// 容错：Dataflow 不支持事务/会话语句；TiDB 上用于退出未结束事务
-	_, _ = conn.ExecContext(ctx, "ROLLBACK")
+func currentDatabase(ctx context.Context, conn *sql.Conn) (string, error) {
+	var name sql.NullString
+	if err := conn.QueryRowContext(ctx, "SELECT DATABASE()").Scan(&name); err != nil {
+		return "", err
+	}
+	if !name.Valid {
+		return "", nil
+	}
+	return name.String, nil
+}
+
+func useIdent(name string) string {
+	return "USE `" + strings.ReplaceAll(name, "`", "``") + "`"
+}
+
+func useOnceSQL(logicalDB, sql string) string {
+	return useIdent(logicalDB) + " " + sql
+}
+
+func resetEnv(ctx context.Context, conn *sql.Conn, opt phaseOpts) error {
+	wrap := func(s string) string {
+		if opt.UseOnce && opt.LogicalDB != "" {
+			return useOnceSQL(opt.LogicalDB, s)
+		}
+		return s
+	}
+	// 退出可能残留的事务；TiDB / Dataflow(mysql) 均支持
+	_, _ = conn.ExecContext(ctx, wrap("ROLLBACK"))
 	for _, s := range cleanupSQLs() {
-		if _, err := conn.ExecContext(ctx, s); err != nil {
+		if _, err := conn.ExecContext(ctx, wrap(s)); err != nil {
 			return fmt.Errorf("%s: %w", s, err)
 		}
 	}
 	return nil
 }
 
-func execCase(ctx context.Context, conn *sql.Conn, c Case) StmtResult {
+func execCase(ctx context.Context, conn *sql.Conn, c Case, opt phaseOpts) StmtResult {
+	sqlText := c.SQL
+	if opt.UseOnce && opt.LogicalDB != "" {
+		sqlText = useOnceSQL(opt.LogicalDB, c.SQL)
+	}
 	res := StmtResult{
 		ID:       c.ID,
 		Category: c.Category,
-		SQL:      c.SQL,
+		SQL:      sqlText, // 记录实际发出的 SQL（once 模式含 USE 前缀）
 		Kind:     c.Kind,
 		Ordered:  c.Ordered,
 		Note:     c.Note,
@@ -256,11 +353,11 @@ func execCase(ctx context.Context, conn *sql.Conn, c Case) StmtResult {
 	var err error
 	switch c.Kind {
 	case "query":
-		err = runQuery(ctx, conn, c.SQL, nil, &res)
+		err = runQuery(ctx, conn, sqlText, nil, &res)
 	case "exec":
-		err = runExec(ctx, conn, c.SQL, nil, &res)
+		err = runExec(ctx, conn, sqlText, nil, &res)
 	case "prepare":
-		err = runPrepare(ctx, conn, c, &res)
+		err = runPrepare(ctx, conn, c, sqlText, &res)
 	default:
 		err = fmt.Errorf("unknown kind %q", c.Kind)
 	}
@@ -274,13 +371,14 @@ func execCase(ctx context.Context, conn *sql.Conn, c Case) StmtResult {
 	return res
 }
 
-func runPrepare(ctx context.Context, conn *sql.Conn, c Case, res *StmtResult) error {
-	stmt, err := conn.PrepareContext(ctx, c.SQL)
+func runPrepare(ctx context.Context, conn *sql.Conn, c Case, sqlText string, res *StmtResult) error {
+	stmt, err := conn.PrepareContext(ctx, sqlText)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
 
+	// 判断读/写看原始用例 SQL（不含 USE 前缀）
 	upper := strings.ToUpper(strings.TrimSpace(c.SQL))
 	if strings.HasPrefix(upper, "SELECT") || strings.HasPrefix(upper, "WITH") ||
 		strings.HasPrefix(upper, "SHOW") || strings.HasPrefix(upper, "DESC") || strings.HasPrefix(upper, "EXPLAIN") {
@@ -575,7 +673,7 @@ func renderFindings(cases []Case, diffs []DiffItem) string {
 	return b.String()
 }
 
-func comparePhases(cases []Case, tidb, df *PhaseReport) []DiffItem {
+func comparePhases(cases []Case, left, right *PhaseReport, leftName, rightName string) []DiffItem {
 	byID := func(p *PhaseReport) map[string]StmtResult {
 		m := make(map[string]StmtResult, len(p.Results))
 		for _, r := range p.Results {
@@ -583,65 +681,65 @@ func comparePhases(cases []Case, tidb, df *PhaseReport) []DiffItem {
 		}
 		return m
 	}
-	tm := byID(tidb)
-	dm := byID(df)
-	var diffs []DiffItem
+	lm := byID(left)
+	rm := byID(right)
+	diffs := make([]DiffItem, 0)
 	for _, c := range cases {
-		tr := tm[c.ID]
-		dr := dm[c.ID]
-		ds := diffResults(c, tr, dr)
+		lr := lm[c.ID]
+		rr := rm[c.ID]
+		ds := diffResults(c, lr, rr, leftName, rightName)
 		if len(ds) > 0 {
 			diffs = append(diffs, DiffItem{
 				ID:       c.ID,
 				Category: c.Category,
 				SQL:      c.SQL,
 				Diffs:    ds,
-				TiDB:     tr,
-				Dataflow: dr,
+				TiDB:     lr,
+				Dataflow: rr,
 			})
 		}
 	}
 	return diffs
 }
 
-func diffResults(c Case, a, b StmtResult) []string {
+func diffResults(c Case, a, b StmtResult, leftName, rightName string) []string {
 	var out []string
 	if a.OK != b.OK {
-		out = append(out, fmt.Sprintf("成功/失败不一致: tidb_ok=%v dataflow_ok=%v", a.OK, b.OK))
+		out = append(out, fmt.Sprintf("成功/失败不一致: %s_ok=%v %s_ok=%v", leftName, a.OK, rightName, b.OK))
 	}
 	if a.ErrorNumber != b.ErrorNumber {
-		out = append(out, fmt.Sprintf("错误码不一致: tidb=%d dataflow=%d", a.ErrorNumber, b.ErrorNumber))
+		out = append(out, fmt.Sprintf("错误码不一致: %s=%d %s=%d", leftName, a.ErrorNumber, rightName, b.ErrorNumber))
 	}
 	// 语法错误（1064）不要求错误文案一致；其它错误仍比较文案。
 	syntaxOnly := !a.OK && !b.OK && a.ErrorNumber == 1064 && b.ErrorNumber == 1064
 	if !syntaxOnly && normalizeErrMsg(a.ErrorMessage) != normalizeErrMsg(b.ErrorMessage) {
-		out = append(out, fmt.Sprintf("错误信息不一致: tidb=%q dataflow=%q", a.ErrorMessage, b.ErrorMessage))
+		out = append(out, fmt.Sprintf("错误信息不一致: %s=%q %s=%q", leftName, a.ErrorMessage, rightName, b.ErrorMessage))
 	}
 	if a.OK && b.OK {
 		if a.RowsAffected != b.RowsAffected {
-			out = append(out, fmt.Sprintf("RowsAffected 不一致: tidb=%d dataflow=%d", a.RowsAffected, b.RowsAffected))
+			out = append(out, fmt.Sprintf("RowsAffected 不一致: %s=%d %s=%d", leftName, a.RowsAffected, rightName, b.RowsAffected))
 		}
 		if a.LastInsertID != b.LastInsertID {
-			out = append(out, fmt.Sprintf("LastInsertId 不一致: tidb=%d dataflow=%d", a.LastInsertID, b.LastInsertID))
+			out = append(out, fmt.Sprintf("LastInsertId 不一致: %s=%d %s=%d", leftName, a.LastInsertID, rightName, b.LastInsertID))
 		}
 		if len(a.Columns) != len(b.Columns) {
-			out = append(out, fmt.Sprintf("字段数量不一致: tidb=%d dataflow=%d", len(a.Columns), len(b.Columns)))
+			out = append(out, fmt.Sprintf("字段数量不一致: %s=%d %s=%d", leftName, len(a.Columns), rightName, len(b.Columns)))
 		} else {
 			for i := range a.Columns {
 				if a.Columns[i].Name != b.Columns[i].Name {
-					out = append(out, fmt.Sprintf("字段名不一致[%d]: tidb=%q dataflow=%q", i, a.Columns[i].Name, b.Columns[i].Name))
+					out = append(out, fmt.Sprintf("字段名不一致[%d]: %s=%q %s=%q", i, leftName, a.Columns[i].Name, rightName, b.Columns[i].Name))
 				}
 				if normalizeType(a.Columns[i].Database) != normalizeType(b.Columns[i].Database) {
-					out = append(out, fmt.Sprintf("字段类型不一致[%d:%s]: tidb=%q dataflow=%q", i, a.Columns[i].Name, a.Columns[i].Database, b.Columns[i].Database))
+					out = append(out, fmt.Sprintf("字段类型不一致[%d:%s]: %s=%q %s=%q", i, a.Columns[i].Name, leftName, a.Columns[i].Database, rightName, b.Columns[i].Database))
 				}
 			}
 		}
 		// 无 ORDER BY 时 TiDB 不保证行集稳定（跨两次执行可能不同），不作为差异。
 		ordered := c.Ordered || a.Ordered
 		if ordered && !rowsEqual(a.Rows, b.Rows, true) {
-			out = append(out, fmt.Sprintf("结果集不一致: tidb_rows=%d dataflow_rows=%d ordered=%v", len(a.Rows), len(b.Rows), ordered))
-			out = append(out, fmt.Sprintf("  tidb=%s", compactRows(a.Rows)))
-			out = append(out, fmt.Sprintf("  dataflow=%s", compactRows(b.Rows)))
+			out = append(out, fmt.Sprintf("结果集不一致: %s_rows=%d %s_rows=%d ordered=%v", leftName, len(a.Rows), rightName, len(b.Rows), ordered))
+			out = append(out, fmt.Sprintf("  %s=%s", leftName, compactRows(a.Rows)))
+			out = append(out, fmt.Sprintf("  %s=%s", rightName, compactRows(b.Rows)))
 		}
 	}
 	return out
@@ -748,21 +846,24 @@ func compactRows(rows [][]string) string {
 	return strings.Join(parts, ", ")
 }
 
-func renderReport(cases []Case, tidb, df *PhaseReport, diffs []DiffItem) string {
+func renderReport(cases []Case, tidb, dfSession, dfOnce *PhaseReport, diffSession, diffOnce, diffModes []DiffItem) string {
 	var b strings.Builder
-	match := len(cases) - len(diffs)
 	b.WriteString("# TiDB vs Dataflow SQL 兼容性测试报告\n\n")
 	b.WriteString(fmt.Sprintf("- 生成时间: %s\n", time.Now().Format(time.RFC3339)))
 	b.WriteString(fmt.Sprintf("- 总测试用例数: **%d**\n", len(cases)))
 	b.WriteString(fmt.Sprintf("- TiDB 成功/失败: **%d** / **%d**\n", tidb.Success, tidb.Failed))
-	b.WriteString(fmt.Sprintf("- Dataflow 成功/失败: **%d** / **%d**\n", df.Success, df.Failed))
-	b.WriteString(fmt.Sprintf("- 完全一致: **%d**\n", match))
-	b.WriteString(fmt.Sprintf("- 不一致: **%d**\n\n", len(diffs)))
+	b.WriteString(fmt.Sprintf("- Dataflow 会话模式（`USE` 后执行）成功/失败: **%d** / **%d**\n", dfSession.Success, dfSession.Failed))
+	b.WriteString(fmt.Sprintf("- Dataflow 一次性模式（`USE name <stmt>`）成功/失败: **%d** / **%d**\n", dfOnce.Success, dfOnce.Failed))
+	b.WriteString(fmt.Sprintf("- TiDB vs 会话模式 完全一致/不一致: **%d** / **%d**\n", len(cases)-len(diffSession), len(diffSession)))
+	b.WriteString(fmt.Sprintf("- TiDB vs 一次性模式 完全一致/不一致: **%d** / **%d**\n", len(cases)-len(diffOnce), len(diffOnce)))
+	b.WriteString(fmt.Sprintf("- 会话模式 vs 一次性模式 完全一致/不一致: **%d** / **%d**\n\n", len(cases)-len(diffModes), len(diffModes)))
 
 	b.WriteString("## 测试说明\n\n")
-	b.WriteString("- 两轮测试使用完全相同的 SQL 集，每轮前独立 `DROP TABLE IF EXISTS` 初始化。\n")
-	b.WriteString("- 无 `ORDER BY` 的查询不比较结果行（TiDB 不保证跨次执行行集稳定）；有 `ORDER BY` 的按顺序比较。\n")
-	b.WriteString("- SQL 均在 Dataflow 允许范围内编写（`SELECT` 带合法 `LIMIT`，`UPDATE`/`DELETE` 带 `WHERE`）；LIMIT/WHERE 守卫差异不计入本报告。\n")
+	b.WriteString("- 三轮使用完全相同的 SQL 集；每轮前独立 `DROP TABLE IF EXISTS` 初始化。\n")
+	b.WriteString("- Dataflow **会话模式**：连接后 `USE tidb`，再执行原始 stmt。\n")
+	b.WriteString("- Dataflow **一次性模式**：会话先 `USE` 到**非** `tidb` 的库（默认 `db`），每条语句写成 `USE tidb <stmt>`；执行后校验 `DATABASE()` 仍为非目标库。\n")
+	b.WriteString("- 无确定性 `ORDER BY` 的查询不比较结果行；有序查询按顺序比较。\n")
+	b.WriteString("- SQL 均在 Dataflow 允许范围内（合法 `LIMIT`/`WHERE`）；守卫差异不计入本报告。\n")
 	b.WriteString("- 两端同为语法错误（1064）时不比较错误文案。\n")
 	b.WriteString("- 连接均关闭 TLS。\n\n")
 
@@ -770,9 +871,40 @@ func renderReport(cases []Case, tidb, df *PhaseReport, diffs []DiffItem) string 
 	b.WriteString("| 端 | 总耗时(ms) | 平均(ms) | 成功 | 失败 |\n")
 	b.WriteString("|---|---:|---:|---:|---:|\n")
 	b.WriteString(fmt.Sprintf("| TiDB 直连 | %.3f | %.3f | %d | %d |\n", tidb.TotalMS, avg(tidb), tidb.Success, tidb.Failed))
-	b.WriteString(fmt.Sprintf("| Dataflow | %.3f | %.3f | %d | %d |\n\n", df.TotalMS, avg(df), df.Success, df.Failed))
+	b.WriteString(fmt.Sprintf("| Dataflow 会话 | %.3f | %.3f | %d | %d |\n", dfSession.TotalMS, avg(dfSession), dfSession.Success, dfSession.Failed))
+	b.WriteString(fmt.Sprintf("| Dataflow 一次性 | %.3f | %.3f | %d | %d |\n\n", dfOnce.TotalMS, avg(dfOnce), dfOnce.Success, dfOnce.Failed))
 
-	b.WriteString("## 不一致原因汇总\n\n")
+	b.WriteString(renderDiffSummary("TiDB vs Dataflow 会话模式", diffSession))
+	b.WriteString(renderDiffSummary("TiDB vs Dataflow 一次性模式", diffOnce))
+	b.WriteString(renderDiffSummary("Dataflow 会话模式 vs 一次性模式", diffModes))
+
+	b.WriteString("## 主要发现（相对 TiDB，以会话模式为主）\n\n")
+	b.WriteString(renderFindings(cases, diffSession))
+	b.WriteString("\n")
+	if len(diffModes) == 0 {
+		b.WriteString("**双路径一致性**：会话模式与 `USE name <stmt>` 一次性模式本轮结果完全一致。\n\n")
+	} else {
+		b.WriteString(fmt.Sprintf("**双路径差异**：会话模式与一次性模式有 **%d** 条不一致（详见下文「模式间差异明细」）；常见原因是无 `FROM` 的 `SELECT` 在会话模式走网关本地求值，而 `USE name <stmt>` 一律转发后端。\n\n", len(diffModes)))
+	}
+
+	b.WriteString("## 分类统计（TiDB vs 会话模式）\n\n")
+	b.WriteString(renderCategoryStats(cases, diffSession))
+	b.WriteString("## 分类统计（TiDB vs 一次性模式）\n\n")
+	b.WriteString(renderCategoryStats(cases, diffOnce))
+	b.WriteString("## 分类统计（会话 vs 一次性）\n\n")
+	b.WriteString(renderCategoryStats(cases, diffModes))
+
+	b.WriteString(renderCoverage(cases))
+
+	b.WriteString(renderDiffDetails("TiDB vs Dataflow 会话模式 — 不一致明细", "TiDB", "Dataflow 会话", diffSession))
+	b.WriteString(renderDiffDetails("TiDB vs Dataflow 一次性模式 — 不一致明细", "TiDB", "Dataflow 一次性", diffOnce))
+	b.WriteString(renderDiffDetails("Dataflow 会话 vs 一次性 — 模式间差异明细", "会话模式", "一次性模式", diffModes))
+	return b.String()
+}
+
+func renderDiffSummary(title string, diffs []DiffItem) string {
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("## 不一致原因汇总（%s）\n\n", title))
 	reasonCnt := map[string]int{}
 	onlyType := 0
 	bothOKRowDiff := 0
@@ -811,14 +943,16 @@ func renderReport(cases []Case, tidb, df *PhaseReport, diffs []DiffItem) string 
 	for _, x := range kvs {
 		b.WriteString(fmt.Sprintf("| %s | %d |\n", x.k, x.v))
 	}
+	if len(kvs) == 0 {
+		b.WriteString("| （无） | 0 |\n")
+	}
 	b.WriteString(fmt.Sprintf("\n- 仅字段类型元数据不一致（结果数据相同）: **%d**\n", onlyType))
 	b.WriteString(fmt.Sprintf("- 两边都成功但结果数据不同: **%d**\n\n", bothOKRowDiff))
+	return b.String()
+}
 
-	b.WriteString("## 主要发现\n\n")
-	b.WriteString(renderFindings(cases, diffs))
-	b.WriteString("\n")
-
-	b.WriteString("## 分类统计\n\n")
+func renderCategoryStats(cases []Case, diffs []DiffItem) string {
+	var b strings.Builder
 	b.WriteString("| 分类 | 用例数 | 一致 | 不一致 |\n")
 	b.WriteString("|---|---:|---:|---:|\n")
 	type catStat struct{ total, bad int }
@@ -843,15 +977,16 @@ func renderReport(cases []Case, tidb, df *PhaseReport, diffs []DiffItem) string 
 		b.WriteString(fmt.Sprintf("| %s | %d | %d | %d |\n", name, st.total, st.total-st.bad, st.bad))
 	}
 	b.WriteString("\n")
+	return b.String()
+}
 
-	b.WriteString(renderCoverage(cases))
-
+func renderDiffDetails(title, leftLabel, rightLabel string, diffs []DiffItem) string {
+	var b strings.Builder
 	if len(diffs) == 0 {
-		b.WriteString("## 不一致用例明细\n\n无不一致用例。\n")
+		b.WriteString(fmt.Sprintf("## %s\n\n无不一致用例。\n\n", title))
 		return b.String()
 	}
-
-	b.WriteString("## ⚠️ 不一致用例明细\n\n")
+	b.WriteString(fmt.Sprintf("## ⚠️ %s\n\n", title))
 	for i, d := range diffs {
 		b.WriteString(fmt.Sprintf("### ❌ [%d] `%s` (%s)\n\n", i+1, d.ID, d.Category))
 		b.WriteString("**原始 SQL**\n\n```sql\n")
@@ -861,9 +996,9 @@ func renderReport(cases []Case, tidb, df *PhaseReport, diffs []DiffItem) string 
 		for _, x := range d.Diffs {
 			b.WriteString(fmt.Sprintf("- %s\n", x))
 		}
-		b.WriteString("\n**TiDB 执行结果**\n\n")
+		b.WriteString(fmt.Sprintf("\n**%s 执行结果**\n\n", leftLabel))
 		b.WriteString(formatResultMD(d.TiDB))
-		b.WriteString("\n**Dataflow 执行结果**\n\n")
+		b.WriteString(fmt.Sprintf("\n**%s 执行结果**\n\n", rightLabel))
 		b.WriteString(formatResultMD(d.Dataflow))
 		b.WriteString("\n---\n\n")
 	}

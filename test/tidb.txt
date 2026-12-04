@@ -107,3 +107,5 @@
 -- dataflow limit offset where 限制是正常设计,不再报告这个问题,以dataflow 支持的限制来做对比测试
 -- tidb select 没有 order by 的情况下(SELECT balance FROM compat_users WHERE id = 1 LIMIT 1),两次执行,不保证返回同一套数据,因此因此,不能算作差异
 -- sql 语法错误,不要求错误message一致
+
+--所有测试用例,dataflow,要两种方式来跑,一种是连接 use xxx 然后执行 stmt,另一种是 每条语句都 use xxx <stmt> 测试差异,还需要补充一点,  use xxx <stmt> 执行的时候,连接 use 不要是 xxx
