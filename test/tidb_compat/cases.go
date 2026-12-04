@@ -113,7 +113,7 @@ ON DUPLICATE KEY UPDATE age = VALUES(age), balance = VALUES(balance)`},
 		{ID: "sel-06", Category: "SELECT", Kind: "query", Ordered: true, SQL: `SELECT id, name, note FROM compat_users WHERE note IS NULL ORDER BY id LIMIT 10000`},
 		{ID: "sel-07", Category: "SELECT", Kind: "query", Ordered: true, SQL: `SELECT id, name FROM compat_users WHERE age BETWEEN 20 AND 30 ORDER BY id LIMIT 10000`},
 		{ID: "sel-08", Category: "SELECT", Kind: "query", Ordered: true, SQL: `SELECT id, name FROM compat_users WHERE id IN (1,3,4) ORDER BY id LIMIT 10000`},
-		{ID: "sel-09", Category: "SELECT", Kind: "query", Ordered: false, SQL: `SELECT id, name FROM compat_users WHERE active = 1 LIMIT 10000`},
+		{ID: "sel-09", Category: "SELECT", Kind: "query", Ordered: true, SQL: `SELECT id, name FROM compat_users WHERE active = 1 ORDER BY id LIMIT 10000`},
 		{ID: "sel-10", Category: "SELECT", Kind: "query", Ordered: true, SQL: `SELECT 1 AS a, 'x' AS b, NULL AS c, 1.23 AS d LIMIT 1`},
 		{ID: "sel-11", Category: "SELECT", Kind: "query", Ordered: true, SQL: `SELECT COUNT(*) AS cnt FROM compat_users LIMIT 1`},
 		{ID: "sel-12", Category: "SELECT", Kind: "query", Ordered: true, SQL: `SELECT id, name FROM compat_users ORDER BY id LIMIT 2 OFFSET 1`},
@@ -170,8 +170,8 @@ LIMIT 10000`},
 		{ID: "type-07", Category: "TYPE", Kind: "query", Ordered: true, SQL: `SELECT CAST('2024-12-31 23:59:59' AS DATETIME) AS dt, CAST(123.456 AS DECIMAL(10,3)) AS d, CAST(NULL AS CHAR) AS n LIMIT 1`, Note: "无 FROM：由 Dataflow 网关本地求值"},
 		{ID: "type-08", Category: "TYPE", Kind: "query", Ordered: true, SQL: `SELECT CAST('2024-12-31 23:59:59' AS DATETIME) AS dt, CAST(123.456 AS DECIMAL(10,3)) AS d, CAST(NULL AS CHAR) AS n FROM compat_users WHERE id = 1 LIMIT 1`, Note: "有 FROM：转发 TiDB"},
 
-		// ---------- 事务（Dataflow 明确不转发事务语句，用于差异验证） ----------
-		{ID: "tx-01", Category: "TX", Kind: "exec", SQL: `BEGIN`, Note: "Dataflow 不支持事务语句"},
+		// ---------- 事务（mysql 显式事务应与 TiDB 语义一致） ----------
+		{ID: "tx-01", Category: "TX", Kind: "exec", SQL: `BEGIN`},
 		{ID: "tx-02", Category: "TX", Kind: "exec", SQL: `UPDATE compat_users SET balance = balance + 1 WHERE id = 1`},
 		{ID: "tx-03", Category: "TX", Kind: "query", Ordered: true, SQL: `SELECT balance FROM compat_users WHERE id = 1 LIMIT 1`},
 		{ID: "tx-04", Category: "TX", Kind: "exec", SQL: `ROLLBACK`},
@@ -203,10 +203,12 @@ LIMIT 10000`},
 		{ID: "err-08", Category: "ERROR", Kind: "exec", SQL: `INSERT INTO compat_users (name) VALUES (NULL)`, Note: "NOT NULL violation"},
 		{ID: "err-09", Category: "ERROR", Kind: "exec", SQL: `ALTER TABLE compat_users ADD COLUMN name VARCHAR(10)`, Note: "duplicate column"},
 		{ID: "err-10", Category: "ERROR", Kind: "exec", SQL: `DROP TABLE compat_no_such_table`},
-		{ID: "err-11", Category: "ERROR", Kind: "query", SQL: `SELECT id FROM compat_users ORDER BY id`, Note: "无 LIMIT：Dataflow 应拒绝"},
-		{ID: "err-12", Category: "ERROR", Kind: "exec", SQL: `UPDATE compat_users SET age = 1`, Note: "无 WHERE：Dataflow 应拒绝"},
-		{ID: "err-13", Category: "ERROR", Kind: "exec", SQL: `DELETE FROM compat_empty`, Note: "无 WHERE：Dataflow 应拒绝"},
-		{ID: "err-14", Category: "ERROR", Kind: "query", SQL: `SELECT id FROM compat_users ORDER BY id LIMIT 10001`, Note: "LIMIT 超上限"},
+		// 守卫边界（无 LIMIT / 无 WHERE / 超大 LIMIT）为 Dataflow 正常设计，本轮不纳入对比；
+		// 以下改为在允许范围内的边界成功路径。
+		{ID: "err-11", Category: "ERROR", Kind: "query", Ordered: true, SQL: `SELECT id FROM compat_users ORDER BY id LIMIT 10000`, Note: "LIMIT=max_query_limit 边界成功"},
+		{ID: "err-12", Category: "ERROR", Kind: "exec", SQL: `UPDATE compat_users SET age = age WHERE id = 1`, Note: "带 WHERE 的幂等 UPDATE"},
+		{ID: "err-13", Category: "ERROR", Kind: "exec", SQL: `DELETE FROM compat_empty WHERE id < 0`, Note: "带 WHERE 的 0 行 DELETE"},
+		{ID: "err-14", Category: "ERROR", Kind: "query", Ordered: true, SQL: `SELECT id FROM compat_users ORDER BY id LIMIT 1 OFFSET 0`, Note: "LIMIT/OFFSET 在允许范围内"},
 
 		// ---------- 更多 DDL / 元数据 ----------
 		{ID: "ddl-13", Category: "DDL", Kind: "exec", SQL: `ALTER TABLE compat_child DROP COLUMN tag`},

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // 无 FROM 的 SELECT 表达式。没有列引用，所以解析的同时直接求值，不构造语法树。
@@ -43,7 +44,8 @@ type sqlVal struct {
 	scale int
 	f     float64
 	s     string
-	j     bool // kStr 的值是 JSON 文本（JSON 函数的结果），比较时按 JSON 标量处理
+	j     bool       // kStr 的值是 JSON 文本（JSON 函数的结果），比较时按 JSON 标量处理
+	col   *resultCol // CAST 等指定的结果列类型；column() 优先使用
 }
 
 func nullVal() sqlVal           { return sqlVal{} }
@@ -86,9 +88,20 @@ func (v sqlVal) text() sql.NullString {
 	return sql.NullString{}
 }
 
+// withCol 给值挂上结果列类型元数据（用于 CAST），不改变值本身。
+func withCol(v sqlVal, typ byte, charset uint16, length uint32, flags uint16, decimals byte) sqlVal {
+	v.col = &resultCol{typ: typ, charset: charset, length: length, flags: flags, decimals: decimals}
+	return v
+}
+
 // column 返回本地表达式结果列的协议类型：整数 BIGINT、小数 DECIMAL、浮点 DOUBLE、
-// JSON 文本 JSON，其余字符串 VARCHAR；NULL 字面量为 NULL 类型。
+// JSON 文本 JSON，其余字符串 VARCHAR；NULL 字面量为 NULL 类型。CAST 指定类型时优先用它。
 func (v sqlVal) column(name string) resultCol {
+	if v.col != nil {
+		c := *v.col
+		c.name = name
+		return c
+	}
 	switch v.k {
 	case kInt:
 		return resultCol{name: name, typ: mysqlTypeLongLong, charset: charsetBinary, length: 20}
@@ -918,7 +931,7 @@ func (e *exprParser) variable(text string) (sqlVal, error) {
 	return strVal(v), nil
 }
 
-// word 处理关键字与函数调用：NULL、TRUE、FALSE、CASE，以及 name(...) 与 CURRENT_TIMESTAMP 这类无括号函数。
+// word 处理关键字与函数调用：NULL、TRUE、FALSE、CASE、CAST，以及 name(...) 与 CURRENT_TIMESTAMP 这类无括号函数。
 func (e *exprParser) word(name string) (sqlVal, error) {
 	upper := strings.ToUpper(name)
 	switch upper {
@@ -930,6 +943,11 @@ func (e *exprParser) word(name string) (sqlVal, error) {
 		return intVal(0), nil
 	case "CASE":
 		return e.caseExpr()
+	case "CAST":
+		if !e.p.sym("(") {
+			return e.column(name)
+		}
+		return e.castExpr()
 	}
 	if e.p.sym("(") {
 		args, err := e.args()
@@ -942,6 +960,363 @@ func (e *exprParser) word(name string) (sqlVal, error) {
 		return e.c.callFunc(e.ctx, name, nil)
 	}
 	return e.column(name)
+}
+
+// castExpr 解析 CAST(expr AS type)，调用前已消费 (。
+func (e *exprParser) castExpr() (sqlVal, error) {
+	v, err := e.expr()
+	if err != nil {
+		return v, err
+	}
+	if !e.p.kw("AS") {
+		return nullVal(), syntaxErr(e.p.peek().text)
+	}
+	typ, err := e.castType()
+	if err != nil {
+		return nullVal(), err
+	}
+	if !e.p.sym(")") {
+		return nullVal(), syntaxErr(e.p.peek().text)
+	}
+	return applyCast(v, typ)
+}
+
+// castTarget 是 CAST 的目标类型。
+type castTarget struct {
+	kind  string // SIGNED / UNSIGNED / DECIMAL / CHAR / BINARY / DATE / DATETIME / TIME / DOUBLE / FLOAT / JSON
+	prec  int    // DECIMAL M、CHAR/BINARY 长度、DATETIME/TIME 小数秒；-1 表示未指定
+	scale int    // DECIMAL D；未指定时为 0
+}
+
+// castType 解析 CAST 的目标类型名及可选精度。
+func (e *exprParser) castType() (castTarget, error) {
+	t := e.p.next()
+	if t.kind != 'w' {
+		return castTarget{}, syntaxErr(t.text)
+	}
+	name := strings.ToUpper(t.text)
+	switch name {
+	case "SIGNED", "UNSIGNED":
+		e.p.kw("INTEGER", "INT")
+		return castTarget{kind: name, prec: -1}, nil
+	case "DECIMAL", "DEC", "NUMERIC", "FIXED":
+		ct := castTarget{kind: "DECIMAL", prec: -1}
+		if e.p.sym("(") {
+			m, err := e.castUint()
+			if err != nil {
+				return castTarget{}, err
+			}
+			ct.prec = m
+			if e.p.sym(",") {
+				d, err := e.castUint()
+				if err != nil {
+					return castTarget{}, err
+				}
+				ct.scale = d
+			}
+			if !e.p.sym(")") {
+				return castTarget{}, syntaxErr(e.p.peek().text)
+			}
+		}
+		return ct, nil
+	case "CHAR", "NCHAR", "CHARACTER":
+		if name == "CHARACTER" && e.p.kw("VARYING") {
+			// CHARACTER VARYING 当作 CHAR
+		}
+		ct := castTarget{kind: "CHAR", prec: -1}
+		if e.p.sym("(") {
+			n, err := e.castUint()
+			if err != nil {
+				return castTarget{}, err
+			}
+			ct.prec = n
+			if !e.p.sym(")") {
+				return castTarget{}, syntaxErr(e.p.peek().text)
+			}
+		}
+		// 忽略 CHARACTER SET / CHARSET 子句
+		if e.p.kw("CHARACTER") {
+			if !e.p.kw("SET") {
+				return castTarget{}, syntaxErr(e.p.peek().text)
+			}
+			if t := e.p.next(); t.kind != 'w' && t.kind != 'i' && t.kind != 's' {
+				return castTarget{}, syntaxErr(t.text)
+			}
+		} else if e.p.kw("CHARSET") {
+			if t := e.p.next(); t.kind != 'w' && t.kind != 'i' && t.kind != 's' {
+				return castTarget{}, syntaxErr(t.text)
+			}
+		}
+		return ct, nil
+	case "BINARY":
+		ct := castTarget{kind: "BINARY", prec: -1}
+		if e.p.sym("(") {
+			n, err := e.castUint()
+			if err != nil {
+				return castTarget{}, err
+			}
+			ct.prec = n
+			if !e.p.sym(")") {
+				return castTarget{}, syntaxErr(e.p.peek().text)
+			}
+		}
+		return ct, nil
+	case "DATE":
+		return castTarget{kind: "DATE", prec: -1}, nil
+	case "DATETIME", "TIME":
+		ct := castTarget{kind: name, prec: -1}
+		if e.p.sym("(") {
+			n, err := e.castUint()
+			if err != nil {
+				return castTarget{}, err
+			}
+			if n > 6 {
+				return castTarget{}, newErr(1426, "42000", "Too-big precision %d specified for '%s'. Maximum is 6.", n, strings.ToLower(name))
+			}
+			ct.prec = n
+			if !e.p.sym(")") {
+				return castTarget{}, syntaxErr(e.p.peek().text)
+			}
+		}
+		return ct, nil
+	case "DOUBLE", "REAL":
+		return castTarget{kind: "DOUBLE", prec: -1}, nil
+	case "FLOAT":
+		return castTarget{kind: "FLOAT", prec: -1}, nil
+	case "JSON":
+		return castTarget{kind: "JSON", prec: -1}, nil
+	case "INTEGER", "INT", "BIGINT", "SMALLINT", "TINYINT", "MEDIUMINT":
+		return castTarget{kind: "SIGNED", prec: -1}, nil
+	}
+	return castTarget{}, newErr(1064, "42000", "You have an error in your SQL syntax near '%s'", t.text)
+}
+
+// castUint 读取类型参数中的非负整数字面量。
+func (e *exprParser) castUint() (int, error) {
+	t := e.p.next()
+	if t.kind != 'n' {
+		return 0, syntaxErr(t.text)
+	}
+	n, err := strconv.Atoi(t.text)
+	if err != nil || n < 0 {
+		return 0, syntaxErr(t.text)
+	}
+	return n, nil
+}
+
+// applyCast 按目标类型转换值；无法转换的日期时间返回 NULL（与非严格模式接近）。
+func applyCast(v sqlVal, t castTarget) (sqlVal, error) {
+	switch t.kind {
+	case "SIGNED":
+		col := func(x sqlVal) sqlVal {
+			return withCol(x, mysqlTypeLongLong, charsetBinary, 20, 0, 0)
+		}
+		if v.k == kNull {
+			return col(nullVal()), nil
+		}
+		return col(intVal(intArg(v))), nil
+	case "UNSIGNED":
+		col := func(x sqlVal) sqlVal {
+			return withCol(x, mysqlTypeLongLong, charsetBinary, 20, flagUnsigned, 0)
+		}
+		if v.k == kNull {
+			return col(nullVal()), nil
+		}
+		n := intArg(v)
+		if n < 0 {
+			// 与 MySQL 一致：按 2^64 回绕，结果用 DECIMAL 表示（超出 int64）
+			u := new(big.Int).SetUint64(uint64(n))
+			return col(decVal(new(big.Rat).SetInt(u), 0)), nil
+		}
+		return col(intVal(n)), nil
+	case "DECIMAL":
+		scale := t.scale
+		if t.prec < 0 {
+			scale = scaleOf(numeric(v))
+		}
+		col := func(x sqlVal) sqlVal {
+			length := uint32(65)
+			if t.prec >= 0 {
+				length = uint32(t.prec)
+			}
+			return withCol(x, mysqlTypeNewDecimal, charsetBinary, length, 0, byte(scale))
+		}
+		if v.k == kNull {
+			return col(nullVal()), nil
+		}
+		n := numeric(v)
+		var r *big.Rat
+		switch n.k {
+		case kInt:
+			r = new(big.Rat).SetInt64(n.i)
+		case kDec:
+			r = new(big.Rat).Set(n.r)
+		case kFloat:
+			r = new(big.Rat).SetFloat64(n.f)
+		default:
+			r = new(big.Rat)
+		}
+		out := decVal(r, scale)
+		if t.prec >= 0 {
+			if maxInt := t.prec - scale; maxInt < 0 {
+				return nullVal(), newErr(1264, "22003", "Out of range value for cast to DECIMAL(%d,%d)", t.prec, scale)
+			}
+			s := out.r.FloatString(scale)
+			intPart := s
+			if i := strings.IndexByte(s, '.'); i >= 0 {
+				intPart = s[:i]
+			}
+			intDigits := len(strings.TrimLeft(intPart, "-"))
+			if intDigits > t.prec-scale {
+				return nullVal(), newErr(1264, "22003", "Out of range value for cast to DECIMAL(%d,%d)", t.prec, scale)
+			}
+		}
+		return col(out), nil
+	case "CHAR":
+		length := uint32(1020)
+		if t.prec >= 0 {
+			length = uint32(t.prec)
+		}
+		col := func(x sqlVal) sqlVal {
+			return withCol(x, mysqlTypeVarString, charsetUTF8MB4, length, 0, 0)
+		}
+		if v.k == kNull {
+			return col(nullVal()), nil
+		}
+		s := sv(v)
+		if t.prec >= 0 {
+			rs := []rune(s)
+			if len(rs) > t.prec {
+				s = string(rs[:t.prec])
+			}
+		}
+		return col(strVal(s)), nil
+	case "BINARY":
+		length := uint32(1020)
+		if t.prec >= 0 {
+			length = uint32(t.prec)
+		}
+		col := func(x sqlVal) sqlVal {
+			return withCol(x, mysqlTypeVarString, charsetBinary, length, flagBinary, 0)
+		}
+		if v.k == kNull {
+			return col(nullVal()), nil
+		}
+		s := sv(v)
+		if t.prec >= 0 && len(s) > t.prec {
+			s = s[:t.prec]
+		}
+		return col(strVal(s)), nil
+	case "DATE":
+		col := func(x sqlVal) sqlVal {
+			return withCol(x, mysqlTypeDate, charsetBinary, 10, flagBinary, 0)
+		}
+		if v.k == kNull {
+			return col(nullVal()), nil
+		}
+		tm, ok := parseCastTime(sv(v))
+		if !ok {
+			return col(nullVal()), nil
+		}
+		return col(strVal(tm.Format("2006-01-02"))), nil
+	case "DATETIME":
+		fsp := 0
+		if t.prec >= 0 {
+			fsp = t.prec
+		}
+		length := uint32(19)
+		if fsp > 0 {
+			length = uint32(20 + fsp)
+		}
+		col := func(x sqlVal) sqlVal {
+			return withCol(x, mysqlTypeDateTime, charsetBinary, length, flagBinary, byte(fsp))
+		}
+		if v.k == kNull {
+			return col(nullVal()), nil
+		}
+		tm, ok := parseCastTime(sv(v))
+		if !ok {
+			return col(nullVal()), nil
+		}
+		return col(strVal(formatTime(tm, "2006-01-02 15:04:05", fsp))), nil
+	case "TIME":
+		fsp := 0
+		if t.prec >= 0 {
+			fsp = t.prec
+		}
+		length := uint32(10)
+		if fsp > 0 {
+			length = uint32(9 + fsp)
+		}
+		col := func(x sqlVal) sqlVal {
+			return withCol(x, mysqlTypeTime, charsetBinary, length, flagBinary, byte(fsp))
+		}
+		if v.k == kNull {
+			return col(nullVal()), nil
+		}
+		tm, ok := parseCastTime(sv(v))
+		if !ok {
+			// 也接受纯时间 'HH:MM:SS'
+			s := strings.TrimSpace(sv(v))
+			for _, layout := range []string{"15:04:05.000000", "15:04:05", "15:04"} {
+				if t, err := time.Parse(layout, s); err == nil {
+					return col(strVal(formatTime(t, "15:04:05", fsp))), nil
+				}
+			}
+			return col(nullVal()), nil
+		}
+		return col(strVal(formatTime(tm, "15:04:05", fsp))), nil
+	case "DOUBLE":
+		col := func(x sqlVal) sqlVal {
+			return withCol(x, mysqlTypeDouble, charsetBinary, 22, 0, 0x1f)
+		}
+		if v.k == kNull {
+			return col(nullVal()), nil
+		}
+		return col(floatVal(toFloat(numeric(v)))), nil
+	case "FLOAT":
+		col := func(x sqlVal) sqlVal {
+			return withCol(x, mysqlTypeFloat, charsetBinary, 12, 0, 0x1f)
+		}
+		if v.k == kNull {
+			return col(nullVal()), nil
+		}
+		return col(floatVal(toFloat(numeric(v)))), nil
+	case "JSON":
+		col := func(x sqlVal) sqlVal {
+			return withCol(x, mysqlTypeJSON, charsetBinary, 4294967295, flagBlob|flagBinary, 0)
+		}
+		if v.k == kNull {
+			return col(nullVal()), nil
+		}
+		s := sv(v)
+		if _, ok := parseJSON(s); !ok {
+			return nullVal(), newErr(3140, "22032", "Invalid JSON text in argument 1 to function cast_as_json")
+		}
+		out := strVal(s)
+		out.j = true
+		return col(out), nil
+	}
+	return nullVal(), newErr(1064, "42000", "You have an error in your SQL syntax near '%s'", t.kind)
+}
+
+// parseCastTime 解析日期时间字符串，支持常见字面量形式。
+func parseCastTime(s string) (time.Time, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{
+		"2006-01-02 15:04:05.000000",
+		"2006-01-02 15:04:05",
+		"2006-01-02T15:04:05",
+		"2006-01-02",
+	} {
+		if tm, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+			return tm, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // column 处理列引用：没有 col 时报 1054；有 col 时读取 a.b 形式的嵌套字段（可用反引号分别括起各段）。

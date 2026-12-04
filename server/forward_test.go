@@ -128,6 +128,8 @@ func fakeMySQLReply(c *conn, q string) error {
 		})
 	case "INSERT":
 		return c.writeOK(3)
+	case "BEGIN", "COMMIT", "ROLLBACK", "START":
+		return c.writeOK(0)
 	}
 	return c.writeErr(newErr(1064, "42000", "fake syntax error near '%s'", q))
 }
@@ -223,6 +225,31 @@ func TestIsGatewayStmt(t *testing.T) {
 	}
 }
 
+func TestTxStmtKind(t *testing.T) {
+	tests := []struct {
+		sql  string
+		want string
+	}{
+		{"BEGIN", "begin"},
+		{"begin work", "begin"},
+		{"START TRANSACTION", "begin"},
+		{"START TRANSACTION READ ONLY", "begin"},
+		{"COMMIT", "commit"},
+		{"ROLLBACK", "rollback"},
+		{"SELECT 1", ""},
+		{"UPDATE t SET a=1", ""},
+	}
+	for _, tt := range tests {
+		toks, err := tokenize(tt.sql)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := txStmtKind(toks); got != tt.want {
+			t.Errorf("txStmtKind(%q) = %q, want %q", tt.sql, got, tt.want)
+		}
+	}
+}
+
 func TestCheckSQL(t *testing.T) {
 	tests := []struct {
 		sql      string
@@ -239,6 +266,12 @@ func TestCheckSQL(t *testing.T) {
 		{"WITH x AS (SELECT 1) SELECT * FROM x", permWrite, true, 0},
 		{"CREATE TABLE t (a INT, b VARCHAR(10))", permAdmin, false, 0},
 		{"DROP TABLE t", permAdmin, false, 0},
+		{"BEGIN", permWrite, false, 0},
+		{"BEGIN WORK", permWrite, false, 0},
+		{"START TRANSACTION", permWrite, false, 0},
+		{"START TRANSACTION READ ONLY", permWrite, false, 0},
+		{"COMMIT", permWrite, false, 0},
+		{"ROLLBACK", permWrite, false, 0},
 		{"`SELECT` 1", perm{}, false, 1064},
 		{"GET k", perm{}, false, 1064},
 		{"SET k v", perm{}, false, 1064},
@@ -1172,5 +1205,69 @@ func TestStatementFlow(t *testing.T) {
 				t.Fatalf("%q: kind=%v code=%d, want kind=%v code=%d", tt.sql, got.kind, got.code, tt.wantKind, tt.wantCode)
 			}
 		})
+	}
+}
+
+// TestMySQLTransaction mysql 显式事务：钉住后端连接，状态带 IN_TRANS；rw 仍拒绝事务语句。
+func TestMySQLTransaction(t *testing.T) {
+	c, buf := newTestConn(t)
+	mysqlPort := itoa(startFakeMySQL(t))
+	pgPort := itoa(startFakePostgres(t))
+	if got := run(t, c, buf, "CREATE DATABASE txm WITH (type='mysql', host='127.0.0.1', port="+mysqlPort+", user='u', password='p', database='shop')"); got.kind != 0 {
+		t.Fatalf("create mysql: %+v", got)
+	}
+	if got := run(t, c, buf, "CREATE DATABASE txr WITH (type='rw', host='127.0.0.1', port="+pgPort+", user='u', password='p', database='dev')"); got.kind != 0 {
+		t.Fatalf("create rw: %+v", got)
+	}
+	if got := run(t, c, buf, "USE txm"); got.kind != 0 {
+		t.Fatalf("use: %+v", got)
+	}
+
+	if got := run(t, c, buf, "BEGIN"); got.kind != 0 {
+		t.Fatalf("begin: %+v", got)
+	}
+	if !c.inTrans || c.sqlConn == nil || c.sqlConnDB != "txm" {
+		t.Fatalf("after begin: inTrans=%v conn=%v db=%q", c.inTrans, c.sqlConn != nil, c.sqlConnDB)
+	}
+	if got := run(t, c, buf, "INSERT INTO t VALUES (1)"); got.kind != 0 {
+		t.Fatalf("insert in tx: %+v", got)
+	}
+	if !c.inTrans || c.sqlConn == nil {
+		t.Fatal("pin lost after insert")
+	}
+	if got := run(t, c, buf, "USE txm"); got.kind != 0xff || got.code != 1105 {
+		t.Fatalf("use same db in tx: %+v, want 1105", got)
+	}
+	if got := run(t, c, buf, "USE txr"); got.kind != 0xff || got.code != 1105 {
+		t.Fatalf("use other db in tx: %+v, want 1105", got)
+	}
+	if got := run(t, c, buf, "USE txm SELECT id FROM t LIMIT 1"); got.kind != 0xff || got.code != 1105 {
+		t.Fatalf("forwardOnce same db in tx: %+v, want 1105", got)
+	}
+	if got := run(t, c, buf, "USE txr SELECT 1 LIMIT 1"); got.kind != 0xff || got.code != 1105 {
+		t.Fatalf("forwardOnce other db in tx: %+v, want 1105", got)
+	}
+	if got := run(t, c, buf, "COMMIT"); got.kind != 0 {
+		t.Fatalf("commit: %+v", got)
+	}
+	if c.inTrans || c.sqlConn != nil {
+		t.Fatalf("after commit: inTrans=%v conn=%v", c.inTrans, c.sqlConn != nil)
+	}
+
+	if got := run(t, c, buf, "START TRANSACTION"); got.kind != 0 {
+		t.Fatalf("start transaction: %+v", got)
+	}
+	if got := run(t, c, buf, "ROLLBACK"); got.kind != 0 {
+		t.Fatalf("rollback: %+v", got)
+	}
+	if c.inTrans || c.sqlConn != nil {
+		t.Fatalf("after rollback: inTrans=%v conn=%v", c.inTrans, c.sqlConn != nil)
+	}
+
+	if got := run(t, c, buf, "USE txr"); got.kind != 0 {
+		t.Fatalf("use rw: %+v", got)
+	}
+	if got := run(t, c, buf, "BEGIN"); got.kind != 0xff || got.code != 1064 {
+		t.Fatalf("rw begin: %+v, want 1064", got)
 	}
 }

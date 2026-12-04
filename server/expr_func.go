@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/big"
 	"math/rand/v2"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -35,7 +36,7 @@ var exprFuncs = map[string]fnArity{
 	// 时间
 	"NOW": {0, 1}, "CURRENT_TIMESTAMP": {0, 1}, "LOCALTIME": {0, 1}, "LOCALTIMESTAMP": {0, 1},
 	"CURDATE": {0, 0}, "CURRENT_DATE": {0, 0}, "CURTIME": {0, 1}, "CURRENT_TIME": {0, 1},
-	"UNIX_TIMESTAMP": {0, 1},
+	"UNIX_TIMESTAMP": {0, 1}, "DATE_FORMAT": {2, 2},
 	// JSON，见 expr_json.go
 	"JSON_EXTRACT": {2, -1}, "JSON_UNQUOTE": {1, 1}, "JSON_VALUE": {2, 2}, "JSON_VALID": {1, 1}, "JSON_TYPE": {1, 1},
 	"JSON_LENGTH": {1, 2}, "JSON_KEYS": {1, 2}, "JSON_CONTAINS": {2, 3}, "JSON_CONTAINS_PATH": {3, -1},
@@ -298,6 +299,12 @@ func (c *conn) evalFunc(ctx context.Context, name string, a []sqlVal) (sqlVal, e
 			return intVal(time.Now().Unix()), nil
 		}
 		return intVal(parseUnix(sv(a[0]))), nil
+	case "DATE_FORMAT":
+		t, ok := parseCastTime(sv(a[0]))
+		if !ok {
+			return nullVal(), nil
+		}
+		return fitStr(name, dateFormat(t, sv(a[1])))
 	}
 	return nullVal(), newErr(1305, "42000", "FUNCTION %s does not exist", name)
 }
@@ -533,10 +540,86 @@ func fspArg(name string, a []sqlVal) (int, error) {
 
 // parseUnix 解析 'YYYY-MM-DD [hh:mm:ss]'（服务器本地时区），无法解析时返回 0，与 MySQL 一致。
 func parseUnix(s string) int64 {
-	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02"} {
-		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
-			return t.Unix()
-		}
+	if t, ok := parseCastTime(s); ok {
+		return t.Unix()
 	}
 	return 0
+}
+
+// dateFormat 按 MySQL DATE_FORMAT 的格式串输出时间（常用说明符）。
+func dateFormat(t time.Time, format string) string {
+	var b strings.Builder
+	b.Grow(len(format) + 8)
+	for i := 0; i < len(format); i++ {
+		if format[i] != '%' || i+1 >= len(format) {
+			b.WriteByte(format[i])
+			continue
+		}
+		i++
+		switch format[i] {
+		case '%':
+			b.WriteByte('%')
+		case 'Y':
+			b.WriteString(t.Format("2006"))
+		case 'y':
+			b.WriteString(t.Format("06"))
+		case 'm':
+			b.WriteString(t.Format("01"))
+		case 'c':
+			b.WriteString(strconv.Itoa(int(t.Month())))
+		case 'd':
+			b.WriteString(t.Format("02"))
+		case 'e':
+			b.WriteString(strconv.Itoa(t.Day()))
+		case 'H':
+			b.WriteString(t.Format("15"))
+		case 'k':
+			b.WriteString(strconv.Itoa(t.Hour()))
+		case 'h', 'I':
+			h := t.Hour() % 12
+			if h == 0 {
+				h = 12
+			}
+			b.WriteString(fmt.Sprintf("%02d", h))
+		case 'l':
+			h := t.Hour() % 12
+			if h == 0 {
+				h = 12
+			}
+			b.WriteString(strconv.Itoa(h))
+		case 'i':
+			b.WriteString(t.Format("04"))
+		case 's', 'S':
+			b.WriteString(t.Format("05"))
+		case 'f':
+			b.WriteString(fmt.Sprintf("%06d", t.Nanosecond()/1000))
+		case 'p':
+			if t.Hour() < 12 {
+				b.WriteString("AM")
+			} else {
+				b.WriteString("PM")
+			}
+		case 'T':
+			b.WriteString(t.Format("15:04:05"))
+		case 'r':
+			b.WriteString(dateFormat(t, "%h:%i:%s %p"))
+		case 'W':
+			b.WriteString(t.Weekday().String())
+		case 'a':
+			b.WriteString(t.Weekday().String()[:3])
+		case 'M':
+			b.WriteString(t.Month().String())
+		case 'b':
+			b.WriteString(t.Month().String()[:3])
+		case 'w':
+			b.WriteString(strconv.Itoa(int(t.Weekday()))) // Sunday=0
+		case 'j':
+			b.WriteString(fmt.Sprintf("%03d", t.YearDay()))
+		default:
+			// 未实现的说明符按字面输出（含 %）
+			b.WriteByte('%')
+			b.WriteByte(format[i])
+		}
+	}
+	return b.String()
 }

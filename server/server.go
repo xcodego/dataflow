@@ -27,6 +27,7 @@ const (
 	writeTimeout     = 30 * time.Second
 	maxPacketSize    = 64 << 20
 
+	statusInTrans    = 0x0001
 	statusAutocommit = 0x0002
 	charsetUTF8MB4   = 45
 	charsetBinary    = 63
@@ -168,6 +169,14 @@ type conn struct {
 	userHost string // 命中的 users.host
 	db       string
 	vars     map[string]string // 会话级变量覆盖
+	// mysql 事务：BEGIN 后钉住一条后端连接，直到 COMMIT/ROLLBACK 或断开。
+	sqlConn   *sql.Conn
+	sqlConnDB string // 钉住连接所属的网关库名（小写）
+	inTrans   bool
+	// 预处理（会话内模拟）：COM_STMT_* 绑参插值后再走文本转发。
+	stmts        map[uint32]*prepStmt
+	nextStmtID   uint32
+	binaryResult bool // COM_STMT_EXECUTE 期间结果集改写二进制行
 }
 
 func serve(ctx context.Context, nc net.Conn) {
@@ -190,6 +199,8 @@ func serve(ctx context.Context, nc net.Conn) {
 		host: host,
 		vars: map[string]string{},
 	}
+	defer c.abortSQLConn()
+	defer c.clearStmts()
 	defer func() {
 		if r := recover(); r != nil {
 			app.Logger.Error("connection panic", zap.Any("panic", r), zap.String("host", c.host))
@@ -301,6 +312,14 @@ func (c *conn) writePacket(p []byte) error {
 	}
 }
 
+// serverStatus 返回当前会话的 MySQL 状态标志。显式事务中只报 IN_TRANS，否则报 AUTOCOMMIT。
+func (c *conn) serverStatus() uint16 {
+	if c.inTrans {
+		return statusInTrans
+	}
+	return statusAutocommit
+}
+
 func (c *conn) writeOK(affected uint64) error {
 	return c.writeOKResult(affected, 0)
 }
@@ -310,14 +329,14 @@ func (c *conn) writeOKResult(affected, lastInsertID uint64) error {
 	p := []byte{0x00}
 	p = appendLenenc(p, affected)
 	p = appendLenenc(p, lastInsertID)
-	p = binary.LittleEndian.AppendUint16(p, statusAutocommit)
+	p = binary.LittleEndian.AppendUint16(p, c.serverStatus())
 	p = append(p, 0, 0)
 	return c.writePacket(p)
 }
 
 func (c *conn) writeEOF() error {
 	p := []byte{0xfe, 0, 0}
-	p = binary.LittleEndian.AppendUint16(p, statusAutocommit)
+	p = binary.LittleEndian.AppendUint16(p, c.serverStatus())
 	return c.writePacket(p)
 }
 
@@ -356,6 +375,9 @@ func (c *conn) writeResultSet(cols []string, rows [][]sql.NullString) error {
 }
 
 func (c *conn) writeResultCols(cols []resultCol, rows [][]sql.NullString) error {
+	if c.binaryResult {
+		return c.writeBinaryResultCols(cols, rows)
+	}
 	if len(cols) == 0 {
 		return c.writeOK(0)
 	}

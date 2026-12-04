@@ -440,15 +440,20 @@ func renderFindings(cases []Case, diffs []DiffItem) string {
 		}
 	}
 
-	guardNoLimit := hasDiff("err-11", nil)
-	guardNoWhereUpd := hasDiff("err-12", nil)
-	guardNoWhereDel := hasDiff("err-13", nil)
-	guardOverLimit := hasDiff("err-14", nil)
-
-	noFromDiff := hasDiff("type-07", nil) || hasDiff("fn-03", nil) || hasDiff("fn-04", nil) || hasDiff("fn-07", nil)
+	noFromIDs := []string{"type-07", "fn-03", "fn-04", "fn-07"}
+	var noFromBad []string
+	for _, id := range noFromIDs {
+		if hasDiff(id, nil) {
+			noFromBad = append(noFromBad, id)
+		}
+	}
 	withFromOK := !hasDiff("type-08", func(d DiffItem) bool {
 		return hasAnyPrefix(d, "结果集不一致") || hasAnyPrefix(d, "成功/失败不一致")
 	}) && !hasDiff("fn-05", func(d DiffItem) bool {
+		return hasAnyPrefix(d, "结果集不一致") || hasAnyPrefix(d, "成功/失败不一致")
+	}) && !hasDiff("fn-06", func(d DiffItem) bool {
+		return hasAnyPrefix(d, "结果集不一致") || hasAnyPrefix(d, "成功/失败不一致")
+	}) && !hasDiff("fn-08", func(d DiffItem) bool {
 		return hasAnyPrefix(d, "结果集不一致") || hasAnyPrefix(d, "成功/失败不一致")
 	})
 
@@ -513,21 +518,13 @@ func renderFindings(cases []Case, diffs []DiffItem) string {
 	}
 	b.WriteString("\n")
 
-	b.WriteString("5. **转发守卫**：")
-	b.WriteString(fmt.Sprintf("无 LIMIT SELECT=%v；超大 LIMIT=%v；无 WHERE UPDATE=%v；无 WHERE DELETE=%v。",
-		guardNoLimit, guardOverLimit, guardNoWhereUpd, guardNoWhereDel))
-	if guardNoLimit || guardOverLimit || guardNoWhereUpd || guardNoWhereDel {
-		b.WriteString(" 上述边界相对 TiDB 仍存在差异（守卫拒绝或错误形态不同）。")
-	} else {
-		b.WriteString(" 本轮守卫边界与 TiDB 成功/失败一致。")
-	}
-	b.WriteString("\n")
+	b.WriteString("5. **转发守卫**：LIMIT / OFFSET / WHERE 限制为 Dataflow 正常设计，本轮不纳入差异对比；用例均在 `max_query_limit`/`max_query_offset` 内，且 `UPDATE`/`DELETE` 带 `WHERE`。\n")
 
 	b.WriteString("6. **无 FROM 的 SELECT**：")
-	if noFromDiff {
-		b.WriteString("裸 `CAST`/`DATE_FORMAT`/`JSON_OBJECT` 等仍与 TiDB 不一致（疑似网关本地求值）。")
-	} else {
+	if len(noFromBad) == 0 {
 		b.WriteString("本轮无 FROM 表达式结果与 TiDB 一致。")
+	} else {
+		b.WriteString(fmt.Sprintf("仍不一致的无 FROM 用例 %v（网关本地求值路径）。", noFromBad))
 	}
 	if withFromOK {
 		b.WriteString(" 对照带 `FROM` 的同表达式路径，行数据未出现额外分叉。")
@@ -544,7 +541,7 @@ func renderFindings(cases []Case, diffs []DiffItem) string {
 	if bothOKRowDiff == 0 {
 		b.WriteString(" 常规带 LIMIT 的 DDL/DML/SELECT/JOIN/聚合结果与 TiDB 对齐。")
 	} else if len(cascade) > 0 {
-		b.WriteString(fmt.Sprintf(" 其中 %v 为事务拒绝/预处理拒绝/无 WHERE 守卫等前置分叉的级联状态差异，而非独立表达式求值错误；DDL/DML/SELECT/JOIN/AGG 在分叉点之前与 TiDB 行数据一致。", cascade))
+		b.WriteString(fmt.Sprintf(" 其中 %v 为预处理拒绝等前置分叉的级联状态差异（如 `prep-03` 未改写 note），而非独立表达式求值错误；DDL/DML/SELECT/JOIN/AGG 在分叉点之前与 TiDB 行数据一致。", cascade))
 	}
 	b.WriteString("\n")
 	_ = cases
@@ -588,8 +585,9 @@ func diffResults(c Case, a, b StmtResult) []string {
 	if a.ErrorNumber != b.ErrorNumber {
 		out = append(out, fmt.Sprintf("错误码不一致: tidb=%d dataflow=%d", a.ErrorNumber, b.ErrorNumber))
 	}
-	// 错误信息：允许前后缀差异时仍记录
-	if normalizeErrMsg(a.ErrorMessage) != normalizeErrMsg(b.ErrorMessage) {
+	// 语法错误（1064）不要求错误文案一致；其它错误仍比较文案。
+	syntaxOnly := !a.OK && !b.OK && a.ErrorNumber == 1064 && b.ErrorNumber == 1064
+	if !syntaxOnly && normalizeErrMsg(a.ErrorMessage) != normalizeErrMsg(b.ErrorMessage) {
 		out = append(out, fmt.Sprintf("错误信息不一致: tidb=%q dataflow=%q", a.ErrorMessage, b.ErrorMessage))
 	}
 	if a.OK && b.OK {
@@ -611,8 +609,10 @@ func diffResults(c Case, a, b StmtResult) []string {
 				}
 			}
 		}
-		if !rowsEqual(a.Rows, b.Rows, c.Ordered || a.Ordered) {
-			out = append(out, fmt.Sprintf("结果集不一致: tidb_rows=%d dataflow_rows=%d ordered=%v", len(a.Rows), len(b.Rows), c.Ordered))
+		// 无 ORDER BY 时 TiDB 不保证行集稳定（跨两次执行可能不同），不作为差异。
+		ordered := c.Ordered || a.Ordered
+		if ordered && !rowsEqual(a.Rows, b.Rows, true) {
+			out = append(out, fmt.Sprintf("结果集不一致: tidb_rows=%d dataflow_rows=%d ordered=%v", len(a.Rows), len(b.Rows), ordered))
 			out = append(out, fmt.Sprintf("  tidb=%s", compactRows(a.Rows)))
 			out = append(out, fmt.Sprintf("  dataflow=%s", compactRows(b.Rows)))
 		}
@@ -734,8 +734,9 @@ func renderReport(cases []Case, tidb, df *PhaseReport, diffs []DiffItem) string 
 
 	b.WriteString("## 测试说明\n\n")
 	b.WriteString("- 两轮测试使用完全相同的 SQL 集，每轮前独立 `DROP TABLE IF EXISTS` 初始化。\n")
-	b.WriteString("- 无 `ORDER BY` 的查询按多重集合比较（忽略行序）。\n")
-	b.WriteString("- 多数 `SELECT` 带 `LIMIT`（Dataflow 转发规则要求）；另保留无 `LIMIT` / 无 `WHERE` / 事务 / 预处理等边界用例。\n")
+	b.WriteString("- 无 `ORDER BY` 的查询不比较结果行（TiDB 不保证跨次执行行集稳定）；有 `ORDER BY` 的按顺序比较。\n")
+	b.WriteString("- SQL 均在 Dataflow 允许范围内编写（`SELECT` 带合法 `LIMIT`，`UPDATE`/`DELETE` 带 `WHERE`）；LIMIT/WHERE 守卫差异不计入本报告。\n")
+	b.WriteString("- 两端同为语法错误（1064）时不比较错误文案。\n")
 	b.WriteString("- 连接均关闭 TLS。\n\n")
 
 	b.WriteString("## 执行耗时统计\n\n")

@@ -87,6 +87,20 @@ func TestSelectExpr(t *testing.T) {
 			[][]string{{"y", "d", "NULL", "3", "1"}}},
 		{"time", "SELECT LENGTH(CURDATE()), LENGTH(NOW()), LENGTH(NOW(3)), LENGTH(CURRENT_TIME), UNIX_TIMESTAMP() > 0", 'r', 0, nil,
 			[][]string{{"10", "19", "23", "8", "1"}}},
+		{"date_format", "SELECT DATE_FORMAT('2024-05-06 07:08:09', '%Y-%m-%d') AS d, CONCAT('a', '-', 'b') AS c LIMIT 1", 'r', 0,
+			[]string{"d", "c"}, [][]string{{"2024-05-06", "a-b"}}},
+		{"date_format time", "SELECT DATE_FORMAT('2024-05-06 07:08:09', '%H:%i:%s'), DATE_FORMAT('bad', '%Y')", 'r', 0, nil,
+			[][]string{{"07:08:09", "NULL"}}},
+
+		// CAST
+		{"cast datetime decimal char", "SELECT CAST('2024-12-31 23:59:59' AS DATETIME) AS dt, CAST(123.456 AS DECIMAL(10,3)) AS d, CAST(NULL AS CHAR) AS n LIMIT 1", 'r', 0,
+			[]string{"dt", "d", "n"}, [][]string{{"2024-12-31 23:59:59", "123.456", "NULL"}}},
+		{"cast signed decimal", "SELECT CAST(1 AS SIGNED) AS i, CAST(1.5 AS DECIMAL(4,1)) AS d LIMIT 1", 'r', 0,
+			[]string{"i", "d"}, [][]string{{"1", "1.5"}}},
+		{"cast json as char", "SELECT CAST(JSON_OBJECT('a', 1, 'b', 'x') AS CHAR) AS j LIMIT 1", 'r', 0,
+			[]string{"j"}, [][]string{{`{"a": 1, "b": "x"}`}}},
+		{"cast date", "SELECT CAST('2024-12-31' AS DATE)", 'r', 0, nil, [][]string{{"2024-12-31"}}},
+		{"cast bad datetime", "SELECT CAST('not-a-date' AS DATETIME)", 'r', 0, nil, [][]string{{"NULL"}}},
 
 		// 列名与别名
 		{"alias", "SELECT 1 + 1 two, 2 * 3 AS six", 'r', 0, []string{"two", "six"}, [][]string{{"2", "6"}}},

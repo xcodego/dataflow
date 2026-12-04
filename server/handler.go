@@ -25,17 +25,30 @@ func (c *conn) dispatch(ctx context.Context, cmd byte, body []byte) error {
 	case comPing:
 		return c.writeOK(0)
 	case comInitDB:
+		if err := c.ensureNoTxUSE(); err != nil {
+			return err
+		}
 		c.db = string(body)
 		return c.writeOK(0)
 	case comResetConn:
+		c.abortSQLConn()
 		clear(c.vars)
+		c.clearStmts()
 		return c.writeOK(0)
 	case comQuery:
 		return c.query(ctx, string(body))
 	case comFieldList:
 		return c.writeEOF()
 	case comStmtPrepare:
-		return newErr(1295, "HY000", "prepared statements are not supported")
+		return c.stmtPrepare(ctx, string(body))
+	case comStmtExecute:
+		return c.stmtExecute(ctx, body)
+	case comStmtClose:
+		return c.stmtClose(body)
+	case comStmtReset:
+		return c.stmtReset(body)
+	case comStmtSendLongData:
+		return c.stmtSendLongData(body)
 	}
 	return newErr(1047, "08S01", "Unknown command")
 }
@@ -151,6 +164,9 @@ func (c *conn) gatewayQuery(ctx context.Context, text string, toks []token, span
 		t := p.next()
 		if (t.kind != 'w' && t.kind != 'i') || !p.done() {
 			return syntaxErr(t.text)
+		}
+		if err := c.ensureNoTxUSE(); err != nil {
+			return err
 		}
 		c.db = t.text
 		return c.writeOK(0)

@@ -26,7 +26,11 @@ const forwardTimeout = 30 * time.Second
 // 固定转发给该库，不改变会话的当前库。网关不处理指定了库的语句，库的 CREATE / DROP / SHOW CREATE 属于网关，
 // 与 USE name 连用是非法语句。不解析、不改写表名中的库名限定，语句文本原样发出。
 // ident 是 name 的原文（裸标识符或反引号标识符），text 是其后的语句原文（可以带注释）。
+// 事务进行中禁止 USE name <语句>：一次性转发不走钉住的事务连接，也不能改会话库。
 func (c *conn) forwardOnce(ctx context.Context, ident, text string) error {
+	if c.inTrans {
+		return newErr(1105, "HY000", "USE database statement is not allowed while a transaction is active")
+	}
 	name := ident
 	if strings.HasPrefix(ident, "`") {
 		name = strings.ReplaceAll(ident[1:len(ident)-1], "``", "`")
@@ -133,7 +137,8 @@ type sqlStmt struct {
 	query bool // 返回结果集；否则返回影响的行数
 }
 
-// sqlStmts 以首个关键字区分语句类型。事务与会话状态相关的语句不转发：连接池中的连接会被多个请求复用。
+// sqlStmts 以首个关键字区分语句类型。mysql 支持显式事务（BEGIN/COMMIT 等），靠会话钉住后端连接；
+// rw 仍拒绝事务语句。SAVEPOINT / XA / SET autocommit=0 隐式事务未实现。
 var sqlStmts = map[string]sqlStmt{
 	"SELECT":   {permRead, true},
 	"SHOW":     {permRead, true},
@@ -149,15 +154,131 @@ var sqlStmts = map[string]sqlStmt{
 	"ALTER":    {permAdmin, false},
 	"DROP":     {permAdmin, false},
 	"TRUNCATE": {permAdmin, false},
+	"BEGIN":    {permWrite, false},
+	"COMMIT":   {permWrite, false},
+	"ROLLBACK": {permWrite, false},
+	"START":    {permWrite, false}, // START TRANSACTION
+}
+
+// txStmtKind 识别事务控制语句：begin / commit / rollback；其它返回空串。
+func txStmtKind(toks []token) string {
+	if len(toks) == 0 || toks[0].kind != 'w' {
+		return ""
+	}
+	switch strings.ToUpper(toks[0].text) {
+	case "BEGIN":
+		return "begin"
+	case "COMMIT":
+		return "commit"
+	case "ROLLBACK":
+		return "rollback"
+	case "START":
+		// START TRANSACTION ...；其余 START 形式交给远端报错
+		return "begin"
+	}
+	return ""
+}
+
+// ensureNoTxUSE 在事务进行中禁止 USE / COM_INIT_DB（含切到当前库）。
+func (c *conn) ensureNoTxUSE() error {
+	if !c.inTrans {
+		return nil
+	}
+	return newErr(1105, "HY000", "Cannot change database while a transaction is active on '%s'", c.sqlConnDB)
+}
+
+// ensureTxDB 在事务进行中只允许访问钉住连接所属的网关库。
+func (c *conn) ensureTxDB(name string) error {
+	if c.sqlConn == nil || strings.EqualFold(c.sqlConnDB, name) {
+		return nil
+	}
+	return newErr(1105, "HY000", "transaction is active on database '%s'", c.sqlConnDB)
+}
+
+// closeSQLConn 归还钉住的后端连接，不发送 ROLLBACK（调用方已结束事务或连接已在自动提交状态）。
+func (c *conn) closeSQLConn() {
+	if c.sqlConn == nil {
+		return
+	}
+	_ = c.sqlConn.Close()
+	c.sqlConn = nil
+	c.sqlConnDB = ""
+	c.inTrans = false
+}
+
+// abortSQLConn 在断开、重置连接时回滚并归还钉住的后端连接。
+func (c *conn) abortSQLConn() {
+	if c.sqlConn == nil {
+		return
+	}
+	if c.inTrans {
+		ctx, cancel := context.WithTimeout(context.Background(), forwardTimeout)
+		_, _ = c.sqlConn.ExecContext(ctx, "ROLLBACK")
+		cancel()
+	}
+	c.closeSQLConn()
+}
+
+// beginSQL 在 mysql 上开启显式事务：从连接池取出一条连接并钉在会话上。
+func (c *conn) beginSQL(ctx context.Context, db *app.Database, text string) error {
+	if err := c.ensureTxDB(db.Name); err != nil {
+		return err
+	}
+	qctx, cancel := context.WithTimeout(ctx, forwardTimeout)
+	defer cancel()
+	acquired := false
+	if c.sqlConn == nil {
+		sc, err := db.SQL.Conn(qctx)
+		if err != nil {
+			return forwardErr(err)
+		}
+		c.sqlConn = sc
+		c.sqlConnDB = db.Name
+		acquired = true
+	}
+	if _, err := c.sqlConn.ExecContext(qctx, text); err != nil {
+		if acquired {
+			c.closeSQLConn()
+		}
+		return forwardErr(err)
+	}
+	c.inTrans = true
+	return c.writeOK(0)
+}
+
+// endSQL 提交或回滚 mysql 事务并归还钉住的连接。
+func (c *conn) endSQL(ctx context.Context, db *app.Database, text string) error {
+	qctx, cancel := context.WithTimeout(ctx, forwardTimeout)
+	defer cancel()
+	if c.sqlConn == nil {
+		if _, err := db.SQL.ExecContext(qctx, text); err != nil {
+			return forwardErr(err)
+		}
+		return c.writeOK(0)
+	}
+	if err := c.ensureTxDB(db.Name); err != nil {
+		return err
+	}
+	if _, err := c.sqlConn.ExecContext(qctx, text); err != nil {
+		return forwardErr(err)
+	}
+	c.inTrans = false
+	c.closeSQLConn()
+	return c.writeOK(0)
 }
 
 // forwardSQL 检查后把语句转发给 mysql / rw 类型的外部库。
 // 语法只做本地预检（单条语句、语句类型、括号配对），其余由远端服务端判断。
 // mysql 错误码与 SQLSTATE 原样返回；rw（PostgreSQL）用远端 SQLSTATE，错误号统一为 1105。
+// mysql 显式事务期间语句走会话钉住的 *sql.Conn；rw 不支持事务语句。
 func (c *conn) forwardSQL(ctx context.Context, db *app.Database, text string, toks []token) error {
 	stmt, err := checkSQL(toks)
 	if err != nil {
 		return err
+	}
+	txKind := txStmtKind(toks)
+	if txKind != "" && db.Type != "mysql" {
+		return syntaxErr(toks[0].text)
 	}
 	if err := c.require(ctx, stmt.need); err != nil {
 		return err
@@ -171,11 +292,36 @@ func (c *conn) forwardSQL(ctx context.Context, db *app.Database, text string, to
 	if err != nil {
 		return err
 	}
+	if db.Type == "mysql" {
+		switch txKind {
+		case "begin":
+			return c.beginSQL(ctx, db, text)
+		case "commit", "rollback":
+			return c.endSQL(ctx, db, text)
+		}
+	}
+	if err := c.ensureTxDB(db.Name); err != nil {
+		return err
+	}
+
 	qctx, cancel := context.WithTimeout(ctx, forwardTimeout)
 	defer cancel()
 
+	exec := func(q string) (sql.Result, error) {
+		if c.sqlConn != nil {
+			return c.sqlConn.ExecContext(qctx, q)
+		}
+		return db.SQL.ExecContext(qctx, q)
+	}
+	query := func(q string) (*sql.Rows, error) {
+		if c.sqlConn != nil {
+			return c.sqlConn.QueryContext(qctx, q)
+		}
+		return db.SQL.QueryContext(qctx, q)
+	}
+
 	if !stmt.query {
-		res, err := db.SQL.ExecContext(qctx, text)
+		res, err := exec(text)
 		if err != nil {
 			return forwardErr(err)
 		}
@@ -185,10 +331,18 @@ func (c *conn) forwardSQL(ctx context.Context, db *app.Database, text string, to
 		}
 		// MySQL/TiDB 自增写入会带回 last_insert_id；rw/postgres 驱动不支持时保持 0
 		id, _ := res.LastInsertId()
+		// DDL 在 MySQL 上会隐式提交，释放钉住的连接以免池泄漏并纠正 IN_TRANS
+		if c.inTrans {
+			switch strings.ToUpper(toks[0].text) {
+			case "CREATE", "ALTER", "DROP", "TRUNCATE":
+				c.inTrans = false
+				c.closeSQLConn()
+			}
+		}
 		return c.writeOKResult(uint64(n), uint64(id))
 	}
 
-	rows, err := db.SQL.QueryContext(qctx, text)
+	rows, err := query(text)
 	if err != nil {
 		return forwardErr(err)
 	}

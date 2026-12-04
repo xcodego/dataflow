@@ -183,11 +183,12 @@ SET NAMES charset [COLLATE collation];
   | 数学 | `ABS`、`CEIL` / `CEILING`、`FLOOR`、`ROUND(x[, d])`、`TRUNCATE(x, d)`、`MOD`、`POW` / `POWER`、`SQRT`、`EXP`、`LN`、`LOG([b, ]x)`、`LOG2`、`LOG10`、`SIGN`、`PI()`、`RAND([seed])`、`SIN`、`COS`、`TAN`、`ASIN`、`ACOS`、`ATAN(x[, y])`、`DEGREES`、`RADIANS`、`GREATEST`、`LEAST` |
   | 字符串 | `CONCAT`、`CONCAT_WS`、`LENGTH`（字节数）、`CHAR_LENGTH` / `CHARACTER_LENGTH`（字符数）、`UPPER` / `UCASE`、`LOWER` / `LCASE`、`SUBSTRING` / `SUBSTR` / `MID(s, pos[, len])`、`LEFT`、`RIGHT`、`TRIM`、`LTRIM`、`RTRIM`（只去空格）、`REPLACE`、`REPEAT`、`REVERSE`、`LPAD`、`RPAD`、`INSTR(s, sub)`、`LOCATE(sub, s[, pos])` |
   | 控制流 | `IF`、`IFNULL`、`NULLIF`、`COALESCE`、`ISNULL` |
-  | 时间 | `NOW([fsp])` / `CURRENT_TIMESTAMP` / `LOCALTIME` / `LOCALTIMESTAMP`、`CURDATE` / `CURRENT_DATE`、`CURTIME([fsp])` / `CURRENT_TIME`、`UNIX_TIMESTAMP([str])`（使用服务器本地时区） |
+  | 类型转换 | `CAST(expr AS type)`：`SIGNED`/`UNSIGNED`[`INTEGER`]、`DECIMAL[(M[,D])]`、`CHAR[(N)]`、`BINARY[(N)]`、`DATE`、`DATETIME[(fsp)]`、`TIME[(fsp)]`、`DOUBLE`/`REAL`、`FLOAT`、`JSON`；非法日期时间返回 NULL |
+  | 时间 | `NOW([fsp])` / `CURRENT_TIMESTAMP` / `LOCALTIME` / `LOCALTIMESTAMP`、`CURDATE` / `CURRENT_DATE`、`CURTIME([fsp])` / `CURRENT_TIME`、`UNIX_TIMESTAMP([str])`、`DATE_FORMAT(date, format)`（使用服务器本地时区；非法日期返回 NULL；常用说明符 `%Y` `%m` `%d` `%H` `%i` `%s` `%T` `%p` 等） |
   | JSON | `JSON_EXTRACT(doc, path[, path]...)`（等价于 `doc->'path'`）、`doc->>'path'` / `JSON_UNQUOTE`、`JSON_VALUE(doc, path)`、`JSON_VALID`、`JSON_TYPE`、`JSON_LENGTH(doc[, path])`、`JSON_KEYS(doc[, path])`、`JSON_CONTAINS(doc, cand[, path])`、`JSON_CONTAINS_PATH(doc, 'one'\|'all', path, ...)`、`JSON_ARRAY`、`JSON_OBJECT`、`JSON_QUOTE`。结果为 JSON 文本，格式与 MySQL 一致（`", "`、`": "` 分隔，键按长度再按字节排序）；JSON 值与字符串、数字比较时先取出标量。路径支持 `$`、`.key`、`."key"`、`[n]`、`.*`、`[*]`，不支持 `**` 与 `last` |
   | 会话 | `VERSION()`、`DATABASE()` / `SCHEMA()`、`USER()`、`SESSION_USER()`、`SYSTEM_USER()`、`CURRENT_USER()`、`CONNECTION_ID()` |
 
-- **限制**：不支持列引用（`SELECT a` 返回 1054）、子查询、聚合函数（如 `COUNT(*)`）、`CAST`、`INTERVAL`、`||` 与 `&&` 运算符、`RAND(seed)` 的序列与 MySQL 不同。所有函数都是即时求值，`AND`、`OR`、`IF`、`CASE` 的各分支都会计算，因此分支中的溢出也会报错。字符串函数的结果上限为 1 MiB，超出返回 1105。
+- **限制**：不支持列引用（`SELECT a` 返回 1054）、子查询、聚合函数（如 `COUNT(*)`）、`INTERVAL`、`||` 与 `&&` 运算符、`RAND(seed)` 的序列与 MySQL 不同。所有函数都是即时求值，`AND`、`OR`、`IF`、`CASE` 的各分支都会计算，因此分支中的溢出也会报错。字符串函数的结果上限为 1 MiB，超出返回 1105。
 ### 转发
 
 语句分两类：网关自己处理的语句（上文列出的）和需要转发的语句，处理流程如下：
@@ -211,12 +212,13 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
 
 没有 `USE name` 前缀的 SQL 语句，表名可以带库名限定（如 `` SELECT * FROM `db`.`t` ``），但库名限定不能选库：它只能是会话的当前库本身（不区分大小写），否则按跨库语句返回 1105，没有选库时仍返回 1046。库名只在表名位置识别（`FROM`、`JOIN`、`UPDATE`、`INTO`、`TABLE`，以及 `FROM` 子句中逗号之后），列引用如 `t.id` 不算。mysql / rw 类型转发前，库名限定会改写为该库的真实库名（`database` 选项）：mysql 用反引号（如 `` `shop_real`.`t` ``），rw 用双引号（如 `"dev".t`），因此网关库名与外部库名可以不同；`database` 为空时不改写。
 
-- **mysql / rw**：语句发给外部库执行，结果集或影响行数原样返回。mysql 的错误码与 SQLSTATE 原样返回；rw（PostgreSQL）保留远端 SQLSTATE，错误号统一为 1105。转发前做本地预检：必须是单条语句，首个关键字为下表之一，括号配对。其余语法由远端服务端判断。rw 使用 PostgreSQL 语法，**不做 SQL 翻译**（`CREATE MATERIALIZED VIEW`、`CREATE SOURCE` 等以 `CREATE` 开头的语句同样转发）。不转发事务语句（`BEGIN`、`COMMIT` 等）和非网关形式的 `SET`，返回 1064。
+- **mysql / rw**：语句发给外部库执行，结果集或影响行数原样返回。mysql 的错误码与 SQLSTATE 原样返回；rw（PostgreSQL）保留远端 SQLSTATE，错误号统一为 1105。转发前做本地预检：必须是单条语句，首个关键字为下表之一，括号配对。其余语法由远端服务端判断。rw 使用 PostgreSQL 语法，**不做 SQL 翻译**（`CREATE MATERIALIZED VIEW`、`CREATE SOURCE` 等以 `CREATE` 开头的语句同样转发）。**mysql** 支持显式事务：`BEGIN` / `BEGIN WORK` / `START TRANSACTION`（含 `READ ONLY` 等选项）/ `COMMIT` / `ROLLBACK`；事务期间会话钉住一条后端连接，OK/EOF 带 `SERVER_STATUS_IN_TRANS`。不支持 `SAVEPOINT`、`XA`，以及 `SET autocommit=0` 的隐式事务（`SET` 仍只改网关变量）。**rw** 不转发事务语句，返回 1064。其它非网关形式的 `SET` 对两者均返回 1064。事务进行中禁止 `USE` / `COM_INIT_DB`（含切到当前库），也禁止 `USE name <语句>` 一次性转发；客户端断开或 `COM_RESET_CONNECTION` 时自动 `ROLLBACK` 并归还连接。DDL（`CREATE`/`ALTER`/`DROP`/`TRUNCATE`）在 MySQL 上会隐式提交并释放钉住的连接。
 
   | 首个关键字 | 所需权限 |
   | --- | --- |
   | `SELECT`、`SHOW`、`DESC`、`DESCRIBE`、`EXPLAIN` | `READ` |
   | `INSERT`、`UPDATE`、`DELETE`、`REPLACE`、`WITH` | `WRITE` |
+  | `BEGIN`、`COMMIT`、`ROLLBACK`、`START`（`START TRANSACTION`） | `WRITE`（仅 mysql） |
   | `CREATE`、`ALTER`、`DROP`、`TRUNCATE` | `ADMIN` |
 
   通过预检后还会拦截危险语句，违反时返回 1105，语句不会发给远端。只检查最外层的子句，子查询里的 `LIMIT`、`WHERE` 不算；`WITH` 语句按其主语句（`SELECT` / `UPDATE` / `DELETE`）检查：
@@ -381,7 +383,7 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
     - 不支持 `INSERT ... SELECT`、`ON DUPLICATE KEY UPDATE`、`REPLACE` 与其它 DDL，返回 1105 或 1064。mongo 返回的错误以 1105 返回。
 - 不带 `FROM` 的 `SELECT` 始终由网关计算，即使当前库是外部库，不会发给外部库。需要在外部库中计算的表达式，请用 `USE name SELECT ... LIMIT n` 的形式。
 
-不支持预处理语句（`COM_STMT_PREPARE`），请使用文本协议。
+支持预处理语句（`COM_STMT_PREPARE` / `EXECUTE` / `CLOSE` / `RESET` / `SEND_LONG_DATA`）：网关在会话内保存 SQL，执行时按绑定参数插值为字面量后走与文本协议相同的转发与守卫规则；结果集以二进制行协议返回。不透传后端原生预处理。
 
 ## 审计
 

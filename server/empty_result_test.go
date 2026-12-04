@@ -52,6 +52,32 @@ func TestWriteOKResultLastInsertID(t *testing.T) {
 	}
 }
 
+func TestWriteOKStatusInTrans(t *testing.T) {
+	c, buf := newTestConn(t)
+	c.inTrans = true
+	if err := c.writeOK(0); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	pkts := readTestPackets(t, buf.Bytes())
+	if len(pkts) != 1 || pkts[0][0] != 0x00 {
+		t.Fatalf("packets=%v", pkts)
+	}
+	_, rest, ok := readLenencInt(pkts[0][1:])
+	if !ok {
+		t.Fatal("affected")
+	}
+	_, rest, ok = readLenencInt(rest)
+	if !ok {
+		t.Fatal("lastInsertID")
+	}
+	if got := binary.LittleEndian.Uint16(rest[:2]); got != statusInTrans {
+		t.Fatalf("status=%d, want IN_TRANS", got)
+	}
+}
+
 func TestWriteResultColsTypes(t *testing.T) {
 	c, buf := newTestConn(t)
 	cols := []resultCol{
