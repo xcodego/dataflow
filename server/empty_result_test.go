@@ -288,6 +288,36 @@ func TestMysqlColDefMapping(t *testing.T) {
 	}
 }
 
+func TestNormalizeDBTypeNameClickHouse(t *testing.T) {
+	tests := []struct {
+		in       string
+		want     string
+		unsigned bool
+	}{
+		{"UInt64", "BIGINT", true},
+		{"Int32", "INT", false},
+		{"Decimal(18, 4)", "DECIMAL", false},
+		{"Nullable(String)", "TEXT", false},
+		{"Nullable(Int32)", "INT", false},
+		{"FixedString(8)", "CHAR", false},
+		{"DateTime64(3)", "DATETIME", false},
+		{"Float64", "DOUBLE", false},
+		{"Bool", "BOOL", false},
+		{"LowCardinality(String)", "TEXT", false},
+		{"UNSIGNED BIGINT", "BIGINT", true},
+	}
+	for _, tt := range tests {
+		got, unsigned := normalizeDBTypeName(tt.in)
+		if got != tt.want || unsigned != tt.unsigned {
+			t.Fatalf("%s: got %s/%v, want %s/%v", tt.in, got, unsigned, tt.want, tt.unsigned)
+		}
+		typ, _, _, _, _ := mysqlColDef(got)
+		if typ == mysqlTypeVarString && tt.want != "VARCHAR" {
+			t.Fatalf("%s: mysqlColDef(%s) still VARCHAR", tt.in, got)
+		}
+	}
+}
+
 func readTestPackets(t *testing.T, b []byte) [][]byte {
 	t.Helper()
 	var pkts [][]byte

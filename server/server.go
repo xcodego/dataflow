@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -527,18 +528,19 @@ func resultColsFrom(rows *sql.Rows) ([]resultCol, error) {
 
 func resultColFromColumnType(name string, ct *sql.ColumnType) resultCol {
 	col := varcharCol(name)
-	dbType := strings.ToUpper(strings.TrimSpace(ct.DatabaseTypeName()))
-	if dbType == "" {
+	rawType := strings.ToUpper(strings.TrimSpace(ct.DatabaseTypeName()))
+	if rawType == "" {
 		return col
 	}
-	unsigned := false
-	switch {
-	case strings.HasPrefix(dbType, "UNSIGNED "):
-		unsigned = true
-		dbType = strings.TrimPrefix(dbType, "UNSIGNED ")
-	case strings.HasSuffix(dbType, " UNSIGNED"):
-		unsigned = true
-		dbType = strings.TrimSuffix(dbType, " UNSIGNED")
+	dbType, unsigned := normalizeDBTypeName(rawType)
+	// PG INT8 = BIGINT；ClickHouse Int8 = TINYINT。按 ScanType 区分。
+	if dbType == "INT8" {
+		switch columnScanKind(ct) {
+		case reflect.Int8:
+			dbType = "TINYINT"
+		default:
+			dbType = "BIGINT"
+		}
 	}
 	col.typ, col.charset, col.length, col.flags, col.decimals = mysqlColDef(dbType)
 	if unsigned {
@@ -567,8 +569,13 @@ func resultColFromColumnType(name string, ct *sql.ColumnType) resultCol {
 				col.decimals = 0x1f
 			}
 		case mysqlTypeTimestamp, mysqlTypeDateTime, mysqlTypeTime:
-			if scale >= 0 && scale <= 6 {
-				col.decimals = byte(scale)
+			// DateTime64：clickhouse-go 把精度放在 precision；普通 DATETIME 用 scale。
+			fsp := scale
+			if strings.HasPrefix(rawType, "DATETIME64") {
+				fsp = precision
+			}
+			if fsp >= 0 && fsp <= 6 {
+				col.decimals = byte(fsp)
 			}
 		}
 	}
@@ -576,6 +583,73 @@ func resultColFromColumnType(name string, ct *sql.ColumnType) resultCol {
 		col.length = uint32(length)
 	}
 	return col
+}
+
+// normalizeDBTypeName 规范化 database/sql 的 DatabaseTypeName：
+// 去掉 Nullable/LowCardinality 包装与参数列表，并把 ClickHouse 类型名映到 mysqlColDef 已有名字。
+func normalizeDBTypeName(dbType string) (name string, unsigned bool) {
+	dbType = strings.ToUpper(strings.TrimSpace(dbType))
+	switch {
+	case strings.HasPrefix(dbType, "UNSIGNED "):
+		unsigned = true
+		dbType = strings.TrimPrefix(dbType, "UNSIGNED ")
+	case strings.HasSuffix(dbType, " UNSIGNED"):
+		unsigned = true
+		dbType = strings.TrimSuffix(dbType, " UNSIGNED")
+	}
+	for {
+		switch {
+		case strings.HasPrefix(dbType, "NULLABLE(") && strings.HasSuffix(dbType, ")"):
+			dbType = strings.TrimSpace(dbType[len("NULLABLE(") : len(dbType)-1])
+			continue
+		case strings.HasPrefix(dbType, "LOWCARDINALITY(") && strings.HasSuffix(dbType, ")"):
+			dbType = strings.TrimSpace(dbType[len("LOWCARDINALITY(") : len(dbType)-1])
+			continue
+		}
+		break
+	}
+	if i := strings.IndexByte(dbType, '('); i > 0 {
+		dbType = dbType[:i]
+	}
+	switch dbType {
+	case "UINT8":
+		return "TINYINT", true
+	case "UINT16":
+		return "SMALLINT", true
+	case "UINT32":
+		return "INT", true
+	case "UINT64":
+		return "BIGINT", true
+	case "INT16":
+		return "SMALLINT", unsigned
+	case "INT32":
+		return "INT", unsigned
+	case "INT64":
+		return "BIGINT", unsigned
+	case "FLOAT32":
+		return "FLOAT", unsigned
+	case "FLOAT64":
+		return "DOUBLE", unsigned
+	case "STRING":
+		return "TEXT", unsigned
+	case "FIXEDSTRING":
+		return "CHAR", unsigned
+	case "DATETIME64":
+		return "DATETIME", unsigned
+	default:
+		return dbType, unsigned
+	}
+}
+
+func columnScanKind(ct *sql.ColumnType) reflect.Kind {
+	st := ct.ScanType()
+	if st == nil {
+		return reflect.Invalid
+	}
+	if st.Kind() == reflect.Pointer {
+		st = st.Elem()
+	}
+	return st.Kind()
 }
 
 // mysqlColDef 把 database/sql 的 DatabaseTypeName 映到协议列定义字段。
