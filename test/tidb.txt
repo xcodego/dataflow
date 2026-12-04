@@ -58,7 +58,9 @@
 - 不一致明细（醒目标记）：原始 SQL、两端结果、具体差异  
 - 对「仅字段类型不同、行数据相同」与「两端都成功但行数据不同」分开统计  
 
-输出目录建议：`test/tidb_compat/out/`（`REPORT.md`、`phase1_tidb.json`、`phase2_dataflow.json`、`diff.json`）。
+报告写在 `test/tidb_compat/report.md`（与 `main.go` 同级）；中间结果目录：`test/tidb_compat/out/`（`phase1_tidb.json`、`phase2_dataflow.json`、`diff.json`）。
+
+**差异报告原则（强制）**：凡对比项上两端不一致，一律写入报告（汇总计数 + 不一致明细），不得因「设计如此」「已知限制」「守卫边界」「观察用例」「类型归类等同」「错误文案」「NULL/包装形态」等原因省略或从不一致中剔除。允许在明细中标注「设计差异」与「产品缺陷」分类，但分类不能替代报告；读报告必须能定位每一处差异。
 
 ## 覆盖范围
 
@@ -88,9 +90,9 @@
 4. **预处理**：是否仍返回 1295 `prepared statements are not supported`。  
 5. **转发守卫**：无 `LIMIT` 的 `SELECT`、超限 `LIMIT`、无 `WHERE` 的 `UPDATE`/`DELETE` 的行为。  
 6. **无 FROM 的 SELECT**：是否仍由网关本地求值（如裸 `CAST`/`DATE_FORMAT`），与带 `FROM` 转发 TiDB 的路径对比。  
-7. **行数据一致性**：在忽略列类型后，带 `LIMIT` 的常规 DDL/DML/SELECT/JOIN/聚合结果是否一致。  
+7. **行数据一致性**：带 `LIMIT` 的常规 DDL/DML/SELECT/JOIN/聚合结果是否一致；列类型元数据差异也必须写入报告。  
 
-基线报告可参考：`test/tidb_compat/out/REPORT.md`（若仍存在）。不要把旧报告当作本轮结果；必须重新执行两轮。
+基线报告可参考：`test/tidb_compat/report.md`（若仍存在）。不要把旧报告当作本轮结果；必须重新执行两轮。
 
 ## 安全与隔离
 
@@ -104,10 +106,10 @@
 
 - 必须实际连接并跑完两轮 + 对比，不能只生成 SQL 或只写程序不跑。  
 - 跑前确认后端服务 `tidb`（`4000`）与 Dataflow `3206`、逻辑库 `tidb` 可用。  
-- 最终在对话中给出：总用例、一致/不一致、主要差异结论，并给出 `REPORT.md` 路径。  
+- 最终在对话中给出：总用例、一致/不一致、主要差异结论，并给出 `report.md` 路径。  
 
--- dataflow limit offset where 限制是正常设计,不再报告这个问题,以dataflow 支持的限制来做对比测试
--- tidb select 没有 order by 的情况下(SELECT balance FROM compat_users WHERE id = 1 LIMIT 1),两次执行,不保证返回同一套数据,因此因此,不能算作差异
--- sql 语法错误,不要求错误message一致
+-- dataflow limit offset where 限制是正常设计；守卫边界用例仍必须纳入对比并写入报告，标注为「设计差异」，不得「不再报告」
+-- tidb select 没有 order by 的情况下(SELECT balance FROM compat_users WHERE id = 1 LIMIT 1),两次执行不保证返回同一套数据；无确定性 ORDER BY 的结果按多重集合比较（比较方法，不是省略差异）
+-- sql 语法错误的错误 message / 错误码若不一致，一律写入报告
 
 --所有测试用例,dataflow,要两种方式来跑,一种是连接 use xxx 然后执行 stmt,另一种是 每条语句都 use xxx <stmt> 测试差异,还需要补充一点,  use xxx <stmt> 执行的时候,连接 use 不要是 xxx

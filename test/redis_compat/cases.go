@@ -20,9 +20,9 @@ type Case struct {
 	// Shape：期望的 Dataflow 列形态。
 	//   result | key_value | cursor_value | cursor_key_value | empty
 	Shape string
-	// Guard：守卫边界用例。直连成功 vs Dataflow 1105 记为预期现象，不计入产品缺陷。
+	// Guard：守卫边界用例；不一致计入 mismatch，标记为设计差异。
 	Guard bool
-	// SyntaxOrArity：语法 / arity / 未知命令类错误，不要求错误文案一致。
+	// SyntaxOrArity：语法 / arity / 未知命令类标记（错误文案仍参与对比）。
 	SyntaxOrArity bool
 	// IsolateDirect：直连阶段用独立连接执行（避免 SELECT/MULTI/AUTH 污染主连接）。
 	IsolateDirect bool

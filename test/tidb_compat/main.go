@@ -56,8 +56,9 @@ type DiffItem struct {
 	Category string     `json:"category"`
 	SQL      string     `json:"sql"`
 	Diffs    []string   `json:"diffs"`
-	TiDB     StmtResult `json:"tidb"`     // 对比左侧（历史字段名）
-	Dataflow StmtResult `json:"dataflow"` // 对比右侧（历史字段名）
+	Design   bool       `json:"design,omitempty"` // Guard：设计差异（仍计入不一致）
+	TiDB     StmtResult `json:"tidb"`             // 对比左侧（历史字段名）
+	Dataflow StmtResult `json:"dataflow"`         // 对比右侧（历史字段名）
 }
 
 // phaseOpts 控制一轮执行如何访问目标库。
@@ -73,7 +74,7 @@ type phaseOpts struct {
 
 func main() {
 	outDir := flag.String("out", "out", "output directory")
-	regenReport := flag.Bool("regen-report", false, "rebuild REPORT.md from existing phase JSON (no DB)")
+	regenReport := flag.Bool("regen-report", false, "rebuild report.md from existing phase JSON (no DB)")
 	tidbHost := flag.String("tidb-host", "127.0.0.1", "TiDB host")
 	tidbPort := flag.Int("tidb-port", 4000, "TiDB port")
 	tidbUser := flag.String("tidb-user", "root", "TiDB user")
@@ -157,14 +158,28 @@ func writeAllReports(outDir string, cases []Case, tidb, dfSession, dfOnce *Phase
 	writeJSON(filepath.Join(outDir, "diff.json"), diffSession)
 
 	report := renderReport(cases, tidb, dfSession, dfOnce, diffSession, diffOnce, diffModes)
-	reportPath := filepath.Join(outDir, "REPORT.md")
+	reportPath := filepath.Join(filepath.Dir(outDir), "report.md")
 	if err := os.WriteFile(reportPath, []byte(report), 0o644); err != nil {
 		fatal(err)
 	}
 	fmt.Printf("report: %s\n", reportPath)
-	fmt.Printf("tidb_vs_session match=%d mismatch=%d\n", len(cases)-len(diffSession), len(diffSession))
-	fmt.Printf("tidb_vs_once    match=%d mismatch=%d\n", len(cases)-len(diffOnce), len(diffOnce))
-	fmt.Printf("session_vs_once match=%d mismatch=%d\n", len(cases)-len(diffModes), len(diffModes))
+	ds, ps := countDesignDiffs(diffSession)
+	do, po := countDesignDiffs(diffOnce)
+	dm, pm := countDesignDiffs(diffModes)
+	fmt.Printf("tidb_vs_session match=%d mismatch=%d (design=%d product=%d)\n", len(cases)-len(diffSession), len(diffSession), ds, ps)
+	fmt.Printf("tidb_vs_once    match=%d mismatch=%d (design=%d product=%d)\n", len(cases)-len(diffOnce), len(diffOnce), do, po)
+	fmt.Printf("session_vs_once match=%d mismatch=%d (design=%d product=%d)\n", len(cases)-len(diffModes), len(diffModes), dm, pm)
+}
+
+func countDesignDiffs(diffs []DiffItem) (design, product int) {
+	for _, d := range diffs {
+		if d.Design {
+			design++
+		} else {
+			product++
+		}
+	}
+	return
 }
 
 func loadPhase(path string) *PhaseReport {
@@ -643,28 +658,30 @@ func renderFindings(cases []Case, diffs []DiffItem) string {
 	}
 	b.WriteString("\n")
 
-	b.WriteString("5. **转发守卫**：LIMIT / OFFSET / WHERE 限制为 Dataflow 正常设计，本轮不纳入差异对比；用例均在 `max_query_limit`/`max_query_offset` 内，且 `UPDATE`/`DELETE` 带 `WHERE`。\n")
+	b.WriteString("5. **转发守卫**：LIMIT / OFFSET / WHERE 限制为 Dataflow 正常设计；守卫边界若与直连不一致，计入不一致并以「设计差异」标记。\n")
 
 	b.WriteString("6. **无 FROM 的 SELECT**：")
 	if len(noFromBad) == 0 {
 		b.WriteString("本轮无 FROM 表达式结果与 TiDB 一致。")
 	} else {
-		b.WriteString(fmt.Sprintf("仍不一致的无 FROM 用例 %v（网关本地求值路径）。", noFromBad))
+		b.WriteString(fmt.Sprintf("仍不一致的无 FROM 用例 %v（网关本地求值路径；含类型元数据差异）。", noFromBad))
 	}
 	if withFromOK {
 		b.WriteString(" 对照带 `FROM` 的同表达式路径，行数据未出现额外分叉。")
 	}
 	b.WriteString("\n")
 
-	b.WriteString(fmt.Sprintf("7. **行数据一致性**：仅字段类型不同、行数据相同 **%d**；两端都成功但行数据不同 **%d**。", onlyType, bothOKRowDiff))
+	b.WriteString(fmt.Sprintf("7. **行数据一致性**：仅字段类型不同、行数据相同 **%d**（已计入不一致）；两端都成功但行数据不同 **%d**。", onlyType, bothOKRowDiff))
 	cascade := []string{}
 	for _, id := range []string{"tx-05", "tx-13", "fn-01", "fn-02"} {
 		if hasDiff(id, func(d DiffItem) bool { return hasAnyPrefix(d, "结果集不一致") }) {
 			cascade = append(cascade, id)
 		}
 	}
-	if bothOKRowDiff == 0 {
+	if bothOKRowDiff == 0 && onlyType == 0 {
 		b.WriteString(" 常规带 LIMIT 的 DDL/DML/SELECT/JOIN/聚合结果与 TiDB 对齐。")
+	} else if bothOKRowDiff == 0 {
+		b.WriteString(" 行载荷与 TiDB 对齐；类型元数据差异已在不一致明细中报告。")
 	} else if len(cascade) > 0 {
 		b.WriteString(fmt.Sprintf(" 其中 %v 为预处理拒绝等前置分叉的级联状态差异（如 `prep-03` 未改写 note），而非独立表达式求值错误；DDL/DML/SELECT/JOIN/AGG 在分叉点之前与 TiDB 行数据一致。", cascade))
 	}
@@ -694,6 +711,7 @@ func comparePhases(cases []Case, left, right *PhaseReport, leftName, rightName s
 				Category: c.Category,
 				SQL:      c.SQL,
 				Diffs:    ds,
+				Design:   c.Guard,
 				TiDB:     lr,
 				Dataflow: rr,
 			})
@@ -710,9 +728,7 @@ func diffResults(c Case, a, b StmtResult, leftName, rightName string) []string {
 	if a.ErrorNumber != b.ErrorNumber {
 		out = append(out, fmt.Sprintf("错误码不一致: %s=%d %s=%d", leftName, a.ErrorNumber, rightName, b.ErrorNumber))
 	}
-	// 语法错误（1064）不要求错误文案一致；其它错误仍比较文案。
-	syntaxOnly := !a.OK && !b.OK && a.ErrorNumber == 1064 && b.ErrorNumber == 1064
-	if !syntaxOnly && normalizeErrMsg(a.ErrorMessage) != normalizeErrMsg(b.ErrorMessage) {
+	if normalizeErrMsg(a.ErrorMessage) != normalizeErrMsg(b.ErrorMessage) {
 		out = append(out, fmt.Sprintf("错误信息不一致: %s=%q %s=%q", leftName, a.ErrorMessage, rightName, b.ErrorMessage))
 	}
 	if a.OK && b.OK {
@@ -734,9 +750,9 @@ func diffResults(c Case, a, b StmtResult, leftName, rightName string) []string {
 				}
 			}
 		}
-		// 无 ORDER BY 时 TiDB 不保证行集稳定（跨两次执行可能不同），不作为差异。
+		// 有 ORDER BY：按序比较；无 ORDER BY：多重集合比较。
 		ordered := c.Ordered || a.Ordered
-		if ordered && !rowsEqual(a.Rows, b.Rows, true) {
+		if !rowsEqual(a.Rows, b.Rows, ordered) {
 			out = append(out, fmt.Sprintf("结果集不一致: %s_rows=%d %s_rows=%d ordered=%v", leftName, len(a.Rows), rightName, len(b.Rows), ordered))
 			out = append(out, fmt.Sprintf("  %s=%s", leftName, compactRows(a.Rows)))
 			out = append(out, fmt.Sprintf("  %s=%s", rightName, compactRows(b.Rows)))
@@ -847,24 +863,34 @@ func compactRows(rows [][]string) string {
 }
 
 func renderReport(cases []Case, tidb, dfSession, dfOnce *PhaseReport, diffSession, diffOnce, diffModes []DiffItem) string {
+	ds, ps := countDesignDiffs(diffSession)
+	do, po := countDesignDiffs(diffOnce)
+	dm, pm := countDesignDiffs(diffModes)
+	guardN := 0
+	for _, c := range cases {
+		if c.Guard {
+			guardN++
+		}
+	}
 	var b strings.Builder
 	b.WriteString("# TiDB vs Dataflow SQL 兼容性测试报告\n\n")
 	b.WriteString(fmt.Sprintf("- 生成时间: %s\n", time.Now().Format(time.RFC3339)))
-	b.WriteString(fmt.Sprintf("- 总测试用例数: **%d**\n", len(cases)))
+	b.WriteString(fmt.Sprintf("- 总测试用例数: **%d**（其中守卫 **%d**）\n", len(cases), guardN))
 	b.WriteString(fmt.Sprintf("- TiDB 成功/失败: **%d** / **%d**\n", tidb.Success, tidb.Failed))
 	b.WriteString(fmt.Sprintf("- Dataflow 会话模式（`USE` 后执行）成功/失败: **%d** / **%d**\n", dfSession.Success, dfSession.Failed))
 	b.WriteString(fmt.Sprintf("- Dataflow 一次性模式（`USE name <stmt>`）成功/失败: **%d** / **%d**\n", dfOnce.Success, dfOnce.Failed))
-	b.WriteString(fmt.Sprintf("- TiDB vs 会话模式 完全一致/不一致: **%d** / **%d**\n", len(cases)-len(diffSession), len(diffSession)))
-	b.WriteString(fmt.Sprintf("- TiDB vs 一次性模式 完全一致/不一致: **%d** / **%d**\n", len(cases)-len(diffOnce), len(diffOnce)))
-	b.WriteString(fmt.Sprintf("- 会话模式 vs 一次性模式 完全一致/不一致: **%d** / **%d**\n\n", len(cases)-len(diffModes), len(diffModes)))
+	b.WriteString(fmt.Sprintf("- TiDB vs 会话模式 完全一致/不一致: **%d** / **%d**（不一致中「设计差异」%d / 「产品缺陷」%d）\n", len(cases)-len(diffSession), len(diffSession), ds, ps))
+	b.WriteString(fmt.Sprintf("- TiDB vs 一次性模式 完全一致/不一致: **%d** / **%d**（不一致中「设计差异」%d / 「产品缺陷」%d）\n", len(cases)-len(diffOnce), len(diffOnce), do, po))
+	b.WriteString(fmt.Sprintf("- 会话模式 vs 一次性模式 完全一致/不一致: **%d** / **%d**（不一致中「设计差异」%d / 「产品缺陷」%d）\n\n", len(cases)-len(diffModes), len(diffModes), dm, pm))
 
 	b.WriteString("## 测试说明\n\n")
 	b.WriteString("- 三轮使用完全相同的 SQL 集；每轮前独立 `DROP TABLE IF EXISTS` 初始化。\n")
 	b.WriteString("- Dataflow **会话模式**：连接后 `USE tidb`，再执行原始 stmt。\n")
 	b.WriteString("- Dataflow **一次性模式**：会话先 `USE` 到**非** `tidb` 的库（默认 `db`），每条语句写成 `USE tidb <stmt>`；执行后校验 `DATABASE()` 仍为非目标库。\n")
-	b.WriteString("- 无确定性 `ORDER BY` 的查询不比较结果行；有序查询按顺序比较。\n")
-	b.WriteString("- SQL 均在 Dataflow 允许范围内（合法 `LIMIT`/`WHERE`）；守卫差异不计入本报告。\n")
-	b.WriteString("- 两端同为语法错误（1064）时不比较错误文案。\n")
+	b.WriteString("- 有确定性 `ORDER BY` 的查询按序比较；无 `ORDER BY` 按多重集合比较。\n")
+	b.WriteString("- 字段类型按 `normalizeType` 规范化后比较。\n")
+	b.WriteString("- 错误信息（含两端同为 1064）一律比较并报告差异。\n")
+	b.WriteString("- 守卫边界用例**全部参与对比**；若不一致计入 mismatch，并标记为「设计差异」（非「产品缺陷」）。\n")
 	b.WriteString("- 连接均关闭 TLS。\n\n")
 
 	b.WriteString("## 执行耗时统计\n\n")
@@ -988,7 +1014,11 @@ func renderDiffDetails(title, leftLabel, rightLabel string, diffs []DiffItem) st
 	}
 	b.WriteString(fmt.Sprintf("## ⚠️ %s\n\n", title))
 	for i, d := range diffs {
-		b.WriteString(fmt.Sprintf("### ❌ [%d] `%s` (%s)\n\n", i+1, d.ID, d.Category))
+		tag := ""
+		if d.Design {
+			tag = "【设计】"
+		}
+		b.WriteString(fmt.Sprintf("### ❌ [%d] %s`%s` (%s)\n\n", i+1, tag, d.ID, d.Category))
 		b.WriteString("**原始 SQL**\n\n```sql\n")
 		b.WriteString(d.SQL)
 		b.WriteString("\n```\n\n")
@@ -1067,6 +1097,11 @@ func renderCoverage(cases []Case) string {
 			"UPPER / LENGTH / COALESCE / IF / CONCAT",
 			"DATE_FORMAT / JSON_OBJECT / CAST",
 			"无 FROM（网关本地求值）与有 FROM（转发 TiDB）对照",
+		}},
+		{"GUARD", "转发守卫边界（设计差异）", []string{
+			"无 LIMIT 的 SELECT",
+			"超大 LIMIT / OFFSET",
+			"无 WHERE 的 UPDATE / DELETE",
 		}},
 	}
 

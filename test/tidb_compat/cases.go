@@ -12,6 +12,8 @@ type Case struct {
 	// PrepArgs 仅 Kind=prepare 时使用
 	PrepArgs []any
 	Note     string
+	// Guard: 转发守卫边界用例；不一致计入 mismatch，标记为设计差异
+	Guard bool
 }
 
 func buildCases() []Case {
@@ -203,12 +205,22 @@ LIMIT 10000`},
 		{ID: "err-08", Category: "ERROR", Kind: "exec", SQL: `INSERT INTO compat_users (name) VALUES (NULL)`, Note: "NOT NULL violation"},
 		{ID: "err-09", Category: "ERROR", Kind: "exec", SQL: `ALTER TABLE compat_users ADD COLUMN name VARCHAR(10)`, Note: "duplicate column"},
 		{ID: "err-10", Category: "ERROR", Kind: "exec", SQL: `DROP TABLE compat_no_such_table`},
-		// 守卫边界（无 LIMIT / 无 WHERE / 超大 LIMIT）为 Dataflow 正常设计，本轮不纳入对比；
-		// 以下改为在允许范围内的边界成功路径。
 		{ID: "err-11", Category: "ERROR", Kind: "query", Ordered: true, SQL: `SELECT id FROM compat_users ORDER BY id LIMIT 10000`, Note: "LIMIT=max_query_limit 边界成功"},
 		{ID: "err-12", Category: "ERROR", Kind: "exec", SQL: `UPDATE compat_users SET age = age WHERE id = 1`, Note: "带 WHERE 的幂等 UPDATE"},
 		{ID: "err-13", Category: "ERROR", Kind: "exec", SQL: `DELETE FROM compat_empty WHERE id < 0`, Note: "带 WHERE 的 0 行 DELETE"},
 		{ID: "err-14", Category: "ERROR", Kind: "query", Ordered: true, SQL: `SELECT id FROM compat_users ORDER BY id LIMIT 1 OFFSET 0`, Note: "LIMIT/OFFSET 在允许范围内"},
+
+		// ---------- 守卫边界（设计限制：不一致计入并以设计差异标记） ----------
+		{ID: "guard-01", Category: "GUARD", Kind: "query", Guard: true,
+			SQL: `SELECT id FROM compat_users`, Note: "无 LIMIT 的 SELECT"},
+		{ID: "guard-02", Category: "GUARD", Kind: "query", Guard: true,
+			SQL: `SELECT id FROM compat_users ORDER BY id LIMIT 10001`, Note: "LIMIT 超过 max_query_limit"},
+		{ID: "guard-03", Category: "GUARD", Kind: "query", Guard: true,
+			SQL: `SELECT id FROM compat_users ORDER BY id LIMIT 1 OFFSET 1000001`, Note: "OFFSET 超过 max_query_offset"},
+		{ID: "guard-04", Category: "GUARD", Kind: "exec", Guard: true,
+			SQL: `UPDATE compat_users SET age = age`, Note: "无 WHERE 的 UPDATE"},
+		{ID: "guard-05", Category: "GUARD", Kind: "exec", Guard: true,
+			SQL: `DELETE FROM compat_empty`, Note: "无 WHERE 的 DELETE"},
 
 		// ---------- 更多 DDL / 元数据 ----------
 		{ID: "ddl-13", Category: "DDL", Kind: "exec", SQL: `ALTER TABLE compat_child DROP COLUMN tag`},

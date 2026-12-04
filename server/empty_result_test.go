@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/binary"
 	"testing"
 )
@@ -127,6 +128,121 @@ func TestExprColumnTypes(t *testing.T) {
 	}
 }
 
+func TestNormalizeMySQLTemporalText(t *testing.T) {
+	ts := resultCol{name: "dt", typ: mysqlTypeTimestamp}
+	dt := resultCol{name: "dt", typ: mysqlTypeDateTime}
+	date := resultCol{name: "d", typ: mysqlTypeDate}
+	ts3 := resultCol{name: "dt", typ: mysqlTypeTimestamp, decimals: 3}
+
+	tests := []struct {
+		col  resultCol
+		in   string
+		want string
+	}{
+		{ts, "2024-12-31T23:59:59Z", "2024-12-31 23:59:59"},
+		{ts, "2024-12-31T23:59:59.000Z", "2024-12-31 23:59:59"},
+		{ts, "2024-01-02T03:04:05.123Z", "2024-01-02 03:04:05.123"},
+		{ts, "2024-12-31 23:59:59", "2024-12-31 23:59:59"},
+		{dt, "2024-12-31T23:59:59Z", "2024-12-31 23:59:59"},
+		{date, "2024-01-02T00:00:00Z", "2024-01-02"},
+		{ts3, "2024-12-31T23:59:59Z", "2024-12-31 23:59:59.000"},
+		{ts, "not-a-time", "not-a-time"},
+	}
+	for _, tt := range tests {
+		if got := normalizeMySQLTemporalText(tt.col, tt.in); got != tt.want {
+			t.Fatalf("normalizeMySQLTemporalText(%q)=%q, want %q", tt.in, got, tt.want)
+		}
+	}
+	if got := mysqlTextCell(ts, "2024-12-31T23:59:59Z"); got != "2024-12-31 23:59:59" {
+		t.Fatalf("mysqlTextCell timestamp=%q", got)
+	}
+}
+
+func TestNormalizeMySQLTinyText(t *testing.T) {
+	tests := []struct {
+		in, want string
+	}{
+		{"true", "1"},
+		{"TRUE", "1"},
+		{"t", "1"},
+		{"false", "0"},
+		{"FALSE", "0"},
+		{"f", "0"},
+		{"1", "1"},
+		{"0", "0"},
+		{"2", "2"},
+		{"yes", "yes"},
+	}
+	for _, tt := range tests {
+		if got := normalizeMySQLTinyText(tt.in); got != tt.want {
+			t.Fatalf("normalizeMySQLTinyText(%q)=%q, want %q", tt.in, got, tt.want)
+		}
+	}
+	tiny := resultCol{name: "b", typ: mysqlTypeTiny}
+	if got := mysqlTextCell(tiny, "true"); got != "1" {
+		t.Fatalf("mysqlTextCell tiny true=%q", got)
+	}
+	varchar := resultCol{name: "s", typ: mysqlTypeVarString}
+	if got := mysqlTextCell(varchar, "true"); got != "true" {
+		t.Fatalf("mysqlTextCell varchar true=%q", got)
+	}
+}
+
+func TestWriteResultColsBoolAsTiny(t *testing.T) {
+	c, buf := newTestConn(t)
+	cols := []resultCol{{name: "c_bool", typ: mysqlTypeTiny, charset: charsetBinary, length: 4}}
+	rows := [][]sql.NullString{
+		{{String: "true", Valid: true}},
+		{{String: "false", Valid: true}},
+		{{}},
+	}
+	if err := c.writeResultCols(cols, rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	pkts := readTestPackets(t, buf.Bytes())
+	// column count + def + EOF + 3 rows + EOF
+	if len(pkts) != 7 {
+		t.Fatalf("packets=%d, want 7", len(pkts))
+	}
+	wantRows := []string{"1", "0", "NULL"}
+	for i, want := range wantRows {
+		pkt := pkts[3+i]
+		if want == "NULL" {
+			if len(pkt) != 1 || pkt[0] != 0xfb {
+				t.Fatalf("row[%d]=%v, want NULL", i, pkt)
+			}
+			continue
+		}
+		v, rest, ok := readLenenc(pkt)
+		if !ok || len(rest) != 0 || string(v) != want {
+			t.Fatalf("row[%d]=%q rest=%v, want %q", i, v, rest, want)
+		}
+	}
+}
+
+func TestAppendBinaryFieldBool(t *testing.T) {
+	col := resultCol{typ: mysqlTypeTiny}
+	for _, tt := range []struct {
+		in   string
+		want byte
+	}{
+		{"true", 1},
+		{"false", 0},
+		{"t", 1},
+		{"f", 0},
+		{"1", 1},
+		{"0", 0},
+	} {
+		got, err := appendBinaryField(nil, col, tt.in)
+		if err != nil || len(got) != 1 || got[0] != tt.want {
+			t.Fatalf("appendBinaryField(%q)=%v err=%v, want [%d]", tt.in, got, err, tt.want)
+		}
+	}
+}
+
 func TestMysqlColDefMapping(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -145,6 +261,8 @@ func TestMysqlColDefMapping(t *testing.T) {
 		{"VARCHAR", mysqlTypeVarString},
 		{"NULL", mysqlTypeNull},
 		{"TINYINT", mysqlTypeTiny},
+		{"BOOL", mysqlTypeTiny},
+		{"BOOLEAN", mysqlTypeTiny},
 		{"SMALLINT", mysqlTypeShort},
 	}
 	for _, tt := range tests {

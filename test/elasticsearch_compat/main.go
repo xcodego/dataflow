@@ -60,6 +60,7 @@ type DiffItem struct {
 	Category   string     `json:"category"`
 	SQL        string     `json:"sql"`
 	Diffs      []string   `json:"diffs"`
+	Design     bool       `json:"design,omitempty"` // Guard / ObserveOnly：设计差异（仍计入不一致）
 	ProductBug bool       `json:"product_bug"`
 	Left       StmtResult `json:"left"`
 	Right      StmtResult `json:"right"`
@@ -83,7 +84,7 @@ type elasticsearchClient struct {
 
 func main() {
 	outDir := flag.String("out", "out", "output directory")
-	regenReport := flag.Bool("regen-report", false, "rebuild REPORT.md from existing phase JSON (no DB)")
+	regenReport := flag.Bool("regen-report", false, "rebuild report.md from existing phase JSON (no DB)")
 	esURL := flag.String("elasticsearch-url", "http://127.0.0.1:9200", "Elasticsearch base URL")
 	esUser := flag.String("elasticsearch-user", "elastic", "Elasticsearch user")
 	elasticsearchPass := flag.String("elasticsearch-pass", "", "Elasticsearch password")
@@ -169,26 +170,28 @@ func writeAllReports(outDir string, cases []Case, elasticsearchP, dfSession, dfO
 	writeJSON(filepath.Join(outDir, "diff_guard.json"), guardObs)
 
 	report := renderReport(cases, elasticsearchP, dfSession, dfOnce, diffSession, diffOnce, diffModes, guardObs)
-	reportPath := filepath.Join(outDir, "REPORT.md")
+	reportPath := filepath.Join(filepath.Dir(outDir), "report.md")
 	if err := os.WriteFile(reportPath, []byte(report), 0o644); err != nil {
 		fatal(err)
 	}
 	fmt.Printf("report: %s\n", reportPath)
-	fmt.Printf("elasticsearch_vs_session match=%d mismatch=%d\n", countMatch(cases, diffSession), len(diffSession))
-	fmt.Printf("elasticsearch_vs_once    match=%d mismatch=%d\n", countMatch(cases, diffOnce), len(diffOnce))
-	fmt.Printf("session_vs_once match=%d mismatch=%d\n", countMatch(cases, diffModes), len(diffModes))
+	ds, ps := countDesignDiffs(diffSession)
+	do, po := countDesignDiffs(diffOnce)
+	dm, pm := countDesignDiffs(diffModes)
+	fmt.Printf("elasticsearch_vs_session match=%d mismatch=%d (design=%d product=%d)\n", len(cases)-len(diffSession), len(diffSession), ds, ps)
+	fmt.Printf("elasticsearch_vs_once    match=%d mismatch=%d (design=%d product=%d)\n", len(cases)-len(diffOnce), len(diffOnce), do, po)
+	fmt.Printf("session_vs_once match=%d mismatch=%d (design=%d product=%d)\n", len(cases)-len(diffModes), len(diffModes), dm, pm)
 }
 
-func countMatch(cases []Case, diffs []DiffItem) int {
-	// 主对比分母：非 Guard、非 ObserveOnly；且对于含 skipped 的对比在 compare 里已跳过
-	n := 0
-	for _, c := range cases {
-		if c.Guard || c.ObserveOnly {
-			continue
+func countDesignDiffs(diffs []DiffItem) (design, product int) {
+	for _, d := range diffs {
+		if d.Design {
+			design++
+		} else {
+			product++
 		}
-		n++
 	}
-	return n - len(diffs)
+	return
 }
 
 type guardObs struct {
@@ -869,7 +872,7 @@ func bulkCreate(ctx context.Context, elasticsearch *elasticsearchClient, idx str
 		return fmt.Errorf("bulk HTTP %d: %s", resp.StatusCode, truncate(string(b), 300))
 	}
 	var parsed struct {
-		Errors bool `json:"errors"`
+		Errors bool                        `json:"errors"`
 		Items  []map[string]map[string]any `json:"items"`
 	}
 	if err := json.Unmarshal(b, &parsed); err != nil {
@@ -1298,9 +1301,6 @@ func comparePhases(cases []Case, left, right *PhaseReport, leftName, rightName s
 	lm, rm := byID(left), byID(right)
 	var diffs []DiffItem
 	for _, c := range cases {
-		if c.Guard || c.ObserveOnly {
-			continue
-		}
 		// SHOW 由网关处理且忽略 USE name 前缀，按会话当前库转调；一次性模式会话不在 elasticsearch，不参与对比。
 		if isShowSQL(c.SQL) && (leftName == "dataflow_once" || rightName == "dataflow_once") {
 			continue
@@ -1313,9 +1313,10 @@ func comparePhases(cases []Case, left, right *PhaseReport, leftName, rightName s
 		if len(ds) == 0 {
 			continue
 		}
+		design := c.Guard || c.ObserveOnly
 		diffs = append(diffs, DiffItem{
 			ID: c.ID, Category: c.Category, SQL: c.SQL, Diffs: ds,
-			ProductBug: product, Left: lr, Right: rr, Tags: tags,
+			Design: design, ProductBug: product && !design, Left: lr, Right: rr, Tags: tags,
 		})
 	}
 	return diffs
@@ -1335,13 +1336,9 @@ func diffResults(c Case, a, b StmtResult, leftName, rightName string) (diffs []s
 		add(fmt.Sprintf("错误码不一致: %s=%d %s=%d", leftName, a.ErrorNumber, rightName, b.ErrorNumber))
 		addTag("errcode_mismatch")
 	}
-	if !a.OK && !b.OK {
-		if c.SyntaxOrArity || a.ErrorNumber == 1064 || b.ErrorNumber == 1064 {
-			// 文案不比
-		} else if normalizeErrMsg(a.ErrorMessage) != normalizeErrMsg(b.ErrorMessage) {
-			// 仅记录，不强制 product（映射文案常不同）
-			addTag("errmsg_shape")
-		}
+	if !a.OK && !b.OK && normalizeErrMsg(a.ErrorMessage) != normalizeErrMsg(b.ErrorMessage) {
+		add(fmt.Sprintf("错误信息不一致: %s=%q %s=%q", leftName, a.ErrorMessage, rightName, b.ErrorMessage))
+		addTag("errmsg_mismatch")
 	}
 	if a.OK && b.OK {
 		shapeOnly := false
@@ -1366,17 +1363,13 @@ func diffResults(c Case, a, b StmtResult, leftName, rightName string) (diffs []s
 	sort.Strings(tags)
 	productBug = false
 	for _, t := range tags {
-		if t == "success_mismatch" || t == "errcode_mismatch" || t == "payload_diff" || t == "columns_mismatch" {
+		if t == "success_mismatch" || t == "errcode_mismatch" || t == "payload_diff" || t == "columns_mismatch" || t == "errmsg_mismatch" {
 			productBug = true
 		}
 	}
-	// shape_only 不算产品缺陷
+	// shape_only 单独出现时不算产品缺陷（仍计入不一致明细）
 	if len(tags) == 1 && tags[0] == "shape_only" {
 		productBug = false
-	}
-	if len(tags) == 1 && tags[0] == "errmsg_shape" {
-		productBug = false
-		diffs = nil
 	}
 	return diffs, tags, productBug
 }
@@ -1518,10 +1511,13 @@ func renderReport(cases []Case, elasticsearchP, dfSession, dfOnce *PhaseReport, 
 	fmt.Fprintf(&b, "- Elasticsearch 直连成功/失败/跳过: **%d** / **%d** / **%d**\n", elasticsearchP.Success, elasticsearchP.Failed, elasticsearchP.Skipped)
 	fmt.Fprintf(&b, "- Dataflow 会话模式成功/失败: **%d** / **%d**\n", dfSession.Success, dfSession.Failed)
 	fmt.Fprintf(&b, "- Dataflow 一次性模式成功/失败: **%d** / **%d**\n", dfOnce.Success, dfOnce.Failed)
-	fmt.Fprintf(&b, "- Elasticsearch vs 会话模式 不一致: **%d**（产品缺陷标记 %d）\n", len(diffSession), countBugs(diffSession))
-	fmt.Fprintf(&b, "- Elasticsearch vs 一次性模式 不一致: **%d**（产品缺陷标记 %d）\n", len(diffOnce), countBugs(diffOnce))
-	fmt.Fprintf(&b, "- 会话 vs 一次性 不一致: **%d**（产品缺陷标记 %d）\n", len(diffModes), countBugs(diffModes))
-	fmt.Fprintf(&b, "- 守卫/观察用例: **%d**\n\n", len(guards))
+	ds, ps := countDesignDiffs(diffSession)
+	do, po := countDesignDiffs(diffOnce)
+	dm, pm := countDesignDiffs(diffModes)
+	fmt.Fprintf(&b, "- Elasticsearch vs 会话模式 完全一致/不一致: **%d** / **%d**（不一致中「设计差异」%d / 「产品缺陷」%d）\n", len(cases)-len(diffSession), len(diffSession), ds, ps)
+	fmt.Fprintf(&b, "- Elasticsearch vs 一次性模式 完全一致/不一致: **%d** / **%d**（不一致中「设计差异」%d / 「产品缺陷」%d）\n", len(cases)-len(diffOnce), len(diffOnce), do, po)
+	fmt.Fprintf(&b, "- 会话 vs 一次性 完全一致/不一致: **%d** / **%d**（不一致中「设计差异」%d / 「产品缺陷」%d）\n", len(cases)-len(diffModes), len(diffModes), dm, pm)
+	fmt.Fprintf(&b, "- 守卫/观察用例: **%d**（不一致时计入明细并以设计差异标记）\n\n", len(guards))
 
 	b.WriteString("## 测试说明\n\n")
 	b.WriteString("- 三轮逻辑用例集相同；Dataflow 两轮 SQL 文本完全一致。\n")
@@ -1531,8 +1527,8 @@ func renderReport(cases []Case, elasticsearchP, dfSession, dfOnce *PhaseReport, 
 	b.WriteString("- INSERT 后两侧均 `_refresh`，避免 refresh 间隔误判。\n")
 	b.WriteString("- 无 `ORDER BY` 按多重集合比较；带确定性 `ORDER BY` 按顺序比较。\n")
 	b.WriteString("- **错误码映射**：索引不存在 → 1146；未知列 → 1054；重复 `_id` → 1062；其余 ES/网关错误 → 1105；语法 → 1064。\n")
-	b.WriteString("- 语法类错误不要求文案一致；**仅列名/类型形态不同、载荷等价**记 `shape_only`，不计入产品缺陷。\n")
-	b.WriteString("- **守卫**：无 LIMIT / 超限 / 无 WHERE 的 UPDATE·DELETE / JOIN 等为设计限制，不计入兼容性缺陷。\n")
+	b.WriteString("- 错误信息（含两端同为 1064）一律比较并报告差异；**仅列名/类型形态不同、载荷等价**记 `shape_only`（仍计入不一致）。\n")
+	b.WriteString("- **守卫 / 观察**：无 LIMIT / 超限 / 无 WHERE 的 UPDATE·DELETE / JOIN 等为设计限制；**全部参与对比**，不一致计入 mismatch 并标记为「设计差异」。\n")
 	b.WriteString("- **SHOW**：网关忽略 `USE name` 前缀、按会话库转调；一次性模式（会话≠elasticsearch）的 SHOW 不纳入对比。\n")
 	b.WriteString("- 连接均关闭 TLS；密码仅通过 flag 传入，不写入本报告。\n\n")
 
@@ -1607,9 +1603,6 @@ func renderReport(cases []Case, elasticsearchP, dfSession, dfOnce *PhaseReport, 
 		m := map[string]*st{}
 		var order []string
 		for _, c := range cases {
-			if c.Guard || c.ObserveOnly {
-				continue
-			}
 			if _, ok := m[c.Category]; !ok {
 				m[c.Category] = &st{}
 				order = append(order, c.Category)
@@ -1621,9 +1614,6 @@ func renderReport(cases []Case, elasticsearchP, dfSession, dfOnce *PhaseReport, 
 			bad[d.ID] = true
 		}
 		for _, c := range cases {
-			if c.Guard || c.ObserveOnly {
-				continue
-			}
 			if bad[c.ID] {
 				m[c.Category].bad++
 			}
@@ -1643,7 +1633,9 @@ func renderReport(cases []Case, elasticsearchP, dfSession, dfOnce *PhaseReport, 
 	} else {
 		for _, d := range diffSession {
 			bug := ""
-			if d.ProductBug {
+			if d.Design {
+				bug = " 【设计】"
+			} else if d.ProductBug {
 				bug = " **[产品缺陷]**"
 			}
 			fmt.Fprintf(&b, "### `%s` (%s)%s\n\n", d.ID, d.Category, bug)
@@ -1665,23 +1657,13 @@ func renderReport(cases []Case, elasticsearchP, dfSession, dfOnce *PhaseReport, 
 		}
 	}
 
-	b.WriteString("## 守卫 / 观察用例现象\n\n")
+	b.WriteString("## 守卫 / 观察用例汇总（设计差异，已计入不一致明细）\n\n")
 	for _, g := range guards {
 		fmt.Fprintf(&b, "- `%s` (%s): %s\n", g.ID, g.Category, g.Note)
 		fmt.Fprintf(&b, "  - session: ok=%v err=%d %s\n", g.Session.OK, g.Session.ErrorNumber, g.Session.ErrorMessage)
 	}
 	b.WriteByte('\n')
 	return b.String()
-}
-
-func countBugs(diffs []DiffItem) int {
-	n := 0
-	for _, d := range diffs {
-		if d.ProductBug {
-			n++
-		}
-	}
-	return n
 }
 
 func findingsSection(diffSession, diffModes []DiffItem, dfSession *PhaseReport) string {
@@ -1706,7 +1688,9 @@ func findingsSection(diffSession, diffModes []DiffItem, dfSession *PhaseReport) 
 	fmt.Fprintf(&b, "6. **转发守卫**：grd-04/05 无 WHERE → %s / %s。\n",
 		check("grd-04", func(r StmtResult) bool { return !r.OK && r.ErrorNumber == 1105 }),
 		check("grd-05", func(r StmtResult) bool { return !r.OK && r.ErrorNumber == 1105 }))
-	fmt.Fprintf(&b, "7. **载荷一致性**：Elasticsearch vs 会话不一致 %d 条（缺陷标记 %d）。\n", len(diffSession), countBugs(diffSession))
-	fmt.Fprintf(&b, "8. **双路径一致性**：会话 vs 一次性不一致 %d 条（缺陷标记 %d）。\n", len(diffModes), countBugs(diffModes))
+	ds, ps := countDesignDiffs(diffSession)
+	dm, pm := countDesignDiffs(diffModes)
+	fmt.Fprintf(&b, "7. **载荷一致性**：Elasticsearch vs 会话不一致 %d 条（设计差异 %d / 产品缺陷 %d）。\n", len(diffSession), ds, ps)
+	fmt.Fprintf(&b, "8. **双路径一致性**：会话 vs 一次性不一致 %d 条（设计差异 %d / 产品缺陷 %d）。\n", len(diffModes), dm, pm)
 	return b.String()
 }

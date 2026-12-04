@@ -42,8 +42,9 @@ func (k *KafkaClient) Ping(ctx context.Context) error {
 	return err
 }
 
-// kafkaBrokers 解析 host：逗号分隔；每项可以是 host 或 host:port，无端口时用 port。
-func kafkaBrokers(host string, port int) []string {
+// splitHostPorts 解析 host：逗号分隔；每项可以是 host 或 host:port，无端口时用 port。
+// kafka / rabbitmq 共用。
+func splitHostPorts(host string, port int) []string {
 	var out []string
 	for _, p := range strings.Split(host, ",") {
 		p = strings.TrimSpace(p)
@@ -60,7 +61,7 @@ func kafkaBrokers(host string, port int) []string {
 }
 
 func openKafka(c DBConfig, tlsCfg *tls.Config) (*KafkaClient, error) {
-	brokers := kafkaBrokers(c.Host, c.Port)
+	brokers := splitHostPorts(c.Host, c.Port)
 	if len(brokers) == 0 {
 		return nil, fmt.Errorf("empty kafka brokers")
 	}

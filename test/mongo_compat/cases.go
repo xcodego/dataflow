@@ -7,10 +7,10 @@ type Case struct {
 	SQL           string // 发给 Dataflow 的语句（SQL 或 mongo shell）；直连执行语义等价操作
 	Ordered       bool
 	Unordered     bool
-	Guard         bool
+	Guard         bool // 守卫边界；不一致计入 mismatch，标记为设计差异
 	SkipDirect    bool
 	SyntaxOrArity bool
-	ObserveOnly   bool
+	ObserveOnly   bool // 观察项；不一致计入 mismatch，标记为设计差异
 	Note          string
 }
 

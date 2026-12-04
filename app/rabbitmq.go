@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -18,13 +19,15 @@ import (
 )
 
 // RabbitClient 是到 RabbitMQ 的 AMQP 连接，并用 Management HTTP API 列队列。
+// addrs 可含多个节点（host:port）；每次拨号随机打乱顺序再依次尝试，连上其一即可。
 type RabbitClient struct {
 	mu             sync.Mutex
 	conn           *amqp.Connection
-	uri            amqp.URI
+	addrs          []string // host:port，拨号候选
+	uri            amqp.URI // 用户/密码/vhost/scheme；Host/Port 在拨号时按当前地址填充
 	tlsCfg         *tls.Config
 	dialTimeout    time.Duration
-	ManagementURL  string // 如 http://127.0.0.1:15672
+	ManagementURL  string // 如 http://127.0.0.1:15672（取首个地址的主机 + management_port）
 	user, password string
 	HTTP           *http.Client
 	Vhost          string
@@ -73,6 +76,9 @@ func (r *RabbitClient) dialLocked(ctx context.Context) error {
 		_ = r.conn.Close()
 		r.conn = nil
 	}
+	if len(r.addrs) == 0 {
+		return fmt.Errorf("no rabbitmq addresses")
+	}
 	deadline := r.dialTimeout
 	if deadline <= 0 {
 		deadline = 5 * time.Second
@@ -82,22 +88,43 @@ func (r *RabbitClient) dialLocked(ctx context.Context) error {
 			deadline = d
 		}
 	}
-	cfg := amqp.Config{
-		Vhost: r.uri.Vhost,
-		Dial: func(network, addr string) (net.Conn, error) {
-			d := net.Dialer{Timeout: deadline}
-			return d.DialContext(ctx, network, addr)
-		},
-		Heartbeat:       10 * time.Second,
-		Locale:          "en_US",
-		TLSClientConfig: r.tlsCfg,
+	order := append([]string(nil), r.addrs...)
+	rand.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
+	var errs []string
+	for _, addr := range order {
+		host, portStr, err := net.SplitHostPort(addr)
+		if err != nil {
+			errs = append(errs, addr+": "+err.Error())
+			continue
+		}
+		port, err := strconv.Atoi(portStr)
+		if err != nil {
+			errs = append(errs, addr+": bad port")
+			continue
+		}
+		uri := r.uri
+		uri.Host = host
+		uri.Port = port
+		cfg := amqp.Config{
+			Vhost: uri.Vhost,
+			Dial: func(network, a string) (net.Conn, error) {
+				d := net.Dialer{Timeout: deadline}
+				return d.DialContext(ctx, network, a)
+			},
+			Heartbeat:       10 * time.Second,
+			Locale:          "en_US",
+			TLSClientConfig: r.tlsCfg,
+		}
+		conn, err := amqp.DialConfig(uri.String(), cfg)
+		if err != nil {
+			errs = append(errs, addr+": "+err.Error())
+			continue
+		}
+		r.conn = conn
+		r.uri = uri
+		return nil
 	}
-	conn, err := amqp.DialConfig(r.uri.String(), cfg)
-	if err != nil {
-		return err
-	}
-	r.conn = conn
-	return nil
+	return fmt.Errorf("rabbitmq dial: %s", strings.Join(errs, "; "))
 }
 
 // ListQueues 经 Management API 列出当前 vhost 的队列名。
@@ -136,6 +163,10 @@ func (r *RabbitClient) ListQueues(ctx context.Context) ([]string, error) {
 }
 
 func openRabbit(c DBConfig, tlsCfg *tls.Config) (*RabbitClient, error) {
+	addrs := splitHostPorts(c.Host, c.Port)
+	if len(addrs) == 0 {
+		return nil, fmt.Errorf("empty rabbitmq addresses")
+	}
 	vhost := c.Database
 	if vhost == "" {
 		vhost = "/"
@@ -146,10 +177,12 @@ func openRabbit(c DBConfig, tlsCfg *tls.Config) (*RabbitClient, error) {
 		scheme = "amqps"
 		mgmtScheme = "https"
 	}
+	mgmtHost, _, err := net.SplitHostPort(addrs[0])
+	if err != nil {
+		return nil, fmt.Errorf("rabbitmq address %q: %w", addrs[0], err)
+	}
 	uri := amqp.URI{
 		Scheme:   scheme,
-		Host:     c.Host,
-		Port:     c.Port,
 		Username: c.User,
 		Password: c.Password,
 		Vhost:    vhost,
@@ -168,10 +201,11 @@ func openRabbit(c DBConfig, tlsCfg *tls.Config) (*RabbitClient, error) {
 		TLSClientConfig:     tlsCfg,
 	}
 	return &RabbitClient{
+		addrs:         addrs,
 		uri:           uri,
 		tlsCfg:        tlsCfg,
 		dialTimeout:   dialTimeout,
-		ManagementURL: fmt.Sprintf("%s://%s", mgmtScheme, net.JoinHostPort(c.Host, strconv.Itoa(mgmtPort))),
+		ManagementURL: fmt.Sprintf("%s://%s", mgmtScheme, net.JoinHostPort(mgmtHost, strconv.Itoa(mgmtPort))),
 		user:          c.User,
 		password:      c.Password,
 		HTTP:          &http.Client{Timeout: httpTimeout, Transport: transport},

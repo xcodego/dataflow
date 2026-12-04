@@ -10,15 +10,15 @@ type Case struct {
 	Ordered bool
 	// Unordered：按多重集合比较（默认无 ORDER BY 的查询 / SHOW）。
 	Unordered bool
-	// Guard：守卫边界。直连成功或不适用 vs Dataflow 1105 记为预期现象，不计入产品缺陷。
+	// Guard：守卫边界；不一致计入 mismatch，标记为设计差异。
 	Guard bool
 	// SkipDirect：直连阶段跳过（网关专用语义 / 仅 Dataflow 路径）；只比较会话 vs 一次性。
 	SkipDirect bool
-	// SyntaxOrArity：语法类错误，不要求错误文案一致。
+	// SyntaxOrArity：语法类错误标记（错误文案仍参与对比）。
 	SyntaxOrArity bool
 	// RefreshAfter：执行成功后对 compat_elasticsearch_* 做 _refresh（INSERT 可见性）。
 	RefreshAfter bool
-	// ObserveOnly：观察项（如 _id 不能出现在 WHERE），记入报告但不计入主对比缺陷。
+	// ObserveOnly：观察项（如 _id 不能出现在 WHERE）；不一致计入 mismatch，标记为设计差异。
 	ObserveOnly bool
 	Note        string
 }

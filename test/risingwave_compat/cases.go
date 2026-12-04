@@ -13,9 +13,9 @@ type Case struct {
 	// PrepArgs 仅 Kind=prepare 时使用（占位符在用例里写 ?；直连 pgx 时脚手架改写为 $n）
 	PrepArgs []any
 	Note     string
-	// Guard: 转发守卫边界用例；直连成功 vs Dataflow 1105 记现象，不计入产品缺陷
+	// Guard: 转发守卫边界用例；不一致计入 mismatch，标记为设计差异
 	Guard bool
-	// ObserveOnly: 库名改写 / FLUSH / SHOW TABLES 列名 / 事务设计差异等，单独观察，不计入主对比缺陷
+	// ObserveOnly: 库名改写 / FLUSH / SHOW TABLES 列名 / 事务设计差异等；不一致计入 mismatch，标记为设计差异
 	ObserveOnly bool
 }
 
@@ -202,7 +202,7 @@ LIMIT 10000`},
 		{ID: "ddl-10", Category: "DDL", Kind: "exec", SQL: `ALTER TABLE compat_child ADD COLUMN tag VARCHAR`},
 		{ID: "ddl-11", Category: "DDL", Kind: "query", Ordered: true, ObserveOnly: true,
 			SQL:  `SHOW TABLES`,
-			Note: "直连列名 Name；Dataflow 网关为 Tables_in_rw（设计差异）"},
+			Note: "直连列名 Name；Dataflow 网关为 Tables_in_<logicalDB>（设计差异）"},
 		{ID: "ddl-12", Category: "DDL", Kind: "query", Ordered: false, SQL: `DESCRIBE compat_users`},
 		{ID: "ddl-13", Category: "DDL", Kind: "exec", SQL: `CREATE TABLE compat_tmp_drop (id INT PRIMARY KEY, v VARCHAR)`},
 		{ID: "ddl-14", Category: "DDL", Kind: "exec", SQL: `DROP TABLE compat_tmp_drop`},
@@ -220,11 +220,11 @@ LIMIT 10000`},
 
 		// ---------- 库名限定（设计：非 USE name <stmt> 不允许指定库名） ----------
 		{ID: "rw-01", Category: "REWRITE", Kind: "query", Ordered: true, ObserveOnly: true,
-			SQL:  "SELECT id, name FROM `rw`.`compat_users` WHERE id = 1 LIMIT 1",
-			Note: "非 USE name <stmt> 带库名限定：设计上不允许，记现象不计入缺陷"},
+			SQL:  "SELECT id, name FROM `risingwave`.`compat_users` WHERE id = 1 LIMIT 1",
+			Note: "非 USE name <stmt> 带库名限定：设计上不允许，不一致记为设计差异"},
 		{ID: "rw-02", Category: "REWRITE", Kind: "query", Ordered: true, ObserveOnly: true,
 			SQL:  "SELECT id FROM `mysql`.`compat_users` WHERE id = 1 LIMIT 1",
-			Note: "跨逻辑库名限定：设计上不允许/应拒绝，记现象不计入缺陷"},
+			Note: "跨逻辑库名限定：设计上不允许/应拒绝，不一致记为设计差异"},
 
 		// ---------- FLUSH（RisingWave 语义；Dataflow 关键字白名单不含 FLUSH） ----------
 		{ID: "flush-01", Category: "FLUSH", Kind: "exec", ObserveOnly: true,

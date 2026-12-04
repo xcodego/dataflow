@@ -35,7 +35,7 @@ var dbTypes = map[string]struct {
 	"clickhouse":    {9000, []string{"host", "user", "database"}, withTLS("port", "password")},            // ClickHouse 原生协议
 	"risingwave":    {4566, []string{"host", "user", "database"}, withTLS("port", "password")},            // RisingWave，PostgreSQL 协议
 	"kafka":         {9092, []string{"host"}, withTLS("port", "user", "password")},                        // Kafka；host 可逗号分隔多个 broker（可带 :port）
-	"rabbitmq":      {5672, []string{"host", "user"}, withTLS("port", "password", "database")},            // RabbitMQ；database 为 vhost（默认 /）
+	"rabbitmq":      {5672, []string{"host", "user"}, withTLS("port", "password", "database")},            // RabbitMQ；host 可逗号多地址（可带 :port），拨号随机顺序；database 为 vhost（默认 /）
 	"s3":            {443, []string{"user", "password", "region"}, withTLS("host", "port", "path_style")}, // AWS S3 / 兼容存储；host 空则用 AWS 默认端点
 	"redis":         {6379, []string{"host"}, withTLS("port", "user", "password", "database")},
 	"redis_cluster": {6379, []string{"host"}, withTLS("port", "user", "password", "host_from", "host_to")},

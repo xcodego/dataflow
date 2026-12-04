@@ -437,7 +437,7 @@ func (c *conn) writeBinaryResultCols(cols []resultCol, rows [][]sql.NullString) 
 func appendBinaryField(p []byte, col resultCol, s string) ([]byte, error) {
 	switch col.typ {
 	case mysqlTypeTiny:
-		n, err := strconv.ParseInt(s, 10, 64)
+		n, err := strconv.ParseInt(normalizeMySQLTinyText(s), 10, 64)
 		if err != nil {
 			return nil, newErr(1105, "HY000", "bad TINY value %q", s)
 		}
@@ -480,9 +480,9 @@ func appendBinaryField(p []byte, col resultCol, s string) ([]byte, error) {
 		}
 		return binary.LittleEndian.AppendUint64(p, math.Float64bits(f)), nil
 	case mysqlTypeDate, mysqlTypeDateTime, mysqlTypeTimestamp:
-		return appendBinaryDateTime(p, col.typ, s)
+		return appendBinaryDateTime(p, col.typ, normalizeMySQLTemporalText(col, s))
 	case mysqlTypeTime:
-		return appendBinaryTime(p, s)
+		return appendBinaryTime(p, normalizeMySQLTemporalText(col, s))
 	default:
 		return appendLenencStr(p, s), nil
 	}

@@ -1,37 +1,40 @@
 # TiDB vs Dataflow SQL 兼容性测试报告
 
-- 生成时间: 2026-12-04T13:20:16+08:00
-- 总测试用例数: **112**
-- TiDB 成功/失败: **104** / **8**
-- Dataflow 会话模式（`USE` 后执行）成功/失败: **104** / **8**
-- Dataflow 一次性模式（`USE name <stmt>`）成功/失败: **104** / **8**
-- TiDB vs 会话模式 完全一致/不一致: **112** / **0**
-- TiDB vs 一次性模式 完全一致/不一致: **112** / **0**
-- 会话模式 vs 一次性模式 完全一致/不一致: **112** / **0**
+- 生成时间: 2026-12-04T18:40:40+08:00
+- 总测试用例数: **117**（其中守卫 **5**）
+- TiDB 成功/失败: **109** / **8**
+- Dataflow 会话模式（`USE` 后执行）成功/失败: **104** / **13**
+- Dataflow 一次性模式（`USE name <stmt>`）成功/失败: **104** / **13**
+- TiDB vs 会话模式 完全一致/不一致: **111** / **6**（不一致中「设计差异」5 / 「产品缺陷」1）
+- TiDB vs 一次性模式 完全一致/不一致: **111** / **6**（不一致中「设计差异」5 / 「产品缺陷」1）
+- 会话模式 vs 一次性模式 完全一致/不一致: **117** / **0**（不一致中「设计差异」0 / 「产品缺陷」0）
 
 ## 测试说明
 
 - 三轮使用完全相同的 SQL 集；每轮前独立 `DROP TABLE IF EXISTS` 初始化。
 - Dataflow **会话模式**：连接后 `USE tidb`，再执行原始 stmt。
 - Dataflow **一次性模式**：会话先 `USE` 到**非** `tidb` 的库（默认 `db`），每条语句写成 `USE tidb <stmt>`；执行后校验 `DATABASE()` 仍为非目标库。
-- 无确定性 `ORDER BY` 的查询不比较结果行；有序查询按顺序比较。
-- SQL 均在 Dataflow 允许范围内（合法 `LIMIT`/`WHERE`）；守卫差异不计入本报告。
-- 两端同为语法错误（1064）时不比较错误文案。
+- 有确定性 `ORDER BY` 的查询按序比较；无 `ORDER BY` 按多重集合比较。
+- 字段类型按 `normalizeType` 规范化后比较。
+- 错误信息（含两端同为 1064）一律比较并报告差异。
+- 守卫边界用例**全部参与对比**；若不一致计入 mismatch，并标记为「设计差异」（非「产品缺陷」）。
 - 连接均关闭 TLS。
 
 ## 执行耗时统计
 
 | 端 | 总耗时(ms) | 平均(ms) | 成功 | 失败 |
 |---|---:|---:|---:|---:|
-| TiDB 直连 | 769.304 | 6.869 | 104 | 8 |
-| Dataflow 会话 | 826.970 | 7.384 | 104 | 8 |
-| Dataflow 一次性 | 922.808 | 8.239 | 104 | 8 |
+| TiDB 直连 | 651.923 | 5.572 | 109 | 8 |
+| Dataflow 会话 | 739.579 | 6.321 | 104 | 13 |
+| Dataflow 一次性 | 737.535 | 6.304 | 104 | 13 |
 
 ## 不一致原因汇总（TiDB vs Dataflow 会话模式）
 
 | 差异类型 | 涉及用例数 |
 |---|---:|
-| （无） | 0 |
+| 错误信息不一致 | 6 |
+| 成功/失败不一致 | 5 |
+| 错误码不一致 | 5 |
 
 - 仅字段类型元数据不一致（结果数据相同）: **0**
 - 两边都成功但结果数据不同: **0**
@@ -40,7 +43,9 @@
 
 | 差异类型 | 涉及用例数 |
 |---|---:|
-| （无） | 0 |
+| 错误信息不一致 | 6 |
+| 成功/失败不一致 | 5 |
+| 错误码不一致 | 5 |
 
 - 仅字段类型元数据不一致（结果数据相同）: **0**
 - 两边都成功但结果数据不同: **0**
@@ -60,9 +65,9 @@
 2. **LastInsertId**：自增写入相关不一致 **0** 条。 本轮未再观察到 LastInsertId 差异。
 3. **事务**：事务控制语句仍被拒绝/不一致的相关检查点 **0/6**。 本轮事务语句表现与 TiDB 对齐。
 4. **预处理**：预处理相关差异/拒绝 **0/5**。 本轮预处理表现与 TiDB 对齐。
-5. **转发守卫**：LIMIT / OFFSET / WHERE 限制为 Dataflow 正常设计，本轮不纳入差异对比；用例均在 `max_query_limit`/`max_query_offset` 内，且 `UPDATE`/`DELETE` 带 `WHERE`。
+5. **转发守卫**：LIMIT / OFFSET / WHERE 限制为 Dataflow 正常设计；守卫边界若与直连不一致，计入不一致并以「设计差异」标记。
 6. **无 FROM 的 SELECT**：本轮无 FROM 表达式结果与 TiDB 一致。 对照带 `FROM` 的同表达式路径，行数据未出现额外分叉。
-7. **行数据一致性**：仅字段类型不同、行数据相同 **0**；两端都成功但行数据不同 **0**。 常规带 LIMIT 的 DDL/DML/SELECT/JOIN/聚合结果与 TiDB 对齐。
+7. **行数据一致性**：仅字段类型不同、行数据相同 **0**（已计入不一致）；两端都成功但行数据不同 **0**。 常规带 LIMIT 的 DDL/DML/SELECT/JOIN/聚合结果与 TiDB 对齐。
 
 **双路径一致性**：会话模式与 `USE name <stmt>` 一次性模式本轮结果完全一致。
 
@@ -78,7 +83,8 @@
 | TYPE | 8 | 8 | 0 |
 | TX | 13 | 13 | 0 |
 | PREPARE | 5 | 5 | 0 |
-| ERROR | 14 | 14 | 0 |
+| ERROR | 14 | 13 | 1 |
+| GUARD | 5 | 0 | 5 |
 | FUNC | 8 | 8 | 0 |
 
 ## 分类统计（TiDB vs 一次性模式）
@@ -93,7 +99,8 @@
 | TYPE | 8 | 8 | 0 |
 | TX | 13 | 13 | 0 |
 | PREPARE | 5 | 5 | 0 |
-| ERROR | 14 | 14 | 0 |
+| ERROR | 14 | 13 | 1 |
+| GUARD | 5 | 0 | 5 |
 | FUNC | 8 | 8 | 0 |
 
 ## 分类统计（会话 vs 一次性）
@@ -109,6 +116,7 @@
 | TX | 13 | 13 | 0 |
 | PREPARE | 5 | 5 | 0 |
 | ERROR | 14 | 14 | 0 |
+| GUARD | 5 | 5 | 0 |
 | FUNC | 8 | 8 | 0 |
 
 ## 用例覆盖说明
@@ -177,6 +185,12 @@
 - UPPER / LENGTH / COALESCE / IF / CONCAT
 - DATE_FORMAT / JSON_OBJECT / CAST
 - 无 FROM（网关本地求值）与有 FROM（转发 TiDB）对照
+
+**转发守卫边界（设计差异）**（`GUARD`）
+
+- 无 LIMIT 的 SELECT
+- 超大 LIMIT / OFFSET
+- 无 WHERE 的 UPDATE / DELETE
 
 ### 用例清单
 
@@ -277,6 +291,11 @@
 | `err-12` | ERROR | 带 WHERE 的幂等 UPDATE |
 | `err-13` | ERROR | 带 WHERE 的 0 行 DELETE |
 | `err-14` | ERROR | LIMIT/OFFSET 在允许范围内 |
+| `guard-01` | GUARD | 无 LIMIT 的 SELECT |
+| `guard-02` | GUARD | LIMIT 超过 max_query_limit |
+| `guard-03` | GUARD | OFFSET 超过 max_query_offset |
+| `guard-04` | GUARD | 无 WHERE 的 UPDATE |
+| `guard-05` | GUARD | 无 WHERE 的 DELETE |
 | `ddl-13` | DDL | ALTER TABLE compat_child DROP COLUMN tag |
 | `ddl-14` | DDL | ALTER TABLE compat_child ADD COLUMN tag VARCHAR(32) NULL |
 | `ddl-15` | DDL | SHOW TABLES LIKE 'compat_%' |
@@ -295,13 +314,397 @@
 | `fn-07` | FUNC | 无 FROM：裸 CAST |
 | `fn-08` | FUNC | 有 FROM：转发 TiDB |
 
-## TiDB vs Dataflow 会话模式 — 不一致明细
+## ⚠️ TiDB vs Dataflow 会话模式 — 不一致明细
 
-无不一致用例。
+### ❌ [1] `err-04` (ERROR)
 
-## TiDB vs Dataflow 一次性模式 — 不一致明细
+**原始 SQL**
 
-无不一致用例。
+```sql
+SELEC id FROM compat_users LIMIT 1
+```
+
+**具体差异**
+
+- 错误信息不一致: tidb="You have an error in your SQL syntax; check the manual that corresponds to your TiDB version for the right syntax to use line 1 column 5 near \"SELEC id FROM compat_users LIMIT 1\" " dataflow_session="You have an error in your SQL syntax near 'SELEC'"
+
+**TiDB 执行结果**
+
+```
+ok=false duration_ms=0.345
+error_number=1064 sql_state=42000
+error_message=You have an error in your SQL syntax; check the manual that corresponds to your TiDB version for the right syntax to use line 1 column 5 near "SELEC id FROM compat_users LIMIT 1" 
+```
+
+**Dataflow 会话 执行结果**
+
+```
+ok=false duration_ms=0.126
+error_number=1064 sql_state=42000
+error_message=You have an error in your SQL syntax near 'SELEC'
+```
+
+---
+
+### ❌ [2] 【设计】`guard-01` (GUARD)
+
+**原始 SQL**
+
+```sql
+SELECT id FROM compat_users
+```
+
+**具体差异**
+
+- 成功/失败不一致: tidb_ok=true dataflow_session_ok=false
+- 错误码不一致: tidb=0 dataflow_session=1105
+- 错误信息不一致: tidb="" dataflow_session="SELECT must have a LIMIT clause, limit is at most 10000"
+
+**TiDB 执行结果**
+
+```
+ok=true duration_ms=0.607
+rows_affected=0 last_insert_id=0
+columns=[id]
+types=[BIGINT]
+rows(4)=[1], [2], [3], [4]
+```
+
+**Dataflow 会话 执行结果**
+
+```
+ok=false duration_ms=0.144
+error_number=1105 sql_state=HY000
+error_message=SELECT must have a LIMIT clause, limit is at most 10000
+```
+
+---
+
+### ❌ [3] 【设计】`guard-02` (GUARD)
+
+**原始 SQL**
+
+```sql
+SELECT id FROM compat_users ORDER BY id LIMIT 10001
+```
+
+**具体差异**
+
+- 成功/失败不一致: tidb_ok=true dataflow_session_ok=false
+- 错误码不一致: tidb=0 dataflow_session=1105
+- 错误信息不一致: tidb="" dataflow_session="LIMIT 10001 exceeds the maximum allowed 10000"
+
+**TiDB 执行结果**
+
+```
+ok=true duration_ms=0.619
+rows_affected=0 last_insert_id=0
+columns=[id]
+types=[BIGINT]
+rows(4)=[1], [2], [3], [4]
+```
+
+**Dataflow 会话 执行结果**
+
+```
+ok=false duration_ms=0.129
+error_number=1105 sql_state=HY000
+error_message=LIMIT 10001 exceeds the maximum allowed 10000
+```
+
+---
+
+### ❌ [4] 【设计】`guard-03` (GUARD)
+
+**原始 SQL**
+
+```sql
+SELECT id FROM compat_users ORDER BY id LIMIT 1 OFFSET 1000001
+```
+
+**具体差异**
+
+- 成功/失败不一致: tidb_ok=true dataflow_session_ok=false
+- 错误码不一致: tidb=0 dataflow_session=1105
+- 错误信息不一致: tidb="" dataflow_session="OFFSET 1000001 exceeds the maximum allowed 1000000"
+
+**TiDB 执行结果**
+
+```
+ok=true duration_ms=0.578
+rows_affected=0 last_insert_id=0
+columns=[id]
+types=[BIGINT]
+rows(0)=[]
+```
+
+**Dataflow 会话 执行结果**
+
+```
+ok=false duration_ms=0.100
+error_number=1105 sql_state=HY000
+error_message=OFFSET 1000001 exceeds the maximum allowed 1000000
+```
+
+---
+
+### ❌ [5] 【设计】`guard-04` (GUARD)
+
+**原始 SQL**
+
+```sql
+UPDATE compat_users SET age = age
+```
+
+**具体差异**
+
+- 成功/失败不一致: tidb_ok=true dataflow_session_ok=false
+- 错误码不一致: tidb=0 dataflow_session=1105
+- 错误信息不一致: tidb="" dataflow_session="UPDATE must have a WHERE clause"
+
+**TiDB 执行结果**
+
+```
+ok=true duration_ms=0.621
+rows_affected=0 last_insert_id=0
+```
+
+**Dataflow 会话 执行结果**
+
+```
+ok=false duration_ms=0.083
+error_number=1105 sql_state=HY000
+error_message=UPDATE must have a WHERE clause
+```
+
+---
+
+### ❌ [6] 【设计】`guard-05` (GUARD)
+
+**原始 SQL**
+
+```sql
+DELETE FROM compat_empty
+```
+
+**具体差异**
+
+- 成功/失败不一致: tidb_ok=true dataflow_session_ok=false
+- 错误码不一致: tidb=0 dataflow_session=1105
+- 错误信息不一致: tidb="" dataflow_session="DELETE must have a WHERE clause"
+
+**TiDB 执行结果**
+
+```
+ok=true duration_ms=1.114
+rows_affected=1 last_insert_id=0
+```
+
+**Dataflow 会话 执行结果**
+
+```
+ok=false duration_ms=0.064
+error_number=1105 sql_state=HY000
+error_message=DELETE must have a WHERE clause
+```
+
+---
+
+## ⚠️ TiDB vs Dataflow 一次性模式 — 不一致明细
+
+### ❌ [1] `err-04` (ERROR)
+
+**原始 SQL**
+
+```sql
+SELEC id FROM compat_users LIMIT 1
+```
+
+**具体差异**
+
+- 错误信息不一致: tidb="You have an error in your SQL syntax; check the manual that corresponds to your TiDB version for the right syntax to use line 1 column 5 near \"SELEC id FROM compat_users LIMIT 1\" " dataflow_once="You have an error in your SQL syntax near 'SELEC'"
+
+**TiDB 执行结果**
+
+```
+ok=false duration_ms=0.345
+error_number=1064 sql_state=42000
+error_message=You have an error in your SQL syntax; check the manual that corresponds to your TiDB version for the right syntax to use line 1 column 5 near "SELEC id FROM compat_users LIMIT 1" 
+```
+
+**Dataflow 一次性 执行结果**
+
+```
+ok=false duration_ms=0.057
+error_number=1064 sql_state=42000
+error_message=You have an error in your SQL syntax near 'SELEC'
+```
+
+---
+
+### ❌ [2] 【设计】`guard-01` (GUARD)
+
+**原始 SQL**
+
+```sql
+SELECT id FROM compat_users
+```
+
+**具体差异**
+
+- 成功/失败不一致: tidb_ok=true dataflow_once_ok=false
+- 错误码不一致: tidb=0 dataflow_once=1105
+- 错误信息不一致: tidb="" dataflow_once="SELECT must have a LIMIT clause, limit is at most 10000"
+
+**TiDB 执行结果**
+
+```
+ok=true duration_ms=0.607
+rows_affected=0 last_insert_id=0
+columns=[id]
+types=[BIGINT]
+rows(4)=[1], [2], [3], [4]
+```
+
+**Dataflow 一次性 执行结果**
+
+```
+ok=false duration_ms=0.073
+error_number=1105 sql_state=HY000
+error_message=SELECT must have a LIMIT clause, limit is at most 10000
+```
+
+---
+
+### ❌ [3] 【设计】`guard-02` (GUARD)
+
+**原始 SQL**
+
+```sql
+SELECT id FROM compat_users ORDER BY id LIMIT 10001
+```
+
+**具体差异**
+
+- 成功/失败不一致: tidb_ok=true dataflow_once_ok=false
+- 错误码不一致: tidb=0 dataflow_once=1105
+- 错误信息不一致: tidb="" dataflow_once="LIMIT 10001 exceeds the maximum allowed 10000"
+
+**TiDB 执行结果**
+
+```
+ok=true duration_ms=0.619
+rows_affected=0 last_insert_id=0
+columns=[id]
+types=[BIGINT]
+rows(4)=[1], [2], [3], [4]
+```
+
+**Dataflow 一次性 执行结果**
+
+```
+ok=false duration_ms=0.101
+error_number=1105 sql_state=HY000
+error_message=LIMIT 10001 exceeds the maximum allowed 10000
+```
+
+---
+
+### ❌ [4] 【设计】`guard-03` (GUARD)
+
+**原始 SQL**
+
+```sql
+SELECT id FROM compat_users ORDER BY id LIMIT 1 OFFSET 1000001
+```
+
+**具体差异**
+
+- 成功/失败不一致: tidb_ok=true dataflow_once_ok=false
+- 错误码不一致: tidb=0 dataflow_once=1105
+- 错误信息不一致: tidb="" dataflow_once="OFFSET 1000001 exceeds the maximum allowed 1000000"
+
+**TiDB 执行结果**
+
+```
+ok=true duration_ms=0.578
+rows_affected=0 last_insert_id=0
+columns=[id]
+types=[BIGINT]
+rows(0)=[]
+```
+
+**Dataflow 一次性 执行结果**
+
+```
+ok=false duration_ms=0.069
+error_number=1105 sql_state=HY000
+error_message=OFFSET 1000001 exceeds the maximum allowed 1000000
+```
+
+---
+
+### ❌ [5] 【设计】`guard-04` (GUARD)
+
+**原始 SQL**
+
+```sql
+UPDATE compat_users SET age = age
+```
+
+**具体差异**
+
+- 成功/失败不一致: tidb_ok=true dataflow_once_ok=false
+- 错误码不一致: tidb=0 dataflow_once=1105
+- 错误信息不一致: tidb="" dataflow_once="UPDATE must have a WHERE clause"
+
+**TiDB 执行结果**
+
+```
+ok=true duration_ms=0.621
+rows_affected=0 last_insert_id=0
+```
+
+**Dataflow 一次性 执行结果**
+
+```
+ok=false duration_ms=0.078
+error_number=1105 sql_state=HY000
+error_message=UPDATE must have a WHERE clause
+```
+
+---
+
+### ❌ [6] 【设计】`guard-05` (GUARD)
+
+**原始 SQL**
+
+```sql
+DELETE FROM compat_empty
+```
+
+**具体差异**
+
+- 成功/失败不一致: tidb_ok=true dataflow_once_ok=false
+- 错误码不一致: tidb=0 dataflow_once=1105
+- 错误信息不一致: tidb="" dataflow_once="DELETE must have a WHERE clause"
+
+**TiDB 执行结果**
+
+```
+ok=true duration_ms=1.114
+rows_affected=1 last_insert_id=0
+```
+
+**Dataflow 一次性 执行结果**
+
+```
+ok=false duration_ms=0.086
+error_number=1105 sql_state=HY000
+error_message=DELETE must have a WHERE clause
+```
+
+---
 
 ## Dataflow 会话 vs 一次性 — 模式间差异明细
 

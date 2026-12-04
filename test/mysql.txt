@@ -61,7 +61,9 @@
 - 对「仅字段类型不同、行数据相同」与「两端都成功但行数据不同」分开统计  
 - 会话模式 vs 一次性模式 的一致性汇总  
 
-输出目录建议：`test/mysql_compat/out/`（`REPORT.md`、`phase1_mysql.json`、`phase2_dataflow_session.json`、`phase3_dataflow_once.json`、`diff_*.json`）。
+报告写在 `test/mysql_compat/report.md`（与 `main.go` 同级）；中间结果目录：`test/mysql_compat/out/`（`phase1_mysql.json`、`phase2_dataflow_session.json`、`phase3_dataflow_once.json`、`diff_*.json`）。
+
+**差异报告原则（强制）**：凡对比项上两端不一致，一律写入报告（汇总计数 + 不一致明细），不得因「设计如此」「已知限制」「守卫边界」「观察用例」「类型归类等同」「错误文案」「NULL/包装形态」等原因省略或从不一致中剔除。允许在明细中标注「设计差异」与「产品缺陷」分类，但分类不能替代报告；读报告必须能定位每一处差异。
 
 ## 覆盖范围
 
@@ -92,10 +94,10 @@
 4. **预处理**：Prepare + 绑定参数（含 `DATE_FORMAT`）是否与直连一致，是否仍出现 1295。  
 5. **转发守卫**：无 `LIMIT` 的 `SELECT`、超限 `LIMIT`/`OFFSET`、无 `WHERE` 的 `UPDATE`/`DELETE` 的行为（设计限制，见文末）。  
 6. **无 FROM 的 SELECT**：是否仍由网关本地求值（如裸 `CAST`/`DATE_FORMAT`），与带 `FROM` 转发 MySQL 的路径对比。  
-7. **行数据一致性**：在忽略列类型后，带合法 `LIMIT`/`WHERE` 的常规 DDL/DML/SELECT/JOIN/聚合结果是否一致。  
+7. **行数据一致性**：带合法 `LIMIT`/`WHERE` 的常规 DDL/DML/SELECT/JOIN/聚合结果是否一致；列类型元数据差异也必须写入报告。  
 8. **双路径一致性**：会话 `USE mysql` 后执行，与 `USE mysql <stmt>`（会话当前库 ≠ `mysql`）结果是否一致。  
 
-基线报告可参考：`test/mysql_compat/out/REPORT.md`（若仍存在）。不要把旧报告当作本轮结果；必须重新执行各轮。可对照 `test/tidb_compat/` 的用例组织方式，但 SQL/断言以后端服务 `mysql` 为准。
+基线报告可参考：`test/mysql_compat/report.md`（若仍存在）。不要把旧报告当作本轮结果；必须重新执行各轮。可对照 `test/tidb_compat/` 的用例组织方式，但 SQL/断言以后端服务 `mysql` 为准。
 
 ## 安全与隔离
 
@@ -109,11 +111,11 @@
 
 - 必须实际连接并跑完各轮 + 对比，不能只生成 SQL 或只写程序不跑。  
 - 跑前确认后端服务 `mysql`（`3306`）与 Dataflow `3206`、逻辑库 `mysql` 可用。  
-- 最终在对话中给出：总用例、一致/不一致、主要差异结论，并给出 `REPORT.md` 路径。  
+- 最终在对话中给出：总用例、一致/不一致、主要差异结论，并给出 `report.md` 路径。  
 
--- dataflow 的 LIMIT / OFFSET / WHERE 限制是正常设计；主对比用例写在允许范围内，超限与无 WHERE 另作「守卫边界」用例记录现象，不把「直连成功 vs Dataflow 1105」算作产品缺陷
--- mysql select 没有 order by 的情况下（如 SELECT balance FROM compat_users WHERE id = 1 LIMIT 1），两次执行不保证返回同一套数据，因此不能算作差异；无确定性 ORDER BY 的结果按多重集合比较或不比较行序
--- sql 语法错误（1064）不要求错误 message 一致；错误码仍比较
+-- dataflow 的 LIMIT / OFFSET / WHERE 限制是正常设计；守卫边界用例仍必须对比并写入报告，标注为「设计差异」，不得省略
+-- mysql select 没有 order by 的情况下（如 SELECT balance FROM compat_users WHERE id = 1 LIMIT 1），两次执行不保证返回同一套数据；无确定性 ORDER BY 的结果按多重集合比较（比较方法，不是省略差异）
+-- sql 语法错误（1064）的错误 message / 错误码若不一致，一律写入报告（可标注设计/文案类差异）
 -- 所有测试用例，Dataflow 要两种方式来跑：一种是连接后 USE mysql 再执行 stmt；另一种是每条都 USE mysql <stmt>；还需要补充一点：USE mysql <stmt> 执行时，会话当前库不要是 mysql（先 USE 到其它逻辑库，如 tidb 或 redis），并校验执行后 DATABASE() 仍不是 mysql
--- 非 use xxx <stmt> stmt 不允许指定库名,这是设计要求,不是差异
--- 无 from 的 select 忽略类型差异,VARCHAR text longtext 都算是相等,但是不能是 varchar int ,int float 这种,就是把它归类为数字,字符串,数字分为整形,浮点型,就可以了
+-- 非 use xxx <stmt> stmt 不允许指定库名：属设计要求，但两端表现不一致时仍必须写入报告并标注「设计差异」
+-- 无 from 的 select：字段类型名差异也必须写入报告（可标注设计/元数据类）；不要因 VARCHAR/TEXT 归类相同而省略报告

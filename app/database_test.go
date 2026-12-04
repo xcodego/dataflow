@@ -40,6 +40,8 @@ func TestCreateSQL(t *testing.T) {
 			"CREATE DATABASE `k` WITH (type = 'kafka', host = 'a:9092,b:9094', port = 9092, user = 'root', password = '')"},
 		{"rabbitmq", DBConfig{Name: "rmq", Type: "rabbitmq", Host: "127.0.0.1", Port: 5672, User: "root", Password: "p0", Database: "/"},
 			"CREATE DATABASE `rmq` WITH (type = 'rabbitmq', host = '127.0.0.1', port = 5672, user = 'root', password = '', database = '/')"},
+		{"rabbitmq multi host", DBConfig{Name: "rmq", Type: "rabbitmq", Host: "127.0.0.1:5672,127.0.0.1:5673", Port: 5672, User: "root", Password: "p0"},
+			"CREATE DATABASE `rmq` WITH (type = 'rabbitmq', host = '127.0.0.1:5672,127.0.0.1:5673', port = 5672, user = 'root', password = '')"},
 		{"rabbitmq options", DBConfig{Name: "rmq", Type: "rabbitmq", Host: "h", Port: 5672, User: "u", Password: "p",
 			Options: map[string]string{"management_port": "15673", "connect_timeout": "7"}},
 			"CREATE DATABASE `rmq` WITH (type = 'rabbitmq', host = 'h', port = 5672, user = 'u', password = '', connect_timeout = '7', management_port = '15673')"},
@@ -171,14 +173,15 @@ func TestOpenDatabaseOptions(t *testing.T) {
 		t.Error("kafka SASL not set when user is present")
 	}
 
-	rmq, err := openDatabase(DBConfig{Name: "rmq", Type: "rabbitmq", Host: "127.0.0.1", Port: 5672, User: "root", Password: "p",
+	rmq, err := openDatabase(DBConfig{Name: "rmq", Type: "rabbitmq", Host: "127.0.0.1:5672,127.0.0.1:5673", Port: 5672, User: "root", Password: "p",
 		Options: map[string]string{"connect_timeout": "7", "management_port": "15673"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rmq.Close()
-	if rmq.Rabbit == nil || rmq.Rabbit.Vhost != "/" || rmq.Rabbit.ManagementURL != "http://127.0.0.1:15673" {
-		t.Errorf("rabbitmq client: %+v", rmq.Rabbit)
+	if rmq.Rabbit == nil || rmq.Rabbit.Vhost != "/" || rmq.Rabbit.ManagementURL != "http://127.0.0.1:15673" ||
+		len(rmq.Rabbit.addrs) != 2 {
+		t.Errorf("rabbitmq client: %+v addrs=%v", rmq.Rabbit, rmq.Rabbit.addrs)
 	}
 	rmqTLS, err := openDatabase(DBConfig{Name: "rmq2", Type: "rabbitmq", Host: "h", Port: 5671, User: "u", Database: "app",
 		Options: map[string]string{"tls": "on", "tls_insecure": "true"}})

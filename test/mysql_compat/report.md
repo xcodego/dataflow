@@ -1,13 +1,13 @@
 # MySQL vs Dataflow SQL 兼容性测试报告
 
-- 生成时间: 2026-12-04T13:20:20+08:00
-- 总测试用例数: **122**（主对比 **115**；守卫 **5**；改写观察 **2**）
+- 生成时间: 2026-12-04T18:48:02+08:00
+- 总测试用例数: **122**（常规 **115**；守卫 **5**；改写观察 **2**）
 - MySQL 成功/失败: **112** / **10**
 - Dataflow 会话模式（`USE` 后执行）成功/失败: **108** / **14**
 - Dataflow 一次性模式（`USE name <stmt>`）成功/失败: **107** / **15**
-- MySQL vs 会话模式（主对比）完全一致/不一致: **115** / **0**
-- MySQL vs 一次性模式（主对比）完全一致/不一致: **115** / **0**
-- 会话模式 vs 一次性模式（主对比）完全一致/不一致: **115** / **0**
+- MySQL vs 会话模式 完全一致/不一致: **114** / **8**（不一致中「设计差异」7 / 「产品缺陷」1）
+- MySQL vs 一次性模式 完全一致/不一致: **116** / **6**（不一致中「设计差异」5 / 「产品缺陷」1）
+- 会话模式 vs 一次性模式 完全一致/不一致: **120** / **2**（不一致中「设计差异」2 / 「产品缺陷」0）
 
 ## 测试说明
 
@@ -16,34 +16,37 @@
 - Dataflow **会话模式**：连接后 `USE mysql`，再执行原始 stmt。
 - Dataflow **一次性模式**：会话先 `USE` 到**非** `mysql` 的库（`tidb`），每条语句写成 `USE mysql <stmt>`；执行后校验 `DATABASE()` 仍为非目标库。
 - 有确定性 `ORDER BY` 的查询按序比较；无 `ORDER BY` 按多重集合比较。
-- 无 `FROM` 的 SELECT：字段类型按 string / integer / float 归类比较（`VARCHAR`/`TEXT`/`LONGTEXT` 等同；`INT`/`BIGINT` 等同；`FLOAT`/`DOUBLE`/`DECIMAL` 等同；跨类如 string vs integer 仍算不一致）。
-- 非 `USE name <stmt>` 的语句不允许指定库名：属设计约束，库名限定用例仅记现象、不计入缺陷。
-- 主对比用例均在 Dataflow 允许范围内；守卫边界单独记现象，不计入产品缺陷。
-- 两端同为语法错误（1064）时不比较错误文案。
+- 字段类型按 `normalizeType` 规范化后比较（如 `INTEGER`→`INT`）；无 FROM 的 SELECT 也不再按 string/integer/float 粗粒度归类抹平。
+- 错误信息（含两端同为 1064）一律比较并报告差异。
+- 守卫 / 库名限定等设计约束用例**全部参与对比**；若不一致计入 mismatch，并标记为「设计差异」（非「产品缺陷」）。
 - 连接均关闭 TLS；密码仅通过命令行 flag 传入。
 
 ## 执行耗时统计
 
 | 端 | 总耗时(ms) | 平均(ms) | 成功 | 失败 |
 |---|---:|---:|---:|---:|
-| MySQL 直连 | 115.298 | 0.945 | 112 | 10 |
-| Dataflow 会话 | 124.423 | 1.020 | 108 | 14 |
-| Dataflow 一次性 | 120.903 | 0.991 | 107 | 15 |
+| MySQL 直连 | 172.602 | 1.415 | 112 | 10 |
+| Dataflow 会话 | 118.562 | 0.972 | 108 | 14 |
+| Dataflow 一次性 | 133.694 | 1.096 | 107 | 15 |
 
-## 不一致原因汇总（MySQL vs Dataflow 会话模式（主对比））
+## 不一致原因汇总（MySQL vs Dataflow 会话模式）
 
 | 差异类型 | 涉及用例数 |
 |---|---:|
-| （无） | 0 |
+| 错误信息不一致 | 8 |
+| 错误码不一致 | 7 |
+| 成功/失败不一致 | 6 |
 
 - 仅字段类型元数据不一致（结果数据相同）: **0**
 - 两边都成功但结果数据不同: **0**
 
-## 不一致原因汇总（MySQL vs Dataflow 一次性模式（主对比））
+## 不一致原因汇总（MySQL vs Dataflow 一次性模式）
 
 | 差异类型 | 涉及用例数 |
 |---|---:|
-| （无） | 0 |
+| 错误信息不一致 | 6 |
+| 错误码不一致 | 5 |
+| 成功/失败不一致 | 5 |
 
 - 仅字段类型元数据不一致（结果数据相同）: **0**
 - 两边都成功但结果数据不同: **0**
@@ -52,7 +55,9 @@
 
 | 差异类型 | 涉及用例数 |
 |---|---:|
-| （无） | 0 |
+| 错误码不一致 | 2 |
+| 错误信息不一致 | 2 |
+| 成功/失败不一致 | 1 |
 
 - 仅字段类型元数据不一致（结果数据相同）: **0**
 - 两边都成功但结果数据不同: **0**
@@ -63,19 +68,19 @@
 2. **LastInsertId**：自增写入相关不一致 **0** 条。 本轮未再观察到 LastInsertId 差异。
 3. **事务**：事务控制语句仍被拒绝/不一致的相关检查点 **0/6**。 本轮事务语句表现与 MySQL 对齐。 钉住连接探针：同库 `USE` ok=true；跨库 `USE` ok=false err=1105；同库 `USE name <stmt>` ok=true。
 4. **预处理**：预处理相关差异/拒绝 **0/6**。 本轮预处理表现与 MySQL 对齐。
-5. **转发守卫**：LIMIT / OFFSET / WHERE 限制为 Dataflow 正常设计；守卫边界用例见下文「守卫边界现象」，不计入主对比缺陷。
+5. **转发守卫**：LIMIT / OFFSET / WHERE 限制为 Dataflow 正常设计；守卫边界若与直连不一致，计入不一致并以「设计差异」标记（见下文汇总与明细）。
    - `guard-01`: mysql_ok=true df_session_ok=false df_err=1105 — 无 LIMIT 的 SELECT
    - `guard-02`: mysql_ok=true df_session_ok=false df_err=1105 — LIMIT 超过 max_query_limit
    - `guard-03`: mysql_ok=true df_session_ok=false df_err=1105 — OFFSET 超过 max_query_offset
    - `guard-04`: mysql_ok=true df_session_ok=false df_err=1105 — 无 WHERE 的 UPDATE
    - `guard-05`: mysql_ok=true df_session_ok=false df_err=1105 — 无 WHERE 的 DELETE
 6. **无 FROM 的 SELECT**：本轮无 FROM 表达式结果与 MySQL 一致。 对照带 `FROM` 的同表达式路径，行数据未出现额外分叉。
-7. **行数据一致性**：仅字段类型不同、行数据相同 **0**；两端都成功但行数据不同 **0**。 常规带 LIMIT/WHERE 的 DDL/DML/SELECT/JOIN/聚合结果与 MySQL 对齐（忽略仅类型差异后）。
-8. **双路径 / 库名限定**：非 `USE name <stmt>` 不允许指定库名（设计约束，不计入缺陷）。 观察用例 2 条： `rw-01` mysql_ok=false session_ok=true/0 once_ok=false/1146; `rw-02` mysql_ok=false session_ok=false/1105 once_ok=false/1049;
+7. **行数据一致性**：仅字段类型不同、行数据相同 **0**（已计入不一致）；两端都成功但行数据不同 **0**。 常规带 LIMIT/WHERE 的 DDL/DML/SELECT/JOIN/聚合结果与 MySQL 对齐。
+8. **双路径 / 库名限定**：非 `USE name <stmt>` 不允许指定库名（设计约束）；相关不一致计入并以「设计差异」标记。 观察用例 2 条： `rw-01` mysql_ok=false session_ok=true/0 once_ok=false/1146; `rw-02` mysql_ok=false session_ok=false/1105 once_ok=false/1049;
 
-**双路径一致性**：会话模式与 `USE name <stmt>` 一次性模式本轮结果完全一致。
+**双路径差异**：会话模式与一次性模式有 **2** 条不一致（详见下文「模式间差异明细」）；常见原因是无 `FROM` 的 `SELECT` 在会话模式走网关本地求值，而 `USE name <stmt>` 一律转发后端。
 
-## 守卫边界现象（设计限制，不计入缺陷）
+## 守卫边界汇总（设计差异，已计入不一致明细）
 
 | ID | MySQL ok/err | Session ok/err | Once ok/err | 说明 |
 |---|---|---|---|---|
@@ -85,12 +90,12 @@
 | `guard-04` | true/0 | false/1105 | false/1105 | 无 WHERE 的 UPDATE |
 | `guard-05` | true/0 | false/1105 | false/1105 | 无 WHERE 的 DELETE |
 
-## 库名限定现象（非 USE name <stmt> 不允许指定库名，设计约束）
+## 库名限定汇总（设计差异，已计入不一致明细）
 
 | ID | MySQL ok/err | Session ok/err | Once ok/err | 说明 |
 |---|---|---|---|---|
-| `rw-01` | false/1146 | true/0 | false/1146 | 非 USE name <stmt> 带库名限定：设计上不允许，记现象不计入缺陷 |
-| `rw-02` | false/1049 | false/1105 | false/1049 | 跨逻辑库名限定：设计上不允许/应拒绝，记现象不计入缺陷 |
+| `rw-01` | false/1146 | true/0 | false/1146 | 非 USE name <stmt> 带库名限定：设计上不允许，不一致记为设计差异 |
+| `rw-02` | false/1049 | false/1105 | false/1049 | 跨逻辑库名限定：设计上不允许/应拒绝，不一致记为设计差异 |
 
 ## Dataflow 会话模式 — 事务钉住 USE 探针
 
@@ -116,7 +121,41 @@
 - `probe-use-same-stmt`: ok=true err=0 msg="" sql=`USE `mysql` SELECT 1 LIMIT 1`
 - `probe-use-rollback3`: ok=true err=0 msg="" sql=`USE `mysql` ROLLBACK`
 
-## 分类统计（MySQL vs 会话模式，主对比）
+## 分类统计（MySQL vs 会话模式）
+
+| 分类 | 用例数 | 一致 | 不一致 |
+|---|---:|---:|---:|
+| DDL | 21 | 21 | 0 |
+| DML | 16 | 16 | 0 |
+| SELECT | 19 | 19 | 0 |
+| AGG | 4 | 4 | 0 |
+| JOIN | 6 | 6 | 0 |
+| TYPE | 8 | 8 | 0 |
+| TX | 13 | 13 | 0 |
+| PREPARE | 6 | 6 | 0 |
+| ERROR | 14 | 13 | 1 |
+| FUNC | 8 | 8 | 0 |
+| REWRITE | 2 | 0 | 2 |
+| GUARD | 5 | 0 | 5 |
+
+## 分类统计（MySQL vs 一次性模式）
+
+| 分类 | 用例数 | 一致 | 不一致 |
+|---|---:|---:|---:|
+| DDL | 21 | 21 | 0 |
+| DML | 16 | 16 | 0 |
+| SELECT | 19 | 19 | 0 |
+| AGG | 4 | 4 | 0 |
+| JOIN | 6 | 6 | 0 |
+| TYPE | 8 | 8 | 0 |
+| TX | 13 | 13 | 0 |
+| PREPARE | 6 | 6 | 0 |
+| ERROR | 14 | 13 | 1 |
+| FUNC | 8 | 8 | 0 |
+| REWRITE | 2 | 2 | 0 |
+| GUARD | 5 | 0 | 5 |
+
+## 分类统计（会话 vs 一次性）
 
 | 分类 | 用例数 | 一致 | 不一致 |
 |---|---:|---:|---:|
@@ -130,36 +169,8 @@
 | PREPARE | 6 | 6 | 0 |
 | ERROR | 14 | 14 | 0 |
 | FUNC | 8 | 8 | 0 |
-
-## 分类统计（MySQL vs 一次性模式，主对比）
-
-| 分类 | 用例数 | 一致 | 不一致 |
-|---|---:|---:|---:|
-| DDL | 21 | 21 | 0 |
-| DML | 16 | 16 | 0 |
-| SELECT | 19 | 19 | 0 |
-| AGG | 4 | 4 | 0 |
-| JOIN | 6 | 6 | 0 |
-| TYPE | 8 | 8 | 0 |
-| TX | 13 | 13 | 0 |
-| PREPARE | 6 | 6 | 0 |
-| ERROR | 14 | 14 | 0 |
-| FUNC | 8 | 8 | 0 |
-
-## 分类统计（会话 vs 一次性，主对比）
-
-| 分类 | 用例数 | 一致 | 不一致 |
-|---|---:|---:|---:|
-| DDL | 21 | 21 | 0 |
-| DML | 16 | 16 | 0 |
-| SELECT | 19 | 19 | 0 |
-| AGG | 4 | 4 | 0 |
-| JOIN | 6 | 6 | 0 |
-| TYPE | 8 | 8 | 0 |
-| TX | 13 | 13 | 0 |
-| PREPARE | 6 | 6 | 0 |
-| ERROR | 14 | 14 | 0 |
-| FUNC | 8 | 8 | 0 |
+| REWRITE | 2 | 0 | 2 |
+| GUARD | 5 | 5 | 0 |
 
 ## 用例覆盖说明
 
@@ -229,12 +240,12 @@
 - DATE_FORMAT / JSON_OBJECT / CAST
 - 无 FROM（网关本地求值）与有 FROM（转发 MySQL）对照
 
-**库名限定（设计观察）**（`REWRITE`）
+**库名限定（设计差异）**（`REWRITE`）
 
-- 非 USE name <stmt> 不允许指定库名（设计约束，不计入缺陷）
+- 非 USE name <stmt> 不允许指定库名（设计约束；不一致计入并标记为设计差异）
 - 跨逻辑库名限定的拒绝现象记录
 
-**转发守卫边界**（`GUARD`）
+**转发守卫边界（设计差异）**（`GUARD`）
 
 - 无 LIMIT 的 SELECT
 - 超大 LIMIT / OFFSET
@@ -359,23 +370,535 @@
 | `fn-06` | FUNC | 有 FROM：转发 MySQL |
 | `fn-07` | FUNC | 无 FROM：裸 CAST |
 | `fn-08` | FUNC | 有 FROM：转发 MySQL |
-| `rw-01` | REWRITE | 非 USE name <stmt> 带库名限定：设计上不允许，记现象不计入缺陷 |
-| `rw-02` | REWRITE | 跨逻辑库名限定：设计上不允许/应拒绝，记现象不计入缺陷 |
+| `rw-01` | REWRITE | 非 USE name <stmt> 带库名限定：设计上不允许，不一致记为设计差异 |
+| `rw-02` | REWRITE | 跨逻辑库名限定：设计上不允许/应拒绝，不一致记为设计差异 |
 | `guard-01` | GUARD | 无 LIMIT 的 SELECT |
 | `guard-02` | GUARD | LIMIT 超过 max_query_limit |
 | `guard-03` | GUARD | OFFSET 超过 max_query_offset |
 | `guard-04` | GUARD | 无 WHERE 的 UPDATE |
 | `guard-05` | GUARD | 无 WHERE 的 DELETE |
 
-## MySQL vs Dataflow 会话模式 — 不一致明细
+## ⚠️ MySQL vs Dataflow 会话模式 — 不一致明细
 
-无不一致用例。
+### ❌ [1] `err-04` (ERROR)
 
-## MySQL vs Dataflow 一次性模式 — 不一致明细
+**原始 SQL**
 
-无不一致用例。
+```sql
+SELEC id FROM compat_users LIMIT 1
+```
 
-## Dataflow 会话 vs 一次性 — 模式间差异明细
+**具体差异**
 
-无不一致用例。
+- 错误信息不一致: mysql="You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'SELEC id FROM compat_users LIMIT 1' at line 1" dataflow_session="You have an error in your SQL syntax near 'SELEC'"
+
+**MySQL 执行结果**
+
+```
+ok=false duration_ms=0.428
+error_number=1064 sql_state=42000
+error_message=You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'SELEC id FROM compat_users LIMIT 1' at line 1
+```
+
+**Dataflow 会话 执行结果**
+
+```
+ok=false duration_ms=0.143
+error_number=1064 sql_state=42000
+error_message=You have an error in your SQL syntax near 'SELEC'
+```
+
+---
+
+### ❌ [2] 【设计】`rw-01` (REWRITE)
+
+**原始 SQL**
+
+```sql
+SELECT id, name FROM `mysql`.`compat_users` WHERE id = 1 LIMIT 1
+```
+
+**具体差异**
+
+- 成功/失败不一致: mysql_ok=false dataflow_session_ok=true
+- 错误码不一致: mysql=1146 dataflow_session=0
+- 错误信息不一致: mysql="Table 'mysql.compat_users' doesn't exist" dataflow_session=""
+
+**MySQL 执行结果**
+
+```
+ok=false duration_ms=0.223
+error_number=1146 sql_state=42S02
+error_message=Table 'mysql.compat_users' doesn't exist
+```
+
+**Dataflow 会话 执行结果**
+
+```
+ok=true duration_ms=0.299
+rows_affected=0 last_insert_id=0
+columns=[id name]
+types=[BIGINT VARCHAR]
+rows(1)=[1, alice]
+```
+
+---
+
+### ❌ [3] 【设计】`rw-02` (REWRITE)
+
+**原始 SQL**
+
+```sql
+SELECT id FROM `tidb`.`compat_users` WHERE id = 1 LIMIT 1
+```
+
+**具体差异**
+
+- 错误码不一致: mysql=1049 dataflow_session=1105
+- 错误信息不一致: mysql="Unknown database 'tidb'" dataflow_session="cross-database statement is not supported: 'tidb' is not the current database 'mysql'"
+
+**MySQL 执行结果**
+
+```
+ok=false duration_ms=0.196
+error_number=1049 sql_state=42000
+error_message=Unknown database 'tidb'
+```
+
+**Dataflow 会话 执行结果**
+
+```
+ok=false duration_ms=0.052
+error_number=1105 sql_state=HY000
+error_message=cross-database statement is not supported: 'tidb' is not the current database 'mysql'
+```
+
+---
+
+### ❌ [4] 【设计】`guard-01` (GUARD)
+
+**原始 SQL**
+
+```sql
+SELECT id FROM compat_users
+```
+
+**具体差异**
+
+- 成功/失败不一致: mysql_ok=true dataflow_session_ok=false
+- 错误码不一致: mysql=0 dataflow_session=1105
+- 错误信息不一致: mysql="" dataflow_session="SELECT must have a LIMIT clause, limit is at most 10000"
+
+**MySQL 执行结果**
+
+```
+ok=true duration_ms=0.220
+rows_affected=0 last_insert_id=0
+columns=[id]
+types=[BIGINT]
+rows(4)=[1], [2], [3], [4]
+```
+
+**Dataflow 会话 执行结果**
+
+```
+ok=false duration_ms=0.059
+error_number=1105 sql_state=HY000
+error_message=SELECT must have a LIMIT clause, limit is at most 10000
+```
+
+---
+
+### ❌ [5] 【设计】`guard-02` (GUARD)
+
+**原始 SQL**
+
+```sql
+SELECT id FROM compat_users ORDER BY id LIMIT 10001
+```
+
+**具体差异**
+
+- 成功/失败不一致: mysql_ok=true dataflow_session_ok=false
+- 错误码不一致: mysql=0 dataflow_session=1105
+- 错误信息不一致: mysql="" dataflow_session="LIMIT 10001 exceeds the maximum allowed 10000"
+
+**MySQL 执行结果**
+
+```
+ok=true duration_ms=0.172
+rows_affected=0 last_insert_id=0
+columns=[id]
+types=[BIGINT]
+rows(4)=[1], [2], [3], [4]
+```
+
+**Dataflow 会话 执行结果**
+
+```
+ok=false duration_ms=0.067
+error_number=1105 sql_state=HY000
+error_message=LIMIT 10001 exceeds the maximum allowed 10000
+```
+
+---
+
+### ❌ [6] 【设计】`guard-03` (GUARD)
+
+**原始 SQL**
+
+```sql
+SELECT id FROM compat_users ORDER BY id LIMIT 1 OFFSET 1000001
+```
+
+**具体差异**
+
+- 成功/失败不一致: mysql_ok=true dataflow_session_ok=false
+- 错误码不一致: mysql=0 dataflow_session=1105
+- 错误信息不一致: mysql="" dataflow_session="OFFSET 1000001 exceeds the maximum allowed 1000000"
+
+**MySQL 执行结果**
+
+```
+ok=true duration_ms=0.157
+rows_affected=0 last_insert_id=0
+columns=[id]
+types=[BIGINT]
+rows(0)=[]
+```
+
+**Dataflow 会话 执行结果**
+
+```
+ok=false duration_ms=0.058
+error_number=1105 sql_state=HY000
+error_message=OFFSET 1000001 exceeds the maximum allowed 1000000
+```
+
+---
+
+### ❌ [7] 【设计】`guard-04` (GUARD)
+
+**原始 SQL**
+
+```sql
+UPDATE compat_users SET age = age
+```
+
+**具体差异**
+
+- 成功/失败不一致: mysql_ok=true dataflow_session_ok=false
+- 错误码不一致: mysql=0 dataflow_session=1105
+- 错误信息不一致: mysql="" dataflow_session="UPDATE must have a WHERE clause"
+
+**MySQL 执行结果**
+
+```
+ok=true duration_ms=0.228
+rows_affected=0 last_insert_id=0
+```
+
+**Dataflow 会话 执行结果**
+
+```
+ok=false duration_ms=0.060
+error_number=1105 sql_state=HY000
+error_message=UPDATE must have a WHERE clause
+```
+
+---
+
+### ❌ [8] 【设计】`guard-05` (GUARD)
+
+**原始 SQL**
+
+```sql
+DELETE FROM compat_empty
+```
+
+**具体差异**
+
+- 成功/失败不一致: mysql_ok=true dataflow_session_ok=false
+- 错误码不一致: mysql=0 dataflow_session=1105
+- 错误信息不一致: mysql="" dataflow_session="DELETE must have a WHERE clause"
+
+**MySQL 执行结果**
+
+```
+ok=true duration_ms=0.344
+rows_affected=0 last_insert_id=0
+```
+
+**Dataflow 会话 执行结果**
+
+```
+ok=false duration_ms=0.061
+error_number=1105 sql_state=HY000
+error_message=DELETE must have a WHERE clause
+```
+
+---
+
+## ⚠️ MySQL vs Dataflow 一次性模式 — 不一致明细
+
+### ❌ [1] `err-04` (ERROR)
+
+**原始 SQL**
+
+```sql
+SELEC id FROM compat_users LIMIT 1
+```
+
+**具体差异**
+
+- 错误信息不一致: mysql="You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'SELEC id FROM compat_users LIMIT 1' at line 1" dataflow_once="You have an error in your SQL syntax near 'SELEC'"
+
+**MySQL 执行结果**
+
+```
+ok=false duration_ms=0.428
+error_number=1064 sql_state=42000
+error_message=You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'SELEC id FROM compat_users LIMIT 1' at line 1
+```
+
+**Dataflow 一次性 执行结果**
+
+```
+ok=false duration_ms=0.036
+error_number=1064 sql_state=42000
+error_message=You have an error in your SQL syntax near 'SELEC'
+```
+
+---
+
+### ❌ [2] 【设计】`guard-01` (GUARD)
+
+**原始 SQL**
+
+```sql
+SELECT id FROM compat_users
+```
+
+**具体差异**
+
+- 成功/失败不一致: mysql_ok=true dataflow_once_ok=false
+- 错误码不一致: mysql=0 dataflow_once=1105
+- 错误信息不一致: mysql="" dataflow_once="SELECT must have a LIMIT clause, limit is at most 10000"
+
+**MySQL 执行结果**
+
+```
+ok=true duration_ms=0.220
+rows_affected=0 last_insert_id=0
+columns=[id]
+types=[BIGINT]
+rows(4)=[1], [2], [3], [4]
+```
+
+**Dataflow 一次性 执行结果**
+
+```
+ok=false duration_ms=0.079
+error_number=1105 sql_state=HY000
+error_message=SELECT must have a LIMIT clause, limit is at most 10000
+```
+
+---
+
+### ❌ [3] 【设计】`guard-02` (GUARD)
+
+**原始 SQL**
+
+```sql
+SELECT id FROM compat_users ORDER BY id LIMIT 10001
+```
+
+**具体差异**
+
+- 成功/失败不一致: mysql_ok=true dataflow_once_ok=false
+- 错误码不一致: mysql=0 dataflow_once=1105
+- 错误信息不一致: mysql="" dataflow_once="LIMIT 10001 exceeds the maximum allowed 10000"
+
+**MySQL 执行结果**
+
+```
+ok=true duration_ms=0.172
+rows_affected=0 last_insert_id=0
+columns=[id]
+types=[BIGINT]
+rows(4)=[1], [2], [3], [4]
+```
+
+**Dataflow 一次性 执行结果**
+
+```
+ok=false duration_ms=0.084
+error_number=1105 sql_state=HY000
+error_message=LIMIT 10001 exceeds the maximum allowed 10000
+```
+
+---
+
+### ❌ [4] 【设计】`guard-03` (GUARD)
+
+**原始 SQL**
+
+```sql
+SELECT id FROM compat_users ORDER BY id LIMIT 1 OFFSET 1000001
+```
+
+**具体差异**
+
+- 成功/失败不一致: mysql_ok=true dataflow_once_ok=false
+- 错误码不一致: mysql=0 dataflow_once=1105
+- 错误信息不一致: mysql="" dataflow_once="OFFSET 1000001 exceeds the maximum allowed 1000000"
+
+**MySQL 执行结果**
+
+```
+ok=true duration_ms=0.157
+rows_affected=0 last_insert_id=0
+columns=[id]
+types=[BIGINT]
+rows(0)=[]
+```
+
+**Dataflow 一次性 执行结果**
+
+```
+ok=false duration_ms=0.064
+error_number=1105 sql_state=HY000
+error_message=OFFSET 1000001 exceeds the maximum allowed 1000000
+```
+
+---
+
+### ❌ [5] 【设计】`guard-04` (GUARD)
+
+**原始 SQL**
+
+```sql
+UPDATE compat_users SET age = age
+```
+
+**具体差异**
+
+- 成功/失败不一致: mysql_ok=true dataflow_once_ok=false
+- 错误码不一致: mysql=0 dataflow_once=1105
+- 错误信息不一致: mysql="" dataflow_once="UPDATE must have a WHERE clause"
+
+**MySQL 执行结果**
+
+```
+ok=true duration_ms=0.228
+rows_affected=0 last_insert_id=0
+```
+
+**Dataflow 一次性 执行结果**
+
+```
+ok=false duration_ms=0.070
+error_number=1105 sql_state=HY000
+error_message=UPDATE must have a WHERE clause
+```
+
+---
+
+### ❌ [6] 【设计】`guard-05` (GUARD)
+
+**原始 SQL**
+
+```sql
+DELETE FROM compat_empty
+```
+
+**具体差异**
+
+- 成功/失败不一致: mysql_ok=true dataflow_once_ok=false
+- 错误码不一致: mysql=0 dataflow_once=1105
+- 错误信息不一致: mysql="" dataflow_once="DELETE must have a WHERE clause"
+
+**MySQL 执行结果**
+
+```
+ok=true duration_ms=0.344
+rows_affected=0 last_insert_id=0
+```
+
+**Dataflow 一次性 执行结果**
+
+```
+ok=false duration_ms=0.057
+error_number=1105 sql_state=HY000
+error_message=DELETE must have a WHERE clause
+```
+
+---
+
+## ⚠️ Dataflow 会话 vs 一次性 — 模式间差异明细
+
+### ❌ [1] 【设计】`rw-01` (REWRITE)
+
+**原始 SQL**
+
+```sql
+SELECT id, name FROM `mysql`.`compat_users` WHERE id = 1 LIMIT 1
+```
+
+**具体差异**
+
+- 成功/失败不一致: dataflow_session_ok=true dataflow_once_ok=false
+- 错误码不一致: dataflow_session=0 dataflow_once=1146
+- 错误信息不一致: dataflow_session="" dataflow_once="Table 'mysql.compat_users' doesn't exist"
+
+**会话模式 执行结果**
+
+```
+ok=true duration_ms=0.299
+rows_affected=0 last_insert_id=0
+columns=[id name]
+types=[BIGINT VARCHAR]
+rows(1)=[1, alice]
+```
+
+**一次性模式 执行结果**
+
+```
+ok=false duration_ms=0.465
+error_number=1146 sql_state=42S02
+error_message=Table 'mysql.compat_users' doesn't exist
+```
+
+---
+
+### ❌ [2] 【设计】`rw-02` (REWRITE)
+
+**原始 SQL**
+
+```sql
+SELECT id FROM `tidb`.`compat_users` WHERE id = 1 LIMIT 1
+```
+
+**具体差异**
+
+- 错误码不一致: dataflow_session=1105 dataflow_once=1049
+- 错误信息不一致: dataflow_session="cross-database statement is not supported: 'tidb' is not the current database 'mysql'" dataflow_once="Unknown database 'tidb'"
+
+**会话模式 执行结果**
+
+```
+ok=false duration_ms=0.052
+error_number=1105 sql_state=HY000
+error_message=cross-database statement is not supported: 'tidb' is not the current database 'mysql'
+```
+
+**一次性模式 执行结果**
+
+```
+ok=false duration_ms=0.528
+error_number=1049 sql_state=42000
+error_message=Unknown database 'tidb'
+```
+
+---
 

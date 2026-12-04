@@ -55,6 +55,7 @@ type DiffItem struct {
 	Category   string     `json:"category"`
 	Cmd        string     `json:"cmd"`
 	Diffs      []string   `json:"diffs"`
+	Design     bool       `json:"design,omitempty"` // Guard：设计差异（仍计入不一致）
 	ProductBug bool       `json:"product_bug"`
 	Redis      StmtResult `json:"redis"`
 	Dataflow   StmtResult `json:"dataflow"`
@@ -70,7 +71,7 @@ type phaseOpts struct {
 
 func main() {
 	outDir := flag.String("out", "out", "output directory")
-	regenReport := flag.Bool("regen-report", false, "rebuild REPORT.md from existing phase JSON (no DB)")
+	regenReport := flag.Bool("regen-report", false, "rebuild report.md from existing phase JSON (no DB)")
 	redisAddr := flag.String("redis-addr", "127.0.0.1:6379", "direct redis host:port")
 	redisUser := flag.String("redis-user", "root", "direct redis user")
 	redisPass := flag.String("redis-pass", "", "direct redis password")
@@ -148,24 +149,33 @@ func writeAllReports(outDir string, cases []Case, redisP, dfSession, dfOnce *Pha
 	writeJSON(filepath.Join(outDir, "diff.json"), diffSession)
 
 	report := renderReport(cases, redisP, dfSession, dfOnce, diffSession, diffOnce, diffModes)
-	reportPath := filepath.Join(outDir, "REPORT.md")
+	reportPath := filepath.Join(filepath.Dir(outDir), "report.md")
 	if err := os.WriteFile(reportPath, []byte(report), 0o644); err != nil {
 		fatal(err)
 	}
 	fmt.Printf("report: %s\n", reportPath)
-	fmt.Printf("redis_vs_session match=%d mismatch=%d\n", len(cases)-len(diffSession), len(diffSession))
-	fmt.Printf("redis_vs_once    match=%d mismatch=%d\n", len(cases)-len(diffOnce), len(diffOnce))
-	fmt.Printf("session_vs_once  match=%d mismatch=%d\n", len(cases)-len(diffModes), len(diffModes))
+	ds, ps := countDesignDiffs(diffSession)
+	do, po := countDesignDiffs(diffOnce)
+	dm, pm := countDesignDiffs(diffModes)
+	fmt.Printf("redis_vs_session match=%d mismatch=%d (design=%d product=%d)\n", len(cases)-len(diffSession), len(diffSession), ds, ps)
+	fmt.Printf("redis_vs_once    match=%d mismatch=%d (design=%d product=%d)\n", len(cases)-len(diffOnce), len(diffOnce), do, po)
+	fmt.Printf("session_vs_once  match=%d mismatch=%d (design=%d product=%d)\n", len(cases)-len(diffModes), len(diffModes), dm, pm)
+}
+
+func countDesignDiffs(diffs []DiffItem) (design, product int) {
+	for _, d := range diffs {
+		if d.Design {
+			design++
+		} else {
+			product++
+		}
+	}
+	return
 }
 
 func countProductBugs(diffs []DiffItem) int {
-	n := 0
-	for _, d := range diffs {
-		if d.ProductBug {
-			n++
-		}
-	}
-	return n
+	_, product := countDesignDiffs(diffs)
+	return product
 }
 
 func loadPhase(path string) *PhaseReport {
@@ -363,10 +373,10 @@ func shapeRedisValue(args []string, v any) ([]ColumnMeta, [][]string) {
 	case "HGETALL":
 		return shapeColumns("key_value"), rowsFromNull(redisPairRows(v))
 	case "HMGET", "SMISMEMBER":
-		// 与 Dataflow 一致：省略 value=NULL 行（NULL 省略差异按约定忽略）
-		return shapeColumns("key_value"), rowsFromNull(redisFieldRows(args[2:], v, false))
+		// 保留 value=NULL 行，与 Dataflow 包装差异直接报告
+		return shapeColumns("key_value"), rowsFromNull(redisFieldRows(args[2:], v, true))
 	case "MGET":
-		return shapeColumns("key_value"), rowsFromNull(redisFieldRows(args[1:], v, false))
+		return shapeColumns("key_value"), rowsFromNull(redisFieldRows(args[1:], v, true))
 	case "HSCAN", "ZSCAN":
 		return shapeColumns("cursor_key_value"), rowsFromNull(redisScanRows(v))
 	case "SCAN", "SSCAN":
@@ -906,16 +916,12 @@ func comparePhases(cases []Case, left, right *PhaseReport, leftName, rightName s
 	for _, c := range cases {
 		lr, rr := lm[c.ID], rm[c.ID]
 		ds, tags, product := diffResults(c, lr, rr, leftName, rightName)
-		// 守卫是正常设计，不是差异：预期内的超限拒绝等直接跳过
-		if c.Guard && isExpectedGuard(c, lr, rr, leftName, rightName) {
-			continue
-		}
 		if len(ds) == 0 {
 			continue
 		}
 		diffs = append(diffs, DiffItem{
 			ID: c.ID, Category: c.Category, Cmd: c.Cmd, Diffs: ds,
-			ProductBug: product, Redis: lr, Dataflow: rr, Tags: tags,
+			Design: c.Guard, ProductBug: product && !c.Guard, Redis: lr, Dataflow: rr, Tags: tags,
 		})
 	}
 	return diffs
@@ -935,17 +941,9 @@ func diffResults(c Case, a, b StmtResult, leftName, rightName string) (diffs []s
 		addTag("errcode_mismatch")
 	}
 
-	syntaxOnly := !a.OK && !b.OK && c.SyntaxOrArity &&
-		((a.ErrorNumber == 1064 && b.ErrorNumber == 1064) || (a.ErrorNumber == 1064 || b.ErrorNumber == 1064))
-	bothSyntax1064 := !a.OK && !b.OK && a.ErrorNumber == 1064 && b.ErrorNumber == 1064
-	if !syntaxOnly && !bothSyntax1064 && !a.OK && !b.OK {
-		if normalizeErrMsg(a.ErrorMessage) != normalizeErrMsg(b.ErrorMessage) {
-			// 语法/arity 类即使未显式标记也不强求文案
-			if !(c.SyntaxOrArity || looksLikeArityOrUnknown(a.ErrorMessage) || looksLikeArityOrUnknown(b.ErrorMessage)) {
-				add(fmt.Sprintf("错误信息不一致: %s=%q %s=%q", leftName, a.ErrorMessage, rightName, b.ErrorMessage))
-				addTag("errmsg_mismatch")
-			}
-		}
+	if !a.OK && !b.OK && normalizeErrMsg(a.ErrorMessage) != normalizeErrMsg(b.ErrorMessage) {
+		add(fmt.Sprintf("错误信息不一致: %s=%q %s=%q", leftName, a.ErrorMessage, rightName, b.ErrorMessage))
+		addTag("errmsg_mismatch")
 	}
 
 	if a.OK && b.OK {
@@ -1117,13 +1115,6 @@ func multisetEqual(a, b []string) bool {
 	return true
 }
 
-func looksLikeArityOrUnknown(msg string) bool {
-	l := strings.ToLower(msg)
-	return strings.Contains(l, "wrong number of arguments") ||
-		strings.Contains(l, "unknown") ||
-		strings.Contains(l, "syntax")
-}
-
 func normalizeErrMsg(s string) string {
 	s = strings.TrimSpace(s)
 	s = strings.TrimPrefix(s, "Error ")
@@ -1194,11 +1185,14 @@ func renderReport(cases []Case, redisP, dfSession, dfOnce *PhaseReport, diffSess
 			guardCases++
 		}
 	}
+	ds, ps := countDesignDiffs(diffSession)
+	do, po := countDesignDiffs(diffOnce)
+	dm, pm := countDesignDiffs(diffModes)
 
-	b.WriteString(fmt.Sprintf("- Redis vs 会话模式 完全一致/不一致: **%d** / **%d**\n", len(cases)-len(diffSession), len(diffSession)))
-	b.WriteString(fmt.Sprintf("- Redis vs 一次性模式 完全一致/不一致: **%d** / **%d**\n", len(cases)-len(diffOnce), len(diffOnce)))
-	b.WriteString(fmt.Sprintf("- 会话 vs 一次性 完全一致/不一致: **%d** / **%d**\n", len(cases)-len(diffModes), len(diffModes)))
-	b.WriteString(fmt.Sprintf("- 守卫用例（设计验证，不计入差异）: **%d**\n\n", guardCases))
+	b.WriteString(fmt.Sprintf("- Redis vs 会话模式 完全一致/不一致: **%d** / **%d**（不一致中「设计差异」%d / 「产品缺陷」%d）\n", len(cases)-len(diffSession), len(diffSession), ds, ps))
+	b.WriteString(fmt.Sprintf("- Redis vs 一次性模式 完全一致/不一致: **%d** / **%d**（不一致中「设计差异」%d / 「产品缺陷」%d）\n", len(cases)-len(diffOnce), len(diffOnce), do, po))
+	b.WriteString(fmt.Sprintf("- 会话 vs 一次性 完全一致/不一致: **%d** / **%d**（不一致中「设计差异」%d / 「产品缺陷」%d）\n", len(cases)-len(diffModes), len(diffModes), dm, pm))
+	b.WriteString(fmt.Sprintf("- 守卫用例（设计差异，已计入不一致）: **%d**\n\n", guardCases))
 
 	b.WriteString("## 测试说明\n\n")
 	b.WriteString("- 三轮使用完全相同的 Redis 命令集；每轮前用 `SCAN MATCH compat:*` + `DEL` 清理（禁止 `FLUSHDB`）。\n")
@@ -1208,9 +1202,9 @@ func renderReport(cases []Case, redisP, dfSession, dfOnce *PhaseReport, diffSess
 	b.WriteString("- 无序集合（`SMEMBERS`/`SINTER`）按多重集合比较；`HGETALL`/`LRANGE`/`ZRANGE` 等按顺序比较。\n")
 	b.WriteString("- SCAN 族：比较本页元素多重集合与 `cursor=0` 结束条件，不要求游标数值逐步一致。\n")
 	b.WriteString("- **错误码映射**：直连 Redis 执行错误（如 WRONGTYPE）对照 Dataflow **1105**；未知命令 / arity 对照 **1064**；超 `max_redis_count` 为 **1105**。\n")
-	b.WriteString("- 语法 / arity / 未知命令类错误不要求错误文案一致。\n")
-	b.WriteString("- **守卫**：超 `max_redis_count` 等为 Dataflow 正常设计，执行结果记入各 phase JSON，但**不作为兼容性差异**。本轮不测 `KEYS`/管理命令/阻塞命令/SQL。\n")
-	b.WriteString("- **HMGET/MGET NULL**：两端对比时均按 Dataflow 约定省略 `value=NULL` 行（忽略直连 RESP 中的 nil 槽位差异）。\n")
+	b.WriteString("- 错误信息（含两端同为 1064）一律比较并报告差异。\n")
+	b.WriteString("- **守卫**：超 `max_redis_count` 等为 Dataflow 正常设计；**全部参与对比**，不一致计入 mismatch 并标记为「设计差异」。本轮不测 `KEYS`/管理命令/阻塞命令/SQL。\n")
+	b.WriteString("- **HMGET/MGET NULL**：直连保留 `value=NULL` 行参与对比；若与 Dataflow 包装不同则报告为不一致。\n")
 	b.WriteString("- 连接均关闭 TLS；密码仅通过 flag 传入，不写入本报告。\n\n")
 
 	b.WriteString("## 执行耗时统计\n\n")
@@ -1299,9 +1293,9 @@ func renderFindings(cases []Case, diffs []DiffItem, dfSession *PhaseReport) stri
 		smis.OK && smisHasZero(smis)
 	b.WriteString("2. **NULL / 缺失语义**：")
 	if nullOK {
-		b.WriteString("`GET` 不存在为零行；`MGET`/`HMGET` 省略 `value=NULL` 行（对比时忽略该与直连 RESP nil 槽位的包装差异）；`SMISMEMBER` 对缺失成员返回 `0`。\n")
+		b.WriteString("`GET` 不存在为零行；`MGET`/`HMGET` 的 NULL 槽位按实际行集比较（差异计入不一致）；`SMISMEMBER` 对缺失成员返回 `0`。\n")
 	} else {
-		b.WriteString("仍存在 NULL/缺失语义差异。\n")
+		b.WriteString("仍存在 NULL/缺失语义差异（已计入不一致明细）。\n")
 	}
 
 	// 3 元素数守卫
@@ -1344,9 +1338,9 @@ func renderFindings(cases []Case, diffs []DiffItem, dfSession *PhaseReport) stri
 	}
 	b.WriteString("8. **载荷一致性**：")
 	if payloadNonGuard == 0 {
-		b.WriteString("忽略 RESP vs 表格化包装后，允许范围内字符串/哈希/列表/集合/zset 业务数据与直连一致。\n")
+		b.WriteString("允许范围内字符串/哈希/列表/集合/zset 业务数据与直连一致（守卫类差异另以设计差异计入）。\n")
 	} else {
-		b.WriteString(fmt.Sprintf("允许范围内仍有 **%d** 条载荷不一致（总 payload_diff 标记 %d，含守卫）。\n", payloadNonGuard, payloadN))
+		b.WriteString(fmt.Sprintf("允许范围内仍有 **%d** 条载荷不一致（总 payload_diff 标记 %d，含守卫设计差异）。\n", payloadNonGuard, payloadN))
 	}
 	_ = cases
 	return b.String()
@@ -1468,7 +1462,11 @@ func renderDiffDetails(title, leftLabel, rightLabel string, diffs []DiffItem) st
 	}
 	b.WriteString(fmt.Sprintf("## ⚠️ %s\n\n", title))
 	for i, d := range diffs {
-		b.WriteString(fmt.Sprintf("### ❌ [%d] `%s` (%s)", i+1, d.ID, d.Category))
+		tag := ""
+		if d.Design {
+			tag = "【设计】"
+		}
+		b.WriteString(fmt.Sprintf("### ❌ [%d] %s`%s` (%s)", i+1, tag, d.ID, d.Category))
 		if len(d.Tags) > 0 {
 			b.WriteString(fmt.Sprintf(" tags=%v", d.Tags))
 		}

@@ -12,9 +12,9 @@ type Case struct {
 	// PrepArgs 仅 Kind=prepare 时使用
 	PrepArgs []any
 	Note     string
-	// Guard: 转发守卫边界用例；直连成功 vs Dataflow 1105 记现象，不计入产品缺陷
+	// Guard: 转发守卫边界用例；不一致计入 mismatch，标记为设计差异
 	Guard bool
-	// ObserveOnly: 库名改写等两端语义本就不对称的用例，单独观察，不计入主对比缺陷
+	// ObserveOnly: 库名改写等两端语义本就不对称的用例；不一致计入 mismatch，标记为设计差异
 	ObserveOnly bool
 }
 
@@ -237,15 +237,15 @@ LIMIT 10000`},
 		{ID: "fn-07", Category: "FUNC", Kind: "query", Ordered: true, SQL: `SELECT CAST(1 AS SIGNED) AS i, CAST(1.5 AS DECIMAL(4,1)) AS d LIMIT 1`, Note: "无 FROM：裸 CAST"},
 		{ID: "fn-08", Category: "FUNC", Kind: "query", Ordered: true, SQL: `SELECT CAST(1 AS SIGNED) AS i, CAST(1.5 AS DECIMAL(4,1)) AS d FROM compat_users WHERE id = 1 LIMIT 1`, Note: "有 FROM：转发 MySQL"},
 
-		// ---------- 库名限定（设计：非 USE name <stmt> 不允许指定库名；仅观察，不计入缺陷） ----------
+		// ---------- 库名限定（设计：非 USE name <stmt> 不允许指定库名；不一致标记为设计差异） ----------
 		{ID: "rw-01", Category: "REWRITE", Kind: "query", Ordered: true, ObserveOnly: true,
-			SQL: "SELECT id, name FROM `mysql`.`compat_users` WHERE id = 1 LIMIT 1",
-			Note: "非 USE name <stmt> 带库名限定：设计上不允许，记现象不计入缺陷"},
+			SQL:  "SELECT id, name FROM `mysql`.`compat_users` WHERE id = 1 LIMIT 1",
+			Note: "非 USE name <stmt> 带库名限定：设计上不允许，不一致记为设计差异"},
 		{ID: "rw-02", Category: "REWRITE", Kind: "query", Ordered: true, ObserveOnly: true,
-			SQL: "SELECT id FROM `tidb`.`compat_users` WHERE id = 1 LIMIT 1",
-			Note: "跨逻辑库名限定：设计上不允许/应拒绝，记现象不计入缺陷"},
+			SQL:  "SELECT id FROM `tidb`.`compat_users` WHERE id = 1 LIMIT 1",
+			Note: "跨逻辑库名限定：设计上不允许/应拒绝，不一致记为设计差异"},
 
-		// ---------- 守卫边界（设计限制：记现象，不计入产品缺陷） ----------
+		// ---------- 守卫边界（设计限制：不一致计入并以设计差异标记） ----------
 		{ID: "guard-01", Category: "GUARD", Kind: "query", Guard: true,
 			SQL: `SELECT id FROM compat_users`, Note: "无 LIMIT 的 SELECT"},
 		{ID: "guard-02", Category: "GUARD", Kind: "query", Guard: true,

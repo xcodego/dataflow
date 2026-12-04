@@ -407,18 +407,105 @@ func (c *conn) writeResultCols(cols []resultCol, rows [][]sql.NullString) error 
 	}
 	for _, row := range rows {
 		var p []byte
-		for _, v := range row {
+		for i, v := range row {
 			if !v.Valid {
 				p = append(p, 0xfb)
 				continue
 			}
-			p = appendLenencStr(p, v.String)
+			p = appendLenencStr(p, mysqlTextCell(cols[i], v.String))
 		}
 		if err := c.writePacket(p); err != nil {
 			return err
 		}
 	}
 	return c.writeEOF()
+}
+
+// mysqlTextCell 按列类型调整文本协议单元值。
+// PG BOOL 经 database/sql 扫进 NullString 会变成 "true"/"false"，而 MySQL TINYINT/BOOLEAN 客户端期望 "0"/"1"。
+// PG TIMESTAMP/DATE 扫进 NullString 会变成 RFC3339（含 T/Z），MySQL 文本协议期望 "YYYY-MM-DD[ HH:MM:SS[.f]]"。
+func mysqlTextCell(col resultCol, s string) string {
+	switch col.typ {
+	case mysqlTypeTiny:
+		return normalizeMySQLTinyText(s)
+	case mysqlTypeDate, mysqlTypeDateTime, mysqlTypeTimestamp, mysqlTypeTime:
+		return normalizeMySQLTemporalText(col, s)
+	default:
+		return s
+	}
+}
+
+// normalizeMySQLTinyText 将 PG bool 文本（true/false/t/f）转为 MySQL TINYINT 文本 1/0。
+func normalizeMySQLTinyText(s string) string {
+	switch strings.ToLower(s) {
+	case "true", "t":
+		return "1"
+	case "false", "f":
+		return "0"
+	default:
+		return s
+	}
+}
+
+// normalizeMySQLTemporalText 将 RFC3339 / SQL 日期时间文本规范为 MySQL 文本协议形态。
+func normalizeMySQLTemporalText(col resultCol, s string) string {
+	t, ok := parseMySQLTemporal(s)
+	if !ok {
+		return s
+	}
+	fsp := temporalFSP(col, t)
+	switch col.typ {
+	case mysqlTypeDate:
+		return t.Format("2006-01-02")
+	case mysqlTypeTime:
+		return formatTime(t, "15:04:05", fsp)
+	default:
+		return formatTime(t, "2006-01-02 15:04:05", fsp)
+	}
+}
+
+// parseMySQLTemporal 解析 RFC3339 或 SQL 日期/时间文本；保留原有墙钟，不改时区换算。
+func parseMySQLTemporal(s string) (time.Time, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" || s == "0000-00-00" || s == "0000-00-00 00:00:00" {
+		return time.Time{}, false
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t, true
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t, true
+	}
+	for _, layout := range []string{
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05.999999",
+		"2006-01-02 15:04:05.999",
+		"2006-01-02 15:04:05",
+		"2006-01-02",
+		"15:04:05.999999999",
+		"15:04:05.999999",
+		"15:04:05.999",
+		"15:04:05",
+	} {
+		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// temporalFSP 决定小数秒位数：列 decimals 优先；否则按实际纳秒保留最少位数（最多 6）。
+func temporalFSP(col resultCol, t time.Time) int {
+	if d := int(col.decimals); d > 0 && d <= 6 {
+		return d
+	}
+	nsec := t.Nanosecond()
+	if nsec == 0 {
+		return 0
+	}
+	frac := fmt.Sprintf("%09d", nsec)[:6]
+	frac = strings.TrimRight(frac, "0")
+	return len(frac)
 }
 
 // resultColsFrom 从 database/sql 结果集读取列名与类型，供转发路径保留后端真实类型。

@@ -57,8 +57,9 @@ type DiffItem struct {
 	Category string     `json:"category"`
 	SQL      string     `json:"sql"`
 	Diffs    []string   `json:"diffs"`
-	MySQL    StmtResult `json:"mysql"`    // 对比左侧
-	Dataflow StmtResult `json:"dataflow"` // 对比右侧（历史字段名）
+	Design   bool       `json:"design,omitempty"` // Guard / ObserveOnly：设计差异（仍计入不一致）
+	MySQL    StmtResult `json:"mysql"`            // 对比左侧
+	Dataflow StmtResult `json:"dataflow"`         // 对比右侧（历史字段名）
 }
 
 // phaseOpts 控制一轮执行如何访问目标库。
@@ -74,7 +75,7 @@ type phaseOpts struct {
 
 func main() {
 	outDir := flag.String("out", "out", "output directory")
-	regenReport := flag.Bool("regen-report", false, "rebuild REPORT.md from existing phase JSON (no DB)")
+	regenReport := flag.Bool("regen-report", false, "rebuild report.md from existing phase JSON (no DB)")
 	mysqlHost := flag.String("mysql-host", "127.0.0.1", "MySQL host")
 	mysqlPort := flag.Int("mysql-port", 3306, "MySQL port")
 	mysqlUser := flag.String("mysql-user", "root", "MySQL user")
@@ -149,11 +150,9 @@ func main() {
 }
 
 func writeAllReports(outDir string, cases []Case, mysql, dfSession, dfOnce *PhaseReport) {
-	mainCases := filterMainCases(cases)
-	diffSession := comparePhases(mainCases, mysql, dfSession, "mysql", "dataflow_session")
-	diffOnce := comparePhases(mainCases, mysql, dfOnce, "mysql", "dataflow_once")
-	// 双路径主对比同样排除守卫/改写观察（库名限定为设计约束，不计入缺陷）
-	diffModes := comparePhases(mainCases, dfSession, dfOnce, "dataflow_session", "dataflow_once")
+	diffSession := comparePhases(cases, mysql, dfSession, "mysql", "dataflow_session")
+	diffOnce := comparePhases(cases, mysql, dfOnce, "mysql", "dataflow_once")
+	diffModes := comparePhases(cases, dfSession, dfOnce, "dataflow_session", "dataflow_once")
 	guardObs := collectObservations(cases, mysql, dfSession, dfOnce, true)
 	rewriteObs := collectObservations(cases, mysql, dfSession, dfOnce, false)
 
@@ -165,25 +164,42 @@ func writeAllReports(outDir string, cases []Case, mysql, dfSession, dfOnce *Phas
 	writeJSON(filepath.Join(outDir, "diff_rewrite.json"), rewriteObs)
 
 	report := renderReport(cases, mysql, dfSession, dfOnce, diffSession, diffOnce, diffModes, guardObs, rewriteObs)
-	reportPath := filepath.Join(outDir, "REPORT.md")
+	reportPath := filepath.Join(filepath.Dir(outDir), "report.md")
 	if err := os.WriteFile(reportPath, []byte(report), 0o644); err != nil {
 		fatal(err)
 	}
 	fmt.Printf("report: %s\n", reportPath)
-	fmt.Printf("mysql_vs_session (main) match=%d mismatch=%d\n", len(mainCases)-len(diffSession), len(diffSession))
-	fmt.Printf("mysql_vs_once    (main) match=%d mismatch=%d\n", len(mainCases)-len(diffOnce), len(diffOnce))
-	fmt.Printf("session_vs_once (main) match=%d mismatch=%d\n", len(mainCases)-len(diffModes), len(diffModes))
+	ds, ps := countDesignDiffs(diffSession)
+	do, po := countDesignDiffs(diffOnce)
+	dm, pm := countDesignDiffs(diffModes)
+	fmt.Printf("mysql_vs_session match=%d mismatch=%d (design=%d product=%d)\n", len(cases)-len(diffSession), len(diffSession), ds, ps)
+	fmt.Printf("mysql_vs_once    match=%d mismatch=%d (design=%d product=%d)\n", len(cases)-len(diffOnce), len(diffOnce), do, po)
+	fmt.Printf("session_vs_once  match=%d mismatch=%d (design=%d product=%d)\n", len(cases)-len(diffModes), len(diffModes), dm, pm)
 }
 
-func filterMainCases(cases []Case) []Case {
-	out := make([]Case, 0, len(cases))
-	for _, c := range cases {
-		if c.Guard || c.ObserveOnly {
-			continue
+func countDesignDiffs(diffs []DiffItem) (design, product int) {
+	for _, d := range diffs {
+		if d.Design {
+			design++
+		} else {
+			product++
 		}
-		out = append(out, c)
 	}
-	return out
+	return
+}
+
+func countCaseKinds(cases []Case) (guard, observe, main int) {
+	for _, c := range cases {
+		switch {
+		case c.Guard:
+			guard++
+		case c.ObserveOnly:
+			observe++
+		default:
+			main++
+		}
+	}
+	return
 }
 
 type Observation struct {
@@ -793,7 +809,7 @@ func renderFindings(cases []Case, diffs []DiffItem, dfSession *PhaseReport, guar
 	}
 	b.WriteString("\n")
 
-	b.WriteString("5. **转发守卫**：LIMIT / OFFSET / WHERE 限制为 Dataflow 正常设计；守卫边界用例见下文「守卫边界现象」，不计入主对比缺陷。\n")
+	b.WriteString("5. **转发守卫**：LIMIT / OFFSET / WHERE 限制为 Dataflow 正常设计；守卫边界若与直连不一致，计入不一致并以「设计差异」标记（见下文汇总与明细）。\n")
 	for _, g := range guardObs {
 		b.WriteString(fmt.Sprintf("   - `%s`: mysql_ok=%v df_session_ok=%v df_err=%d — %s\n",
 			g.ID, g.MySQL.OK, g.Session.OK, g.Session.ErrorNumber, g.Note))
@@ -803,20 +819,22 @@ func renderFindings(cases []Case, diffs []DiffItem, dfSession *PhaseReport, guar
 	if len(noFromBad) == 0 {
 		b.WriteString("本轮无 FROM 表达式结果与 MySQL 一致。")
 	} else {
-		b.WriteString(fmt.Sprintf("仍不一致的无 FROM 用例 %v（网关本地求值路径）。", noFromBad))
+		b.WriteString(fmt.Sprintf("仍不一致的无 FROM 用例 %v（网关本地求值路径；含类型元数据差异）。", noFromBad))
 	}
 	if withFromOK {
 		b.WriteString(" 对照带 `FROM` 的同表达式路径，行数据未出现额外分叉。")
 	}
 	b.WriteString("\n")
 
-	b.WriteString(fmt.Sprintf("7. **行数据一致性**：仅字段类型不同、行数据相同 **%d**；两端都成功但行数据不同 **%d**。", onlyType, bothOKRowDiff))
-	if bothOKRowDiff == 0 {
-		b.WriteString(" 常规带 LIMIT/WHERE 的 DDL/DML/SELECT/JOIN/聚合结果与 MySQL 对齐（忽略仅类型差异后）。")
+	b.WriteString(fmt.Sprintf("7. **行数据一致性**：仅字段类型不同、行数据相同 **%d**（已计入不一致）；两端都成功但行数据不同 **%d**。", onlyType, bothOKRowDiff))
+	if bothOKRowDiff == 0 && onlyType == 0 {
+		b.WriteString(" 常规带 LIMIT/WHERE 的 DDL/DML/SELECT/JOIN/聚合结果与 MySQL 对齐。")
+	} else if bothOKRowDiff == 0 {
+		b.WriteString(" 行载荷与 MySQL 对齐；类型元数据差异已在不一致明细中报告。")
 	}
 	b.WriteString("\n")
 
-	b.WriteString("8. **双路径 / 库名限定**：非 `USE name <stmt>` 不允许指定库名（设计约束，不计入缺陷）。")
+	b.WriteString("8. **双路径 / 库名限定**：非 `USE name <stmt>` 不允许指定库名（设计约束）；相关不一致计入并以「设计差异」标记。")
 	b.WriteString(fmt.Sprintf(" 观察用例 %d 条：", len(rewriteObs)))
 	for _, r := range rewriteObs {
 		b.WriteString(fmt.Sprintf(" `%s` mysql_ok=%v session_ok=%v/%d once_ok=%v/%d;",
@@ -848,6 +866,7 @@ func comparePhases(cases []Case, left, right *PhaseReport, leftName, rightName s
 				Category: c.Category,
 				SQL:      c.SQL,
 				Diffs:    ds,
+				Design:   c.Guard || c.ObserveOnly,
 				MySQL:    lr,
 				Dataflow: rr,
 			})
@@ -864,9 +883,7 @@ func diffResults(c Case, a, b StmtResult, leftName, rightName string) []string {
 	if a.ErrorNumber != b.ErrorNumber {
 		out = append(out, fmt.Sprintf("错误码不一致: %s=%d %s=%d", leftName, a.ErrorNumber, rightName, b.ErrorNumber))
 	}
-	// 语法错误（1064）不要求错误文案一致；其它错误仍比较文案。
-	syntaxOnly := !a.OK && !b.OK && a.ErrorNumber == 1064 && b.ErrorNumber == 1064
-	if !syntaxOnly && normalizeErrMsg(a.ErrorMessage) != normalizeErrMsg(b.ErrorMessage) {
+	if normalizeErrMsg(a.ErrorMessage) != normalizeErrMsg(b.ErrorMessage) {
 		out = append(out, fmt.Sprintf("错误信息不一致: %s=%q %s=%q", leftName, a.ErrorMessage, rightName, b.ErrorMessage))
 	}
 	if a.OK && b.OK {
@@ -883,7 +900,7 @@ func diffResults(c Case, a, b StmtResult, leftName, rightName string) []string {
 				if a.Columns[i].Name != b.Columns[i].Name {
 					out = append(out, fmt.Sprintf("字段名不一致[%d]: %s=%q %s=%q", i, leftName, a.Columns[i].Name, rightName, b.Columns[i].Name))
 				}
-				if !typesCompatible(c.SQL, a.Columns[i].Database, b.Columns[i].Database) {
+				if normalizeType(a.Columns[i].Database) != normalizeType(b.Columns[i].Database) {
 					out = append(out, fmt.Sprintf("字段类型不一致[%d:%s]: %s=%q %s=%q", i, a.Columns[i].Name, leftName, a.Columns[i].Database, rightName, b.Columns[i].Database))
 				}
 			}
@@ -952,50 +969,6 @@ func normalizeType(t string) string {
 	}
 }
 
-// isNoFromSelect 判断是否为无 FROM 的 SELECT（网关可能本地求值）。
-func isNoFromSelect(sql string) bool {
-	upper := strings.ToUpper(strings.TrimSpace(sql))
-	if strings.HasPrefix(upper, "USE ") {
-		// 去掉 USE name 前缀后再判断
-		rest := strings.TrimSpace(upper[4:])
-		if i := strings.IndexAny(rest, " \t\n`"); i >= 0 {
-			rest = strings.TrimSpace(rest[i+1:])
-			rest = strings.TrimLeft(rest, "`")
-			if j := strings.IndexAny(rest, " \t\n`"); j >= 0 {
-				rest = strings.TrimSpace(rest[j+1:])
-			}
-			upper = rest
-		}
-	}
-	if !strings.HasPrefix(upper, "SELECT") && !strings.HasPrefix(upper, "WITH") {
-		return false
-	}
-	return !strings.Contains(upper, " FROM ")
-}
-
-// typeCategory 无 FROM 场景下的粗粒度类型：string / integer / float；其它保持规范化名。
-func typeCategory(t string) string {
-	t = normalizeType(t)
-	switch t {
-	case "VARCHAR", "CHAR", "TEXT", "TINYTEXT", "MEDIUMTEXT", "LONGTEXT", "ENUM", "SET", "BINARY", "VARBINARY":
-		return "string"
-	case "TINYINT", "SMALLINT", "MEDIUMINT", "INT", "BIGINT", "YEAR", "BIT":
-		return "integer"
-	case "FLOAT", "DOUBLE", "DECIMAL", "REAL":
-		return "float"
-	default:
-		return t
-	}
-}
-
-// typesCompatible：有 FROM 时按规范化精确类型比较；无 FROM 时按 string/integer/float 归类比较。
-func typesCompatible(sql, left, right string) bool {
-	if isNoFromSelect(sql) {
-		return typeCategory(left) == typeCategory(right)
-	}
-	return normalizeType(left) == normalizeType(right)
-}
-
 func rowsEqual(a, b [][]string, ordered bool) bool {
 	if len(a) != len(b) {
 		return false
@@ -1047,18 +1020,21 @@ func compactRows(rows [][]string) string {
 }
 
 func renderReport(cases []Case, mysql, dfSession, dfOnce *PhaseReport, diffSession, diffOnce, diffModes []DiffItem, guardObs, rewriteObs []Observation) string {
-	mainCases := filterMainCases(cases)
+	guardN, obsN, mainN := countCaseKinds(cases)
+	ds, ps := countDesignDiffs(diffSession)
+	do, po := countDesignDiffs(diffOnce)
+	dm, pm := countDesignDiffs(diffModes)
 	var b strings.Builder
 	b.WriteString("# MySQL vs Dataflow SQL 兼容性测试报告\n\n")
 	b.WriteString(fmt.Sprintf("- 生成时间: %s\n", time.Now().Format(time.RFC3339)))
-	b.WriteString(fmt.Sprintf("- 总测试用例数: **%d**（主对比 **%d**；守卫 **%d**；改写观察 **%d**）\n",
-		len(cases), len(mainCases), len(guardObs), len(rewriteObs)))
+	b.WriteString(fmt.Sprintf("- 总测试用例数: **%d**（常规 **%d**；守卫 **%d**；改写观察 **%d**）\n",
+		len(cases), mainN, guardN, obsN))
 	b.WriteString(fmt.Sprintf("- MySQL 成功/失败: **%d** / **%d**\n", mysql.Success, mysql.Failed))
 	b.WriteString(fmt.Sprintf("- Dataflow 会话模式（`USE` 后执行）成功/失败: **%d** / **%d**\n", dfSession.Success, dfSession.Failed))
 	b.WriteString(fmt.Sprintf("- Dataflow 一次性模式（`USE name <stmt>`）成功/失败: **%d** / **%d**\n", dfOnce.Success, dfOnce.Failed))
-	b.WriteString(fmt.Sprintf("- MySQL vs 会话模式（主对比）完全一致/不一致: **%d** / **%d**\n", len(mainCases)-len(diffSession), len(diffSession)))
-	b.WriteString(fmt.Sprintf("- MySQL vs 一次性模式（主对比）完全一致/不一致: **%d** / **%d**\n", len(mainCases)-len(diffOnce), len(diffOnce)))
-	b.WriteString(fmt.Sprintf("- 会话模式 vs 一次性模式（主对比）完全一致/不一致: **%d** / **%d**\n\n", len(mainCases)-len(diffModes), len(diffModes)))
+	b.WriteString(fmt.Sprintf("- MySQL vs 会话模式 完全一致/不一致: **%d** / **%d**（不一致中「设计差异」%d / 「产品缺陷」%d）\n", len(cases)-len(diffSession), len(diffSession), ds, ps))
+	b.WriteString(fmt.Sprintf("- MySQL vs 一次性模式 完全一致/不一致: **%d** / **%d**（不一致中「设计差异」%d / 「产品缺陷」%d）\n", len(cases)-len(diffOnce), len(diffOnce), do, po))
+	b.WriteString(fmt.Sprintf("- 会话模式 vs 一次性模式 完全一致/不一致: **%d** / **%d**（不一致中「设计差异」%d / 「产品缺陷」%d）\n\n", len(cases)-len(diffModes), len(diffModes), dm, pm))
 
 	b.WriteString("## 测试说明\n\n")
 	b.WriteString("- 三轮使用完全相同的 SQL 集；每轮前独立 `DROP TABLE IF EXISTS` 初始化。\n")
@@ -1066,10 +1042,9 @@ func renderReport(cases []Case, mysql, dfSession, dfOnce *PhaseReport, diffSessi
 	b.WriteString("- Dataflow **会话模式**：连接后 `USE mysql`，再执行原始 stmt。\n")
 	b.WriteString("- Dataflow **一次性模式**：会话先 `USE` 到**非** `mysql` 的库（`tidb`），每条语句写成 `USE mysql <stmt>`；执行后校验 `DATABASE()` 仍为非目标库。\n")
 	b.WriteString("- 有确定性 `ORDER BY` 的查询按序比较；无 `ORDER BY` 按多重集合比较。\n")
-	b.WriteString("- 无 `FROM` 的 SELECT：字段类型按 string / integer / float 归类比较（`VARCHAR`/`TEXT`/`LONGTEXT` 等同；`INT`/`BIGINT` 等同；`FLOAT`/`DOUBLE`/`DECIMAL` 等同；跨类如 string vs integer 仍算不一致）。\n")
-	b.WriteString("- 非 `USE name <stmt>` 的语句不允许指定库名：属设计约束，库名限定用例仅记现象、不计入缺陷。\n")
-	b.WriteString("- 主对比用例均在 Dataflow 允许范围内；守卫边界单独记现象，不计入产品缺陷。\n")
-	b.WriteString("- 两端同为语法错误（1064）时不比较错误文案。\n")
+	b.WriteString("- 字段类型按 `normalizeType` 规范化后比较（如 `INTEGER`→`INT`）；无 FROM 的 SELECT 也不再按 string/integer/float 粗粒度归类抹平。\n")
+	b.WriteString("- 错误信息（含两端同为 1064）一律比较并报告差异。\n")
+	b.WriteString("- 守卫 / 库名限定等设计约束用例**全部参与对比**；若不一致计入 mismatch，并标记为「设计差异」（非「产品缺陷」）。\n")
 	b.WriteString("- 连接均关闭 TLS；密码仅通过命令行 flag 传入。\n\n")
 
 	b.WriteString("## 执行耗时统计\n\n")
@@ -1079,8 +1054,8 @@ func renderReport(cases []Case, mysql, dfSession, dfOnce *PhaseReport, diffSessi
 	b.WriteString(fmt.Sprintf("| Dataflow 会话 | %.3f | %.3f | %d | %d |\n", dfSession.TotalMS, avg(dfSession), dfSession.Success, dfSession.Failed))
 	b.WriteString(fmt.Sprintf("| Dataflow 一次性 | %.3f | %.3f | %d | %d |\n\n", dfOnce.TotalMS, avg(dfOnce), dfOnce.Success, dfOnce.Failed))
 
-	b.WriteString(renderDiffSummary("MySQL vs Dataflow 会话模式（主对比）", diffSession))
-	b.WriteString(renderDiffSummary("MySQL vs Dataflow 一次性模式（主对比）", diffOnce))
+	b.WriteString(renderDiffSummary("MySQL vs Dataflow 会话模式", diffSession))
+	b.WriteString(renderDiffSummary("MySQL vs Dataflow 一次性模式", diffOnce))
 	b.WriteString(renderDiffSummary("Dataflow 会话模式 vs 一次性模式", diffModes))
 
 	b.WriteString("## 主要发现（相对 MySQL，以会话模式为主）\n\n")
@@ -1092,17 +1067,17 @@ func renderReport(cases []Case, mysql, dfSession, dfOnce *PhaseReport, diffSessi
 		b.WriteString(fmt.Sprintf("**双路径差异**：会话模式与一次性模式有 **%d** 条不一致（详见下文「模式间差异明细」）；常见原因是无 `FROM` 的 `SELECT` 在会话模式走网关本地求值，而 `USE name <stmt>` 一律转发后端。\n\n", len(diffModes)))
 	}
 
-	b.WriteString(renderObservations("守卫边界现象（设计限制，不计入缺陷）", guardObs))
-	b.WriteString(renderObservations("库名限定现象（非 USE name <stmt> 不允许指定库名，设计约束）", rewriteObs))
+	b.WriteString(renderObservations("守卫边界汇总（设计差异，已计入不一致明细）", guardObs))
+	b.WriteString(renderObservations("库名限定汇总（设计差异，已计入不一致明细）", rewriteObs))
 	b.WriteString(renderProbes("Dataflow 会话模式 — 事务钉住 USE 探针", dfSession.Probes))
 	b.WriteString(renderProbes("Dataflow 一次性模式 — 事务钉住 USE 探针", dfOnce.Probes))
 
-	b.WriteString("## 分类统计（MySQL vs 会话模式，主对比）\n\n")
-	b.WriteString(renderCategoryStats(mainCases, diffSession))
-	b.WriteString("## 分类统计（MySQL vs 一次性模式，主对比）\n\n")
-	b.WriteString(renderCategoryStats(mainCases, diffOnce))
-	b.WriteString("## 分类统计（会话 vs 一次性，主对比）\n\n")
-	b.WriteString(renderCategoryStats(mainCases, diffModes))
+	b.WriteString("## 分类统计（MySQL vs 会话模式）\n\n")
+	b.WriteString(renderCategoryStats(cases, diffSession))
+	b.WriteString("## 分类统计（MySQL vs 一次性模式）\n\n")
+	b.WriteString(renderCategoryStats(cases, diffOnce))
+	b.WriteString("## 分类统计（会话 vs 一次性）\n\n")
+	b.WriteString(renderCategoryStats(cases, diffModes))
 
 	b.WriteString(renderCoverage(cases))
 
@@ -1233,7 +1208,11 @@ func renderDiffDetails(title, leftLabel, rightLabel string, diffs []DiffItem) st
 	}
 	b.WriteString(fmt.Sprintf("## ⚠️ %s\n\n", title))
 	for i, d := range diffs {
-		b.WriteString(fmt.Sprintf("### ❌ [%d] `%s` (%s)\n\n", i+1, d.ID, d.Category))
+		tag := ""
+		if d.Design {
+			tag = "【设计】"
+		}
+		b.WriteString(fmt.Sprintf("### ❌ [%d] %s`%s` (%s)\n\n", i+1, tag, d.ID, d.Category))
 		b.WriteString("**原始 SQL**\n\n```sql\n")
 		b.WriteString(d.SQL)
 		b.WriteString("\n```\n\n")
@@ -1314,11 +1293,11 @@ func renderCoverage(cases []Case) string {
 			"DATE_FORMAT / JSON_OBJECT / CAST",
 			"无 FROM（网关本地求值）与有 FROM（转发 MySQL）对照",
 		}},
-		{"REWRITE", "库名限定（设计观察）", []string{
-			"非 USE name <stmt> 不允许指定库名（设计约束，不计入缺陷）",
+		{"REWRITE", "库名限定（设计差异）", []string{
+			"非 USE name <stmt> 不允许指定库名（设计约束；不一致计入并标记为设计差异）",
 			"跨逻辑库名限定的拒绝现象记录",
 		}},
-		{"GUARD", "转发守卫边界", []string{
+		{"GUARD", "转发守卫边界（设计差异）", []string{
 			"无 LIMIT 的 SELECT",
 			"超大 LIMIT / OFFSET",
 			"无 WHERE 的 UPDATE / DELETE",

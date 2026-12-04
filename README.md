@@ -56,9 +56,12 @@ CREATE DATABASE kafka WITH (
     type = 'kafka', host = '203.0.113.10:9092,203.0.113.10:9094', user = 'root', password = 'your-kafka-password'
 );
 
--- RabbitMQ（AMQP）；database 为 vhost，默认 /；QUEUES / SHOW TABLES 走 Management API（management_port 默认 15672）
+-- RabbitMQ（AMQP）；host 可写多个节点（逗号分隔，可带 :port），每次拨号随机顺序 failover；database 为 vhost，默认 /
+-- QUEUES / SHOW TABLES 走 Management API（management_port 默认 15672，取 host 第一项的主机）
 CREATE DATABASE rmq WITH (
-    type = 'rabbitmq', host = '127.0.0.1', port = 5672, user = 'root', password = 'your-rabbitmq-password'
+    type = 'rabbitmq',
+    host = '127.0.0.1:5672,127.0.0.1:5673,127.0.0.1:5674',
+    user = 'root', password = 'your-rabbitmq-password'
 );
 
 -- AWS S3（默认端点）；user/password 为 Access Key / Secret Key
@@ -115,7 +118,7 @@ SHOW CREATE DATABASE db;
 | `clickhouse` | ClickHouse（原生协议） | `host`、`user`、`database` | `port`（9000）、`password`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).SQL`（`*sql.DB`，经 `clickhouse-go`） |
 | `risingwave` | RisingWave（PostgreSQL 协议） | `host`、`user`、`database` | `port`（4566）、`password`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).SQL`（`*sql.DB`，经 `pgx`） |
 | `kafka` | Kafka | `host` | `port`（9092；`host` 项已带端口时忽略）、`user`、`password`（有 `password` 时必须同时指定 `user`；指定 `user` 时启用 SASL PLAIN），以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Kafka`（`*app.KafkaClient`） |
-| `rabbitmq` | RabbitMQ | `host`、`user` | `port`（5672）、`password`、`database`（vhost，默认 `/`），以及下表的数值选项与 TLS 选项（`tls='on'` 时 AMQP 用 `amqps`，Management 用 `https`） | `GetDatabase(name).Rabbit`（`*app.RabbitClient`） |
+| `rabbitmq` | RabbitMQ | `host`、`user` | `port`（5672；`host` 项已带端口时忽略）、`password`、`database`（vhost，默认 `/`），以及下表的数值选项与 TLS 选项（`tls='on'` 时 AMQP 用 `amqps`，Management 用 `https`）。`host` 可逗号分隔多个节点（可带 `:port`），每次拨号随机顺序尝试直至成功 | `GetDatabase(name).Rabbit`（`*app.RabbitClient`） |
 | `s3` | AWS S3 / S3 兼容（MinIO 等） | `user`、`password`、`region` | `host`、`port`（有 `host` 时默认 443；无 `host` 时用 AWS 默认端点）、`path_style`（`on`/`off`；有 `host` 时默认 `on`，否则默认 `off`），以及下表的数值选项与 TLS 选项（`tls='on'` 时用 https） | `GetDatabase(name).S3`（`*app.S3Client`） |
 | `redis` | Redis 单机 | `host` | `port`（6379）、`user`、`password`、`database`（库序号，非负整数，默认 0），以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Redis`（`redis.UniversalClient`，`redis` 实际是 `*redis.Client`） |
 | `redis_cluster` | Redis Cluster | `host` | `port`（6379）、`user`、`password`、`host_from`、`host_to`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Redis`（`redis.UniversalClient`，`redis_cluster` 实际是 `*redis.ClusterClient`） |
@@ -156,11 +159,11 @@ TLS 选项（所有 type 共用，创建时选择是否开启；路径为服务�
 - `doris` 创建时 ping 验证连通与认证（MySQL 协议；默认不使用 TLS，`tls='on'` 时启用），选项、驱动与转发行为与 `mysql` 相同（默认端口 9030）。`database` 是 Doris 中的库名，转发的语句都在这个库里执行。
 - `clickhouse` 创建时 ping 验证连通与认证（ClickHouse 原生协议，经 `clickhouse-go`；默认不使用 TLS，`tls='on'` 时启用），认证失败或节点不可达都会创建失败。`database` 是 ClickHouse 中的库名（默认常见为 `default`），转发的语句都在这个库里执行，网关库名与 CH 库名可以不同。`USE name` 之后用 ClickHouse SQL，网关检查权限后**原样转发**（不做 SQL 翻译）；不支持显式事务（返回 1064），见 [转发](#转发)。
 - `kafka` 创建时拨号首个 broker 并拉取元数据验证连通与认证（`segmentio/kafka-go`；默认不使用 TLS，`tls='on'` 时启用）。`host` 可写多个 broker，逗号分隔，每项可以是 `host` 或 `host:port`（无端口时用 `port`，默认 9092）。指定 `user` 时启用 SASL PLAIN（`password` 可为空；有 `password` 时必须同时指定 `user`）。`USE name` 之后用原生命令（`TOPICS` / `PRODUCE` / `CONSUME`），见 [转发](#转发)。业务代码用 `GetDatabase(name).Kafka`（`*app.KafkaClient`）。
-- `rabbitmq` 创建时建立 AMQP 连接并打开 channel 验证连通与认证（`amqp091-go`；默认不使用 TLS，`tls='on'` 时用 `amqps` / Management `https`）。`database` 是 vhost（默认 `/`）。`QUEUES` / `SHOW TABLES` 经 Management HTTP API（`management_port` 默认 15672，需启用 management 插件）。`USE name` 之后用原生命令（`QUEUES` / `PUBLISH` / `CONSUME`），见 [转发](#转发)。业务代码用 `GetDatabase(name).Rabbit`（`*app.RabbitClient`）。
+- `rabbitmq` 创建时建立 AMQP 连接并打开 channel 验证连通与认证（`amqp091-go`；默认不使用 TLS，`tls='on'` 时用 `amqps` / Management `https`）。`host` 可写多个节点（逗号分隔，每项可带 `:port`；无端口时用 `port` 选项，默认 5672），每次拨号随机打乱顺序再依次尝试直至成功。`database` 是 vhost（默认 `/`）。`QUEUES` / `SHOW TABLES` 经 Management HTTP API（`management_port` 默认 15672，主机取 `host` 第一项，需启用 management 插件；集群内任一节点的 Management 均可看到全部队列）。`USE name` 之后用原生命令（`QUEUES` / `PUBLISH` / `CONSUME`），见 [转发](#转发)。业务代码用 `GetDatabase(name).Rabbit`（`*app.RabbitClient`）。
 - `s3` 创建时用静态凭证列出 bucket 验证连通与认证（`aws-sdk-go-v2`；默认不使用 TLS，`tls='on'` 时用 https）。`region` 必填。不填 `host` 时走 AWS 默认端点；填写 `host`（及可选 `port`）时连 S3 兼容服务（如 MinIO），默认 path-style（可用 `path_style` 覆盖）。`USE name` 之后用原生命令（`BUCKETS` / `LS` / `GET` / `PUT` / `RM`），见 [转发](#转发)。业务代码用 `GetDatabase(name).S3`（`*app.S3Client`）。
 - `risingwave` 创建时 ping 验证连通与认证（PostgreSQL 协议；默认不使用 TLS，`tls='on'` 时启用），认证失败或节点不可达都会创建失败。`database` 是 RisingWave 中的库名（默认常见为 `dev`），转发的语句都在这个库里执行，网关库名与 RW 库名可以不同。`USE name` 之后用 PostgreSQL 语法的 SQL，网关检查权限后**原样转发**（不做 SQL 翻译），见 [转发](#转发)。
 - `mongo`、`mongo_shared` 创建时 ping 验证连通与认证（`user` 非空时用 SCRAM 认证，认证库为 `auth_source`），所以认证失败、节点不可达都会创建失败。`host` 自带端口（如 `'10.0.0.1:27017'`），可以写多个节点，逗号分隔；没有写端口的节点默认 `27017`（IPv6 写作 `[::1]:27017`）。不支持单独的 `port` 选项。`mongo` 填副本集的成员（驱动会发现其余成员，`replica_set` 指定副本集名称，建议填写），`mongo_shared` 填 mongos 路由节点。`read_preference` 决定读取的节点，默认 `primary`。`database` 是 mongo 中的库名，转发的语句都在这个库里执行，网关库名与 mongo 的库名可以不同。默认不使用 TLS（`tls='on'` 时启用），连接池大小是每个节点各自的。副本集/分片通告的节点地址可能是 Docker 内网主机名（如 `mongodb`），外网解析不了，此时与 `redis_cluster` 一样用 `host_from` / `host_to` 在拨号时替换主机名（精确匹配，端口不变）。`USE name` 之后可以用 SQL 查询，也可以发 `db.adminCommand` / `db.runCommand` / `db.<collection>.find` 等 shell 原生命令，见 [转发](#转发)。业务代码用 `GetDatabase(name).Mongo.Database(GetDatabase(name).Schema)` 取得 `*mongo.Database`。
-- `host` 是主机名或 IP（mongo / kafka 可为 `host:port`，kafka 还可逗号分隔多个 broker），`database` 是外部数据库中的库名（kafka / s3 不使用；rabbitmq 为 vhost，默认 `/`）；`type` 对所有类型必填，不区分大小写。
+- `host` 是主机名或 IP（mongo / kafka / rabbitmq 可为 `host:port`；kafka / rabbitmq 还可逗号分隔多个节点），`database` 是外部数据库中的库名（kafka / s3 不使用；rabbitmq 为 vhost，默认 `/`）；`type` 对所有类型必填，不区分大小写。
 - `redis_cluster` 的 `host:port` 是种子节点，其余节点由集群返回。集群返回的节点地址可能是内网 IP，外网连不上，此时用 `host_from` / `host_to` 把节点地址里的主机部分（精确匹配，端口不变）换成外网地址。两者**必须成对出现**，都不填就不替换；只填一个返回 1105。创建时会 ping 所有主节点，所以替换后的地址不可达会直接报错。`mongo` / `mongo_shared` 的 `host_from` / `host_to` 语义相同。
 - 业务代码通过 `app.GetDatabase(name)` 取得 `*app.Database`（不存在返回 `nil`），用它的 `Type` 判断类型，再用对应字段：`mysql` / `doris` / `clickhouse` / `risingwave` 用 `SQL`，`kafka` 用 `Kafka`，`rabbitmq` 用 `Rabbit`，`s3` 用 `S3`，`redis` / `redis_cluster` 用 `Redis`，`elasticsearch` 用 `ES`，`mongo` / `mongo_shared` 用 `Mongo`，其余字段为 `nil`。
 
