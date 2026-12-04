@@ -17,14 +17,15 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// fakeCommandReply 是 COMMAND 的应答，只包含测试用到的命令：get(2)、set(-3)、keys(2)、del(-2)、ping(-1)、hgetall(2)、hmget(-3)，
-// 以及检查数量上限的只读命令（见 fakeReadCmds）。
-var fakeCommandReply = fmt.Sprintf("*%d\r\n", 7+len(fakeReadCmds)) +
+// fakeCommandReply 是 COMMAND 的应答，只包含测试用到的命令：get(2)、set(-3)、keys(2)、del(-2)、ping(-1)、
+// select(2)、hgetall(2)、hmget(-3)，以及检查数量上限的只读命令（见 fakeReadCmds）。
+var fakeCommandReply = fmt.Sprintf("*%d\r\n", 8+len(fakeReadCmds)) +
 	"*6\r\n$3\r\nget\r\n:2\r\n*1\r\n$8\r\nreadonly\r\n:1\r\n:1\r\n:1\r\n" +
 	"*6\r\n$3\r\nset\r\n:-3\r\n*1\r\n$5\r\nwrite\r\n:1\r\n:1\r\n:1\r\n" +
 	"*6\r\n$4\r\nkeys\r\n:2\r\n*1\r\n$8\r\nreadonly\r\n:0\r\n:0\r\n:0\r\n" +
 	"*6\r\n$3\r\ndel\r\n:-2\r\n*1\r\n$5\r\nwrite\r\n:1\r\n:-1\r\n:1\r\n" +
 	"*6\r\n$4\r\nping\r\n:-1\r\n*1\r\n$4\r\nfast\r\n:0\r\n:0\r\n:0\r\n" +
+	"*6\r\n$6\r\nselect\r\n:2\r\n*1\r\n$4\r\nfast\r\n:0\r\n:0\r\n:0\r\n" +
 	"*6\r\n$7\r\nhgetall\r\n:2\r\n*1\r\n$8\r\nreadonly\r\n:1\r\n:1\r\n:1\r\n" +
 	"*6\r\n$5\r\nhmget\r\n:-3\r\n*1\r\n$8\r\nreadonly\r\n:1\r\n:1\r\n:1\r\n" +
 	fakeReadCmdsReply()
@@ -170,12 +171,70 @@ func TestSplitRedisArgs(t *testing.T) {
 	}
 }
 
+func TestIsAlwaysGatewayStmt(t *testing.T) {
+	tests := []struct {
+		sql  string
+		want bool
+	}{
+		{"CREATE DATABASE d WITH (type='mysql')", true},
+		{"DROP DATABASE d", true},
+		{"SHOW CREATE DATABASE d", true},
+		{"SHOW CREATE SCHEMA d", true},
+		{"SHOW DATABASES", true},
+		{"SHOW CREATE TABLE t", true},
+		{"SHOW COLUMNS FROM t", true},
+		{"SHOW COLLECTIONS", true},
+		{"SET NAMES utf8mb4", false}, // SET 不进 always 名单，按形态在 isGatewayStmt 判断
+		{"SET k v", false},
+		{"CREATE USER u", false},
+		{"CREATE TABLE t (a INT)", false},
+		{"DROP TABLE t", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.sql, func(t *testing.T) {
+			toks, err := tokenize(tt.sql)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := isAlwaysGatewayStmt(toks); got != tt.want {
+				t.Errorf("isAlwaysGatewayStmt(%q) = %v, want %v", tt.sql, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestIsGatewaySetStmt(t *testing.T) {
+	tests := []struct {
+		sql  string
+		want bool
+	}{
+		{"SET NAMES utf8mb4", true},
+		{"SET GLOBAL max_query_limit = 1", true},
+		{"SET autocommit = 1", true},
+		{"SET @@sql_mode = ''", true},
+		{"SET k v", false},
+		{"GET k", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.sql, func(t *testing.T) {
+			toks, err := tokenize(tt.sql)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := isGatewaySetStmt(toks); got != tt.want {
+				t.Errorf("isGatewaySetStmt(%q) = %v, want %v", tt.sql, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestIsGatewayStmt(t *testing.T) {
 	tests := []struct {
 		sql  string
 		want bool
 	}{
 		{"USE db", true},
+		{"UNUSE", true},
 		{"GRANT SELECT ON *.* TO u", true},
 		{"REVOKE ALL ON *.* FROM u", true},
 		{"CREATE DATABASE d WITH (type='mysql')", true},
@@ -193,11 +252,11 @@ func TestIsGatewayStmt(t *testing.T) {
 		{"SHOW FULL TABLES", true},
 		{"SHOW TABLE STATUS", true},
 		{"SHOW CREATE DATABASE d", true},
-		{"SHOW CREATE TABLE t", false},
-		{"SHOW COLUMNS FROM t", false},
-		{"SHOW FULL COLUMNS FROM t", false},
-		{"SHOW COLLECTIONS", false},
-		{"show collections", false},
+		{"SHOW CREATE TABLE t", true},
+		{"SHOW COLUMNS FROM t", true},
+		{"SHOW FULL COLUMNS FROM t", true},
+		{"SHOW COLLECTIONS", true},
+		{"show collections", true},
 		{"SELECT @@version", true},
 		{"SELECT 1", true},
 		{"SELECT * FROM t", false},
@@ -303,6 +362,7 @@ func TestCheckRedis(t *testing.T) {
 		"set":    {Name: "set", Arity: -3, Flags: []string{"write", "denyoom"}},
 		"del":    {Name: "del", Arity: -2, Flags: []string{"write"}},
 		"ping":   {Name: "ping", Arity: -1, Flags: []string{"fast"}},
+		"select": {Name: "select", Arity: 2, Flags: []string{"fast"}},
 		"config": {Name: "config", Arity: -2, Flags: []string{"admin", "noscript"}},
 	}
 	tests := []struct {
@@ -319,18 +379,21 @@ func TestCheckRedis(t *testing.T) {
 		{"SET k", cmds, perm{}, 1064},
 		{"DEL a b c", cmds, permWrite, 0},
 		{"PING", cmds, permRead, 0},
+		{"SELECT 0", cmds, permRead, 0}, // redis 选库，不是 SQL
+		{"SELECT 1", cmds, permRead, 0},
 		{"CONFIG GET x", cmds, perm{}, 1105},
 		{"KEYS *", cmds, perm{}, 1105},
 		{"FLUSHALL", cmds, perm{}, 1105},
 		{"NOPE k", cmds, perm{}, 1064},
-		{"SELECT * FROM t", cmds, perm{}, 1064},
+		{"SELECT * FROM t", cmds, perm{}, 1064}, // arity 不符
 		{"INSERT INTO t VALUES (1)", cmds, perm{}, 1064},
 		{"AUTH x", cmds, perm{}, 1105},
 		{"1abc", cmds, perm{}, 1064},
 		// 服务端不支持 COMMAND 时只检查名称格式，权限按管理员处理
 		{"NOPE k", nil, permAdmin, 0},
 		{"GET k", nil, permAdmin, 0},
-		{"SELECT * FROM t", nil, perm{}, 1064},
+		{"SELECT 1", nil, permAdmin, 0},
+		{"SELECT * FROM t", nil, permAdmin, 0}, // COMMAND 不可用时无法按 arity 区分
 		// 屏蔽的命令不依赖 COMMAND 表
 		{"KEYS *", nil, perm{}, 1105},
 		{"SHUTDOWN", nil, perm{}, 1105},
@@ -383,7 +446,8 @@ func TestForwardRedis(t *testing.T) {
 		{"keys banned", "KEYS *", 0xff, 1105, nil},
 		{"admin banned", "CONFIG GET maxmemory", 0xff, 1105, nil},
 		{"flushall banned", "FLUSHALL", 0xff, 1105, nil},
-		{"sql select", "SELECT * FROM t", 0xff, 1064, nil},
+		{"redis select db", "SELECT 0", 'r', 0, [][]string{{"OK"}}},
+		{"sql-like select", "SELECT * FROM t", 0xff, 1064, nil}, // arity，非 SQL 关键字拒绝
 		{"sql insert", "INSERT INTO t VALUES (1)", 0xff, 1064, nil},
 		{"sql show", "SHOW COLUMNS FROM t", 0xff, 1064, nil},
 		{"unknown command", "NOPE k", 0xff, 1064, nil},
@@ -423,9 +487,9 @@ func TestForwardMySQL(t *testing.T) {
 		t.Fatalf("create: %+v", got)
 	}
 
-	// 未选库时不知道语句该由谁处理
-	if got := run(t, c, buf, "SELECT id FROM users"); got.kind != 0xff || got.code != 1046 {
-		t.Errorf("no database: kind=%v code=%d, want 1046", got.kind, got.code)
+	// 未选库时非网关语句鉴权后返回 1105
+	if got := run(t, c, buf, "SELECT id FROM users"); got.kind != 0xff || got.code != 1105 {
+		t.Errorf("no database: kind=%v code=%d, want 1105", got.kind, got.code)
 	}
 	if got := run(t, c, buf, "USE nope"); got.kind != 0 {
 		t.Fatalf("use: %+v", got)
@@ -793,6 +857,11 @@ func TestCheckSQLRules(t *testing.T) {
 		{"SELECT * FROM t WHERE a IN (SELECT a FROM u LIMIT 99999) LIMIT 5", false},
 		{"SELECT * FROM t UNION SELECT * FROM u LIMIT 5", false},
 		{"SELECT * FROM t LIMIT 10 FOR UPDATE", false},
+		{"SELECT 1", false},
+		{"SELECT 1 + 2 AS n", false},
+		{"SELECT 1 LIMIT 10", false},
+		{"SELECT 1 LIMIT 10001", true}, // 无 FROM 不强制 LIMIT，写了仍校验上限
+		{"WITH x AS (SELECT 1 FROM t LIMIT 1) SELECT 1", false},
 		{"SELECT * FROM t", true},
 		{"SELECT * FROM t LIMIT 10001", true},
 		{"SELECT * FROM t LIMIT 99999999999999999999999", true},
@@ -1168,35 +1237,51 @@ func TestStatementFlow(t *testing.T) {
 		wantKind byte
 		wantCode uint16
 	}{
-		// 没有会话库：网关语句照常处理，转发语句报错
+		// 没有会话库：网关语句照常处理，其它鉴权后 1105
 		{"gateway without session", "SHOW DATABASES", 'r', 0},
 		{"gateway select without session", "SELECT 1", 'r', 0},
-		{"sql without session", "SELECT id FROM users LIMIT 1", 0xff, 1046},
-		{"redis command without session", "GET k", 0xff, 1046},
-		{"qualified sql without session", "SELECT id FROM fm.users LIMIT 1", 0xff, 1046},
-		// USE name <语句>：不需要会话库，目标由 name 决定
+		{"sql without session", "SELECT id FROM users LIMIT 1", 0xff, 1105},
+		{"redis command without session", "GET k", 0xff, 1105},
+		{"qualified sql without session", "SELECT id FROM fm.users LIMIT 1", 0xff, 1105},
+		// USE name <语句>：优先于会话 USE，不需要会话库
 		{"use mysql", "USE fm SELECT id, name FROM users LIMIT 10", 'r', 0},
 		{"use redis", "USE fr GET k", 'r', 0},
 		{"use unknown", "USE nope SELECT 1 FROM t LIMIT 1", 0xff, 1049},
-		// 库的管理语句与 USE name 连用是非法语句，也不会真的执行
-		{"use create database", "USE fm CREATE DATABASE x WITH (type='mysql')", 0xff, 1064},
-		{"use drop database", "USE fm DROP DATABASE fm", 0xff, 1064},
-		{"use show create database", "USE fm SHOW CREATE DATABASE fm", 0xff, 1064},
-		{"use redis drop database", "USE fr DROP DATABASE fr", 0xff, 1064},
+		// 始终网关语句：带 USE name 前缀也由网关执行（忽略 name，不转发）
+		{"use create database", "USE fm CREATE DATABASE x WITH (type='mysql')", 0xff, 1105}, // 缺必填选项
+		{"use show create database", "USE fm SHOW CREATE DATABASE fm", 'r', 0},
+		{"use drop if exists missing", "USE fr DROP DATABASE IF EXISTS nope_ag", 0, 0},
 		{"use database still there", "USE fm SELECT id, name FROM users LIMIT 10", 'r', 0},
 		// 会话库不存在：设置时不校验，转发时报错
 		{"session unknown", "USE nope", 0, 0},
 		{"sql with unknown session", "SELECT id FROM users LIMIT 1", 0xff, 1049},
-		// 有会话库：非网关语句转发给它，网关语句仍由网关处理
+		// 有会话库：数据语句通通转发（含无 FROM 的 SELECT）；元数据语句仍留网关
 		{"session mysql", "USE fm", 0, 0},
 		{"sql with session", "SELECT id, name FROM users LIMIT 10", 'r', 0},
-		{"gateway with session", "SHOW DATABASES", 'r', 0},
+		{"select expr with session", "SELECT 1", 'r', 0},
+		{"gateway meta with session", "SHOW DATABASES", 'r', 0},
 		{"session redis", "USE fr", 0, 0},
 		{"redis with session", "GET k", 'r', 0},
-		{"sql to redis session", "SELECT id FROM users LIMIT 1", 0xff, 1064},
-		// USE name <语句> 不改变会话库
+		{"sql to redis session", "SELECT id FROM users LIMIT 1", 0xff, 1064}, // arity
+		{"redis select db", "SELECT 1", 'r', 0},
+		{"set names still gateway", "SET NAMES utf8mb4", 0, 0},
+		{"set var still gateway", "SET autocommit = 1", 0, 0},
+		// USE name SET：一律转发 name（变量形态发 mysql 会预检失败；redis SET 成功）
+		{"use once set names to mysql", "USE fm SET NAMES utf8mb4", 0xff, 1064},
+		{"use once set redis", "USE fr SET k v", 'r', 0},
+		{"session still redis after use once set", "GET k", 'r', 0},
+		// USE name <语句> 不改变会话库，且优先于会话 USE
 		{"use other once", "USE fm SELECT id, name FROM users LIMIT 10", 'r', 0},
 		{"session unchanged", "GET k", 'r', 0},
+		// UNUSE 只清会话库，不影响外部库与 USE name <语句>
+		{"unuse", "UNUSE", 0, 0},
+		{"after unuse no session", "GET k", 0xff, 1105},
+		{"use once after unuse", "USE fr GET k", 'r', 0},
+		{"still no session", "GET k", 0xff, 1105},
+		{"gateway after unuse", "SHOW DATABASES", 'r', 0},
+		{"select expr after unuse", "SELECT 1", 'r', 0},
+		{"unuse again", "UNUSE", 0, 0},
+		{"unuse with arg", "UNUSE fr", 0xff, 1064},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1246,6 +1331,9 @@ func TestMySQLTransaction(t *testing.T) {
 	}
 	if got := run(t, c, buf, "USE txr"); got.kind != 0xff || got.code != 1105 {
 		t.Fatalf("use other db in tx: %+v, want 1105", got)
+	}
+	if got := run(t, c, buf, "UNUSE"); got.kind != 0xff || got.code != 1105 {
+		t.Fatalf("unuse in tx: %+v, want 1105", got)
 	}
 	if got := run(t, c, buf, "USE txm SELECT id FROM t LIMIT 1"); got.kind != 'r' {
 		t.Fatalf("forwardOnce same db in tx: %+v, want resultset", got)

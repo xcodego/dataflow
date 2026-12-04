@@ -80,10 +80,11 @@ func loadSQLLimits(ctx context.Context) error {
 }
 
 // checkSQLRules 拦截转发给 MySQL 的危险语句：
-//   - SELECT 必须带 LIMIT，LIMIT 与 OFFSET 不能超过 max_query_limit、max_query_offset；
+//   - 带 FROM 的 SELECT 必须带 LIMIT，LIMIT 与 OFFSET 不能超过 max_query_limit、max_query_offset；
+//     无 FROM 的 SELECT 不强制 LIMIT，若写了仍校验数值上限；
 //   - UPDATE、DELETE 必须带 WHERE。
 //
-// 只检查最外层（括号深度为 0）的子句，子查询中的 LIMIT、WHERE 不算数。WITH 语句按其主语句类型检查。
+// 只检查最外层（括号深度为 0）的子句，子查询中的 LIMIT、WHERE、FROM 不算数。WITH 语句按其主语句类型检查。
 // toks 非空，且已通过 checkSQL。
 func checkSQLRules(text string, toks []token) error {
 	kind := strings.ToUpper(toks[0].text)
@@ -117,7 +118,7 @@ func checkSQLRules(text string, toks []token) error {
 		return newErr(1105, "HY000", "executable comments are not allowed in %s", kind)
 	}
 
-	hasWhere, hasLimit := false, false
+	hasWhere, hasLimit, hasFrom := false, false, false
 	depth := 0
 	for i, t := range toks {
 		if t.kind == 'y' {
@@ -133,6 +134,10 @@ func checkSQLRules(text string, toks []token) error {
 			continue
 		}
 		switch strings.ToUpper(t.text) {
+		case "FROM":
+			if kind == "SELECT" {
+				hasFrom = true
+			}
 		case "WHERE":
 			hasWhere = true
 		case "LIMIT":
@@ -146,7 +151,7 @@ func checkSQLRules(text string, toks []token) error {
 		}
 	}
 	switch {
-	case kind == "SELECT" && !hasLimit:
+	case kind == "SELECT" && hasFrom && !hasLimit:
 		return newErr(1105, "HY000", "SELECT must have a LIMIT clause, limit is at most %d", maxLimit.cur.Load())
 	case kind != "SELECT" && !hasWhere:
 		return newErr(1105, "HY000", "%s must have a WHERE clause", kind)

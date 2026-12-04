@@ -72,15 +72,17 @@ func (c *conn) getVar(ctx context.Context, scope, name string) (string, error) {
 	return v, nil
 }
 
-func (c *conn) showStmt(ctx context.Context, p *parser) error {
+// showStmt 处理 SHOW：元数据类本地执行；其余有目标库时由网关转调后端（forwardTo）。
+// defaultDB 为会话当前库；USE name SHOW 中的 name 会被忽略。
+func (c *conn) showStmt(ctx context.Context, p *parser, text string, toks []token, defaultDB string) error {
 	if p.kw("GRANTS") {
 		return c.showGrants(ctx, p)
 	}
 	if p.kw("CREATE") {
-		if !p.kw("DATABASE", "SCHEMA") {
-			return newErr(1105, "HY000", "unsupported SHOW statement")
+		if p.kw("DATABASE", "SCHEMA") {
+			return c.showCreateDatabase(ctx, p)
 		}
-		return c.showCreateDatabase(ctx, p)
+		return c.showForward(ctx, text, toks, defaultDB)
 	}
 	if p.kw("DATABASE", "DATABASES", "SCHEMA", "SCHEMAS") {
 		if err := c.require(ctx, permRead); err != nil {
@@ -122,13 +124,13 @@ func (c *conn) showStmt(ctx context.Context, p *parser) error {
 	}
 	full := p.kw("FULL")
 	if p.kw("TABLES") {
-		return c.showTables(ctx, p, full, false)
+		return c.showTables(ctx, p, full, false, defaultDB)
 	}
 	if !full && p.kw("TABLE") {
 		if !p.kw("STATUS") {
 			return newErr(1105, "HY000", "unsupported SHOW statement")
 		}
-		return c.showTables(ctx, p, false, true)
+		return c.showTables(ctx, p, false, true, defaultDB)
 	}
 	scope := "session"
 	if p.kw("GLOBAL") {
@@ -136,49 +138,66 @@ func (c *conn) showStmt(ctx context.Context, p *parser) error {
 	} else {
 		p.kw("SESSION", "LOCAL")
 	}
-	if !p.kw("VARIABLES") {
+	if p.kw("VARIABLES") {
+		if err := c.require(ctx, permRead); err != nil {
+			return err
+		}
+		pattern := "%"
+		if p.kw("LIKE") {
+			t := p.next()
+			if t.kind != 's' {
+				return syntaxErr(t.text)
+			}
+			pattern = t.text
+		}
+		if !p.done() {
+			return syntaxErr(p.peek().text)
+		}
+
+		// Meta 只有一个连接，必须先读完并关闭 rows 再写网络，避免慢客户端占住连接
+		qctx, cancel := context.WithTimeout(ctx, dbTimeout)
+		defer cancel()
+		dbRows, err := app.Meta.QueryContext(qctx, `SELECT name, value FROM variables WHERE name LIKE ? ESCAPE '\' ORDER BY name`, pattern)
+		if err != nil {
+			return fmt.Errorf("query variables: %w", err)
+		}
+		var rows [][]sql.NullString
+		for dbRows.Next() {
+			var name, value string
+			if err := dbRows.Scan(&name, &value); err != nil {
+				dbRows.Close()
+				return fmt.Errorf("scan variable: %w", err)
+			}
+			if v, ok := c.vars[name]; ok && scope == "session" {
+				value = v
+			}
+			rows = append(rows, []sql.NullString{{String: name, Valid: true}, {String: value, Valid: true}})
+		}
+		err = dbRows.Err()
+		dbRows.Close()
+		if err != nil {
+			return fmt.Errorf("iterate variables: %w", err)
+		}
+		return c.writeResultSet([]string{"Variable_name", "Value"}, rows)
+	}
+	// SHOW COLUMNS / INDEX / COLLECTIONS / 其它：有目标库则转调后端
+	return c.showForward(ctx, text, toks, defaultDB)
+}
+
+// showForward 把需后端的 SHOW 转调到会话库（defaultDB）对应的外部库。
+func (c *conn) showForward(ctx context.Context, text string, toks []token, defaultDB string) error {
+	name := defaultDB
+	if name == "" {
+		name = c.db
+	}
+	if name == "" {
 		return newErr(1105, "HY000", "unsupported SHOW statement")
 	}
-	if err := c.require(ctx, permRead); err != nil {
-		return err
+	db := app.GetDatabase(strings.ToLower(name))
+	if db == nil {
+		return newErr(1049, "42000", "Unknown database '%s'", name)
 	}
-	pattern := "%"
-	if p.kw("LIKE") {
-		t := p.next()
-		if t.kind != 's' {
-			return syntaxErr(t.text)
-		}
-		pattern = t.text
-	}
-	if !p.done() {
-		return syntaxErr(p.peek().text)
-	}
-
-	// Meta 只有一个连接，必须先读完并关闭 rows 再写网络，避免慢客户端占住连接
-	qctx, cancel := context.WithTimeout(ctx, dbTimeout)
-	defer cancel()
-	dbRows, err := app.Meta.QueryContext(qctx, `SELECT name, value FROM variables WHERE name LIKE ? ESCAPE '\' ORDER BY name`, pattern)
-	if err != nil {
-		return fmt.Errorf("query variables: %w", err)
-	}
-	var rows [][]sql.NullString
-	for dbRows.Next() {
-		var name, value string
-		if err := dbRows.Scan(&name, &value); err != nil {
-			dbRows.Close()
-			return fmt.Errorf("scan variable: %w", err)
-		}
-		if v, ok := c.vars[name]; ok && scope == "session" {
-			value = v
-		}
-		rows = append(rows, []sql.NullString{{String: name, Valid: true}, {String: value, Valid: true}})
-	}
-	err = dbRows.Err()
-	dbRows.Close()
-	if err != nil {
-		return fmt.Errorf("iterate variables: %w", err)
-	}
-	return c.writeResultSet([]string{"Variable_name", "Value"}, rows)
+	return c.forwardTo(ctx, db, text, toks, nil)
 }
 
 // tableStatusCols 是 SHOW TABLE STATUS 的列，用于不转发时返回空集合。
@@ -193,11 +212,14 @@ var esStatusCols = []string{"Name", "Engine", "Rows", "Avg_row_length", "Data_le
 // 默认返回空集合；name（缺省为当前库）是 mysql 类型的连接时，转发给该连接并原样返回结果；
 // 是 rw 类型时，查 information_schema 列出表（见 showRWTables）；
 // 是 elasticsearch 类型的连接时，把 index 当作表返回（见 showESIndices）；是 mongo、mongo_shared 类型的连接时，把集合当作表返回（见 showMongoCollections）。
-func (c *conn) showTables(ctx context.Context, p *parser, full, status bool) error {
+func (c *conn) showTables(ctx context.Context, p *parser, full, status bool, defaultDB string) error {
 	if err := c.require(ctx, permRead); err != nil {
 		return err
 	}
-	name := c.db
+	name := defaultDB
+	if name == "" {
+		name = c.db
+	}
 	if p.kw("FROM", "IN") {
 		t := p.next()
 		if t.kind != 'w' && t.kind != 'i' || t.text == "" {

@@ -122,3 +122,8 @@
 -- SCAN 族不要求游标数值逐步相同，要求同一初始状态下完整迭代的成员集合一致
 -- 语法错误 / arity 错误不要求错误 message 一致；错误码需有明确对照说明
 -- 所有测试用例，Dataflow 要两种方式来跑：一种是连接后 USE redis 再执行命令；另一种是每条都 USE redis <cmd>；还需要补充一点：USE redis <cmd> 执行时，会话当前库不要是 redis（先 USE 到其它逻辑库，如 mysql 或 tidb），并校验执行后 DATABASE() 仍不是 redis
+-- dataflow不支持所有阻塞模式的命令,不用测试这种命令
+-- dataflow 屏蔽了 keys,以及管理命令,不用测试
+-- 不用测试 sql 语句,redis 不支持 SQL 翻译
+-- 守卫是正常的设计,不是差异
+-- 忽略 null 差异

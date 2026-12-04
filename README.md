@@ -18,7 +18,7 @@ mysql -h 127.0.0.1 -P 3206 -u root -proot
 
 ## 支持的 SQL
 
-下面列出的是网关自己处理的语句。其余语句（包括与它们同名关键字的其它形式，如 `CREATE TABLE`、`SELECT ... FROM`）会转发给 `USE` 选中的外部库，见 [转发](#转发)。除特别说明外，语句末尾的 `;` 可有可无，关键字不区分大小写，名称可用反引号引用。
+下面列出的是网关自己处理的语句（会话选库、库/账号管理、变量、以及未选库时的无 `FROM` 表达式 `SELECT` 等）。已选库时，无 `FROM` 的 `SELECT` 与其它非网关语句会转发给后端，见 [转发](#转发)。除特别说明外，语句末尾的 `;` 可有可无，关键字不区分大小写，名称可用反引号引用。
 
 **所有语句都支持注释**：`/* ... */`、`--`（`--` 后需要有空白或换行）、`#`、`//` 四种写法，可以出现在语句的任意位置（包括 `USE name <语句>` 的前面、中间与末尾），注释不影响结果。`USE name` 之后只有注释或 `;` 时，等同于 `USE name`。转发给 mysql / risingwave 的语句在发送前去掉注释（注释处替换为一个空格，字符串中的注释符号不受影响），因此远端收到的语句不含注释，`/*! ... */` 也不会被执行；mongo、es 的语句只使用解析后的结构，不转发原文。例外是 redis：redis 命令没有注释语法，`#` 等字符可能是 key 的一部分，因此 redis 命令的参数原样解析，不去除注释。
 
@@ -181,14 +181,15 @@ SET NAMES charset [COLLATE collation];
 
 | 语句 | 说明 |
 | --- | --- |
-| `SELECT expr [AS alias], ...` | 仅支持不带 `FROM` 的查询：每列是一个表达式（见下文），可带 `LIMIT`。带 `FROM` 的查询转发给当前库。需要 `READ` |
+| `SELECT expr [AS alias], ...` | 未选库时由网关计算：不带 `FROM` 的查询，每列是一个表达式（见下文），可带 `LIMIT`。已选库（会话 `USE` 或 `USE name SELECT ...`）时转发给后端；带 `FROM` 的转发 `SELECT` 须带 `LIMIT`，无 `FROM` 不强制。需要 `READ` |
 | `SHOW DATABASES` | 列出所有外部连接的名称（`Database` 列），按名称排序，数据来自 `meta.db` 的 `databases` 表。需要 `READ` |
 | `USE name` | 修改会话的当前库名，`DATABASE()` 会返回它。不校验是否存在，转发时若库不存在返回 1049 |
-| `USE name <语句>` | 只对这一条语句生效：语句原样转发给 `name` 指定的库，不改变会话的当前库，见 [转发](#转发) |
+| `USE name <语句>` | 只对这一条语句生效：优先于会话 `USE`，语句转发给 `name` 指定的库，不改变会话的当前库，见 [转发](#转发)。`CREATE`/`DROP DATABASE`、任意 `SHOW …` 忽略 `name` 由网关执行；任意 `SET …`（含 `SET NAMES` 与 `SET k v`）都转发给 `name` |
+| `UNUSE` | 清除会话的当前库名（撤销 `USE name` 对会话的作用），`DATABASE()` 变为 NULL；之后未再选库时仅网关语句可执行，其它返回 1105。不删除外部库连接。事务进行中拒绝（与跨库 `USE` 相同，1105） |
 
 #### 无 FROM 的 SELECT 表达式
 
-`SELECT` 不带 `FROM` 时，每一列是一个表达式，网关直接计算，例如 `SELECT 102960 * 4`、`SELECT ROUND(3.14159, 2) AS pi2`。列名为别名；没有别名时为表达式的原文（字符串字面量为其内容）。
+未选库时，`SELECT` 不带 `FROM` 的每一列是一个表达式，网关直接计算，例如 `SELECT 102960 * 4`、`SELECT ROUND(3.14159, 2) AS pi2`。列名为别名；没有别名时为表达式的原文（字符串字面量为其内容）。已选库时该类 `SELECT` 走转发，不再由网关计算。
 
 - **运算符**，优先级从低到高：`OR`、`XOR`、`AND`、`NOT`、比较 `= <> != < <= > >= <=>`（`<=>` 对 NULL 安全）与 `IS [NOT] NULL | TRUE | FALSE`、`[NOT] BETWEEN ... AND ...`、`[NOT] IN (...)`、`[NOT] LIKE`（`%`、`_`，`\` 转义，区分大小写）、`+ -`、`* / DIV % MOD`、一元 `- + !`、括号。位运算（`& | ^ ~ << >>`）暂不支持。
 - **数值类型**：整数为 BIGINT，溢出返回 1690；小数字面量与 `/` 的结果为 DECIMAL，精确计算，`/` 的小数位数为被除数的小数位数加 4（如 `10 / 4` 得 `2.5000`）；科学计数法（`1e3`）与数学函数的结果为 DOUBLE。`/`、`DIV`、`%`、`MOD` 的除数为 0 时返回 NULL。字符串参与运算时取前导数字，没有则为 0（`'12abc' * 2` 得 `24`）。
@@ -209,14 +210,14 @@ SET NAMES charset [COLLATE collation];
 - **限制**：不支持列引用（`SELECT a` 返回 1054）、子查询、聚合函数（如 `COUNT(*)`）、`INTERVAL`、`||` 与 `&&` 运算符、`RAND(seed)` 的序列与 MySQL 不同。所有函数都是即时求值，`AND`、`OR`、`IF`、`CASE` 的各分支都会计算，因此分支中的溢出也会报错。字符串函数的结果上限为 1 MiB，超出返回 1105。
 ### 转发
 
-语句分两类：网关自己处理的语句（上文列出的）和需要转发的语句，处理流程如下：
+语句是否转发由 **USE** 决定。处理流程如下：
 
-1. 以 `USE name ` 开头且后面还有语句：一律转发，网关不处理指定了库的语句。取得 `name` 的类型（库不存在返回 1049），转到第 3 步。库的 `CREATE DATABASE`、`DROP DATABASE`、`SHOW CREATE DATABASE` 属于网关，与 `USE name` 连用是非法语句，返回 1064。
-2. 否则先判断是否是网关语句，是则由网关处理。不是则转发给会话的当前库（`USE name`）：没有选库返回 1046，库不存在返回 1049，有则取得它的类型，转到第 3 步。
-3. 已知库的类型：先判断是否是该类型的原生语句（redis 命令、mongo 的 `db.<...>` shell 语句、mysql 的 SQL），是则检查权限后原样转发。
-4. 否则语句只能是 SQL：解析 SQL，检查权限，翻译成该类型的原生语句后转发（es 的 `_search` 等请求、mongo 的查询）。
-
-`USE name` 选中外部库后，网关自己处理的语句之外的语句都转发给该库，目标由库的 `type` 决定。未选库时返回 1046。
+1. `CREATE DATABASE` / `DROP DATABASE`、全部 `SHOW …`**任何情况下**由网关处理；即使带 `USE name` 前缀也忽略 `name`。元数据类 `SHOW` 本地执行；需查后端的 `SHOW` 按**会话当前库**转调。
+2. 以 `USE name ` 开头且后面还有其它语句：优先于会话 `USE`，一律转发给 `name`（库不存在返回 1049），转到第 5 步。任意 `USE name SET …`（变量形态或 redis `SET k v`）都走转发。
+3. 否则若会话已 `USE name`：非网关元数据语句（含无 `FROM` 的 `SELECT`、redis `SET k v`）**通通**转发给会话当前库；变量形态 `SET`（`SET NAMES` / `SET name = …` 等）仍由网关按形态留下。
+4. 否则（无语句 USE、也无会话 USE）：变量形态 `SET` 与其它网关语句由网关执行；`SET k v` 等鉴权后返回 1105（不再返回 1046）。
+5. 已知库的类型：先判断是否是该类型的原生语句（redis 命令、mongo 的 `db.<...>` shell 语句、mysql 的 SQL），是则检查权限后原样转发；后端不支持或本地预检失败则直接报错，不发给后端。
+6. 否则语句只能是 SQL：解析 SQL，检查权限，翻译成该类型的原生语句后转发（es 的 `_search` 等请求、mongo 的查询）；无法翻译或不支持则报错。
 
 `USE name <语句>` 是一次性转发：`<语句>` 固定转发给 `name` 指定的库，只作用于这一条语句，不影响会话的当前库，也不受表名中库名限定的影响（不解析、不改写，语句文本原样发出）。例如：
 
@@ -228,9 +229,9 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
 - `name` 为裸标识符或反引号标识符，不区分大小写；库不存在返回 1049。
 - 转发前的语法预检、权限与拦截规则与普通转发完全相同（见下文各类型的说明）：mysql 的首个关键字、单条语句、括号配对、`LIMIT` / `WHERE` 规则，redis 的命令名、参数个数与禁用命令，权限按语句类型区分 `READ` / `WRITE` / `ADMIN`。
 
-没有 `USE name` 前缀的 SQL 语句，表名可以带库名限定（如 `` SELECT * FROM `db`.`t` ``），但库名限定不能选库：它只能是会话的当前库本身（不区分大小写），否则按跨库语句返回 1105，没有选库时仍返回 1046。库名只在表名位置识别（`FROM`、`JOIN`、`UPDATE`、`INTO`、`TABLE`，以及 `FROM` 子句中逗号之后），列引用如 `t.id` 不算。mysql / risingwave 类型转发前，库名限定会改写为该库的真实库名（`database` 选项）：mysql 用反引号（如 `` `shop_real`.`t` ``），risingwave 用双引号（如 `"dev".t`），因此网关库名与外部库名可以不同；`database` 为空时不改写。
+没有 `USE name` 前缀、但会话已选库的 SQL 语句，表名可以带库名限定（如 `` SELECT * FROM `db`.`t` ``），但库名限定不能选库：它只能是会话的当前库本身（不区分大小写），否则按跨库语句返回 1105；未选库时该类语句由网关拒绝（1105）。库名只在表名位置识别（`FROM`、`JOIN`、`UPDATE`、`INTO`、`TABLE`，以及 `FROM` 子句中逗号之后），列引用如 `t.id` 不算。mysql / risingwave 类型转发前，库名限定会改写为该库的真实库名（`database` 选项）：mysql 用反引号（如 `` `shop_real`.`t` ``），risingwave 用双引号（如 `"dev".t`），因此网关库名与外部库名可以不同；`database` 为空时不改写。
 
-- **mysql / risingwave**：语句发给外部库执行，结果集或影响行数原样返回。mysql 的错误码与 SQLSTATE 原样返回；risingwave（PostgreSQL）保留远端 SQLSTATE，错误号统一为 1105。转发前做本地预检：必须是单条语句，首个关键字为下表之一，括号配对。其余语法由远端服务端判断。risingwave 使用 PostgreSQL 语法，**不做 SQL 翻译**（`CREATE MATERIALIZED VIEW`、`CREATE SOURCE` 等以 `CREATE` 开头的语句同样转发）。**mysql** 支持显式事务：`BEGIN` / `BEGIN WORK` / `START TRANSACTION`（含 `READ ONLY` 等选项）/ `COMMIT` / `ROLLBACK`；事务期间会话钉住一条后端连接，OK/EOF 带 `SERVER_STATUS_IN_TRANS`。不支持 `SAVEPOINT`、`XA`，以及 `SET autocommit=0` 的隐式事务（`SET` 仍只改网关变量）。**risingwave** 不转发事务语句，返回 1064。其它非网关形式的 `SET` 对两者均返回 1064。事务进行中 `USE` / `COM_INIT_DB` / `USE name <语句>`：目标库与当前钉住的库一致则放行（一次性转发仍走钉住连接），不一致则拒绝；客户端断开或 `COM_RESET_CONNECTION` 时自动 `ROLLBACK` 并归还连接。DDL（`CREATE`/`ALTER`/`DROP`/`TRUNCATE`）在 MySQL 上会隐式提交并释放钉住的连接。
+- **mysql / risingwave**：语句发给外部库执行，结果集或影响行数原样返回。mysql 的错误码与 SQLSTATE 原样返回；risingwave（PostgreSQL）保留远端 SQLSTATE，错误号统一为 1105。转发前做本地预检：必须是单条语句，首个关键字为下表之一，括号配对。其余语法由远端服务端判断。risingwave 使用 PostgreSQL 语法，**不做 SQL 翻译**（`CREATE MATERIALIZED VIEW`、`CREATE SOURCE` 等以 `CREATE` 开头的语句同样转发）。**mysql** 支持显式事务：`BEGIN` / `BEGIN WORK` / `START TRANSACTION`（含 `READ ONLY` 等选项）/ `COMMIT` / `ROLLBACK`；事务期间会话钉住一条后端连接，OK/EOF 带 `SERVER_STATUS_IN_TRANS`。不支持 `SAVEPOINT`、`XA`，以及 `SET autocommit=0` 的隐式事务（`SET` 仍只改网关变量）。**risingwave** 不转发事务语句，返回 1064。其它非网关形式的 `SET` 对两者均返回 1064；变量类 `SET`（`SET NAMES` / `SET var = ...` 等）始终由网关处理，即使已选库。事务进行中 `USE` / `UNUSE` / `COM_INIT_DB` / `USE name <语句>`：目标库与当前钉住的库一致则放行（一次性转发仍走钉住连接），不一致则拒绝；客户端断开或 `COM_RESET_CONNECTION` 时自动 `ROLLBACK` 并归还连接。DDL（`CREATE`/`ALTER`/`DROP`/`TRUNCATE`）在 MySQL 上会隐式提交并释放钉住的连接。
 
   | 首个关键字 | 所需权限 |
   | --- | --- |
@@ -240,15 +241,15 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
   | `CREATE`、`ALTER`、`DROP`、`TRUNCATE` | `ADMIN` |
 
   通过预检后还会拦截危险语句，违反时返回 1105，语句不会发给远端。只检查最外层的子句，子查询里的 `LIMIT`、`WHERE` 不算；`WITH` 语句按其主语句（`SELECT` / `UPDATE` / `DELETE`）检查：
-  - `SELECT` 必须带 `LIMIT`，`LIMIT` 不能超过 `max_query_limit`，`OFFSET` 不能超过 `max_query_offset`。`LIMIT` 的数字必须是字面量，三种写法 `LIMIT n`、`LIMIT offset, n`、`LIMIT n OFFSET offset` 都会检查。因此 `SELECT COUNT(*) FROM t` 这类聚合查询也要写 `LIMIT`；
+  - 带 `FROM` 的 `SELECT` 必须带 `LIMIT`，`LIMIT` 不能超过 `max_query_limit`，`OFFSET` 不能超过 `max_query_offset`。`LIMIT` 的数字必须是字面量，三种写法 `LIMIT n`、`LIMIT offset, n`、`LIMIT n OFFSET offset` 都会检查。因此 `SELECT COUNT(*) FROM t` 这类聚合查询也要写 `LIMIT`。无 `FROM` 的 `SELECT`（如 `SELECT 1`）不强制 `LIMIT`，若写了仍校验数值上限；
   - `UPDATE`、`DELETE` 必须带 `WHERE`（不判断条件是否恒真）；
   - 语句含 `/*! ... */`、`/*M! ... */` 时拒绝（MySQL 会执行其中的内容；risingwave 同样拒绝以免绕过检查）。
 
   `SHOW TABLES` / `SHOW TABLE STATUS` 由网关处理：mysql 原样转发给远端；risingwave 查 `information_schema.tables`（排除系统 schema），列名与 mysql 的 `SHOW TABLES` 一致，`LIKE` 在网关侧按 MySQL 规则匹配。
 
 - **redis / redis_cluster**：按空白切分命令，支持 `"..."` 与 `'...'` 引号。转发前检查：
-  - 首个词是上表中的 SQL 关键字时返回 1064（SQL 不能发给 redis）；
-  - 命令名必须存在于服务端的 `COMMAND` 表，参数个数须符合 arity，否则返回 1064；
+  - 首个词是上表中的 SQL 关键字时返回 1064（SQL 不能发给 redis）；例外：`SELECT` 是 redis 选库命令（`SELECT index`），按 redis 命令处理，不因与 SQL 同名而拒绝；
+  - 命令名必须存在于服务端的 `COMMAND` 表，参数个数须符合 arity，否则返回 1064（因此 `SELECT * FROM t` 会因参数个数错误被拒，而 `SELECT 0` 可执行）；
   - `AUTH`、`HELLO`、`MULTI`、`EXEC`、`WATCH`、`MONITOR`、`SUBSCRIBE` 等会改变或阻塞连接状态的命令返回 1105，连接池中的连接会被多个请求复用；
   - 阻塞命令返回 1105：`BLPOP`、`BRPOP`、`BRPOPLPUSH`、`BLMOVE`、`BLMPOP`、`BZPOPMIN`、`BZPOPMAX`、`BZMPOP`、`WAIT`、`WAITAOF`，以及带 `BLOCK` 选项的 `XREAD`、`XREADGROUP`；
   - 屏蔽的命令返回 1105，与权限无关，包括：`KEYS`（请使用 `SCAN`），以及管理命令 `ACL`、`CONFIG`、`CLIENT`、`DEBUG`、`FLUSHALL`、`FLUSHDB`、`SHUTDOWN`、`SAVE`、`BGSAVE`、`BGREWRITEAOF`、`REPLICAOF`、`SLAVEOF`、`SYNC`、`PSYNC`、`FAILOVER`、`MODULE`、`SLOWLOG`。`COMMAND` 中带 `admin` flag 的其它命令同样屏蔽；
@@ -274,7 +275,7 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
   - `MGET key [key ...]`：列名为 `key`、`value`，每个请求的 key 占一行，`key` 为请求中的 key，`value` 为该 key 的值；key 不存在或不是字符串时 `value` 为 `NULL`，这些行不返回；
   - `SMISMEMBER key member [member ...]`：列名为 `key`、`value`，每个请求的成员占一行，`key` 为请求中的成员，`value` 为 `1`（是集合成员）或 `0`（不是），不存在的成员同样返回（`value` 为 `0`，不是 `NULL`）；
   - `ZRANGE key start stop ... WITHSCORES`、`ZRANGEBYSCORE key min max ... WITHSCORES`：列名为 `key`、`value`，每个成员占一行，`key` 为成员，`value` 为分数。不带 `WITHSCORES` 时结果仍为单列 `result`；
-  - `SET` 有两种形式：`SET NAMES ...`、`SET PASSWORD ...`、`SET [GLOBAL | SESSION | LOCAL] name = ...`、`SET @@var = ...` 由网关处理，其余（如 `SET key value`）转发。`SELECT` 不带 `FROM` 时始终由网关处理，不转发给 redis（库序号使用 `database` 选项指定）。
+  - `SET` 有两种形式：`SET NAMES ...`、`SET PASSWORD ...`、`SET [GLOBAL | SESSION | LOCAL] name = ...`、`SET @@var = ...` 由网关处理（即使已选库）；其余（如 `SET key value`）转发。已选库时 `SELECT index` 按 redis 选库命令转发；初始库序号也可在 `CREATE DATABASE` 的 `database` 选项指定。
   - `HSCAN key cursor [MATCH pattern] [COUNT count]`、`ZSCAN key cursor [MATCH pattern] [COUNT count]`：列名为 `cursor`、`key`、`value`，每个字段（ZSCAN 为成员）占一行，`key` 为字段名或成员，`value` 为值（ZSCAN 为分数）。每行都带本次应答的下一游标 `cursor`，客户端取任意一行的 `cursor` 即可继续翻页，`cursor` 为 `0` 时遍历结束；本页没有元素时仍返回一行，`key`、`value` 为 `NULL`，保证游标不丢失；
   - `SCAN cursor [MATCH pattern] [COUNT count]`、`SSCAN key cursor [MATCH pattern] [COUNT count]`：列名为 `cursor`、`value`，每个元素占一行，`value` 为键名或集合成员。与 `HSCAN` 相同，每行都带下一游标 `cursor`，本页没有元素时仍返回一行，`value` 为 `NULL`；
 - **elasticsearch**：`SHOW CREATE TABLE`、`SHOW COLUMNS`、`SHOW INDEX` 按 mapping 返回表结构（index 视为表，嵌套对象展开为 `a.b` 列），`SELECT` 转成 `_search` 请求，`INSERT` 转成 `_bulk` 请求，`UPDATE` 转成 `_update_by_query` 请求，`DELETE` 转成 `_delete_by_query` 请求，`CREATE TABLE` / `ALTER TABLE` / `DROP TABLE` 管理 index 与 mapping（见下文），其余语句返回 1105。`SELECT` 的语法：
@@ -399,7 +400,7 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
     - 只支持单表；不支持 `TEMPORARY`、多表、`CASCADE` / `RESTRICT`。`DROP DATABASE` 由网关管理连接，不会删除 mongo 中的库或集合；`DROP INDEX` 等其它形式返回 1105。
     - 集合不存在返回 1146；带 `IF EXISTS` 时视为成功。
     - 不支持 `INSERT ... SELECT`、`ON DUPLICATE KEY UPDATE`、`REPLACE` 与其它 DDL，返回 1105 或 1064。mongo 返回的错误以 1105 返回。
-- 不带 `FROM` 的 `SELECT` 始终由网关计算，即使当前库是外部库，不会发给外部库。需要在外部库中计算的表达式，请用 `USE name SELECT ... LIMIT n` 的形式。
+- 不带 `FROM` 的 `SELECT`：未选库时由网关计算；已选库（会话 `USE` 或 `USE name SELECT ...`）时转发给后端。发往 mysql 时无 `FROM` 不强制 `LIMIT`。
 
 支持预处理语句（`COM_STMT_PREPARE` / `EXECUTE` / `CLOSE` / `RESET` / `SEND_LONG_DATA`）：网关在会话内保存 SQL，执行时按绑定参数插值为字面量后走与文本协议相同的转发与守卫规则；结果集以二进制行协议返回。不透传后端原生预处理。
 

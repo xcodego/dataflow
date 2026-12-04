@@ -122,7 +122,7 @@ func TestSelectExpr(t *testing.T) {
 		{"too deep", "SELECT " + strings.Repeat("(", 150) + "1" + strings.Repeat(")", 150), 0xff, 1064, nil, nil},
 		{"repeat too long", "SELECT REPEAT('a', 2000000)", 0xff, 1105, nil, nil},
 		{"unsupported operator", "SELECT 2 ^ 3", 0xff, 1064, nil, nil},
-		{"from still forwarded", "SELECT 1 FROM t", 0xff, 1046, nil, nil},
+		{"from without use", "SELECT 1 FROM t", 0xff, 1105, nil, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

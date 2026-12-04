@@ -178,6 +178,11 @@ func TestVariables(t *testing.T) {
 			[]string{"ac", "@@session.sql_mode", "1", "y"}, [][]string{{"1", "STRICT_TRANS_TABLES", "1", "x"}}},
 		{"select unknown", "SELECT @@nope", 0xff, 1193, nil, nil},
 		{"select user", "SELECT USER(), DATABASE()", 'r', 0, []string{"USER()", "DATABASE()"}, [][]string{{"root@127.0.0.1", "NULL"}}},
+		{"use session", "USE demo", 0, 0, nil, nil},
+		// 有会话 USE 时 SELECT 通通转发；demo 不存在 → 1049
+		{"select after use missing db", "SELECT DATABASE()", 0xff, 1049, nil, nil},
+		{"unuse session", "UNUSE", 0, 0, nil, nil},
+		{"database after unuse", "SELECT DATABASE()", 'r', 0, []string{"DATABASE()"}, [][]string{{"NULL"}}},
 		{"set session", "SET autocommit = OFF, @@sql_mode = 'ANSI'", 0, 0, nil, nil},
 		{"read session", "SELECT @@autocommit, @@global.autocommit, @@sql_mode", 'r', 0, nil, [][]string{{"0", "1", "ANSI"}}},
 		{"set names", "SET NAMES latin1 COLLATE latin1_bin", 0, 0, nil, nil},
@@ -191,9 +196,9 @@ func TestVariables(t *testing.T) {
 		{"set unknown", "SET nope = 1", 0xff, 1193, nil, nil},
 		{"set atomic", "SET GLOBAL max_allowed_packet = 1, nope = 2", 0xff, 1193, nil, nil},
 		{"after failed set", "SELECT @@global.max_allowed_packet", 'r', 0, nil, [][]string{{"1024"}}},
-		// 非网关语句需要转发，未选库时返回 1046
-		{"syntax", "SET autocommit", 0xff, 1046, nil, nil},
-		{"from", "SELECT a FROM b", 0xff, 1046, nil, nil},
+		// 非网关语句、未选库：鉴权后返回 1105
+		{"syntax", "SET autocommit", 0xff, 1105, nil, nil},
+		{"from", "SELECT a FROM b", 0xff, 1105, nil, nil},
 		{"empty", " ; ", 0xff, 1065, nil, nil},
 	}
 	for _, tt := range tests {

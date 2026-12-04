@@ -22,9 +22,9 @@ import (
 // forwardTimeout 是转发单条语句的超时时间，包括执行与取回全部结果。
 const forwardTimeout = 30 * time.Second
 
-// forwardOnce 处理 USE name <语句>（语句处理流程第一步）：取得 name 指定的库及其类型，语句只作用于这一条，
-// 固定转发给该库，不改变会话的当前库。网关不处理指定了库的语句，库的 CREATE / DROP / SHOW CREATE 属于网关，
-// 与 USE name 连用是非法语句。不解析、不改写表名中的库名限定，语句文本原样发出。
+// forwardOnce 处理 USE name <语句>（非 alwaysGatewayForms）：取得 name 指定的库及其类型，语句只作用于这一条，
+// 固定转发给该库，不改变会话的当前库。不解析、不改写表名中的库名限定，语句文本原样发出。
+// alwaysGatewayForms（如 CREATE/DROP DATABASE）在 query 中已剥掉 USE 前缀交网关，不会进入这里。
 // ident 是 name 的原文（裸标识符或反引号标识符），text 是其后的语句原文（可以带注释）。
 // 事务进行中仅允许 name 与钉住库一致（走钉住连接）；切到其它库拒绝。
 func (c *conn) forwardOnce(ctx context.Context, ident, text string) error {
@@ -47,16 +47,13 @@ func (c *conn) forwardOnce(ctx context.Context, ident, text string) error {
 	if lexErr == nil && len(toks) == 0 && db.Redis == nil {
 		return newErr(1065, "42000", "Query was empty")
 	}
-	if lexErr == nil && isDatabaseStmt(toks) {
-		return newErr(1064, "42000", "statement '%s' cannot follow USE: database statements are handled by the gateway", toks[0].text)
-	}
 	return c.forwardTo(ctx, db, text, toks, lexErr)
 }
 
-// forward 转发没有 USE name 前缀的非网关语句（语句处理流程第二步）：目标是会话的当前库（USE name），
-// 没有选库返回 1046，库不存在返回 1049。语句中的库名限定只能是当前库，转发前改写为外部库的真实库名
-// （databases 表中的 database），网关库名与真实库名可以不同。
-// lexErr 是 SQL 词法分析的错误，toks 已去掉结尾的 ;。
+// forward 转发没有 USE name 前缀、但会话已选库的语句：目标是会话的当前库，库不存在返回 1049。
+// 调用方保证 c.db 非空（无 USE 时由 query 在网关侧处理或拒绝，不再走到这里返回 1046）。
+// 语句中的库名限定只能是当前库，转发前改写为外部库的真实库名（databases 表中的 database），
+// 网关库名与真实库名可以不同。lexErr 是 SQL 词法分析的错误，toks 已去掉结尾的 ;。
 func (c *conn) forward(ctx context.Context, text string, toks []token, lexErr error) error {
 	if c.db == "" {
 		return newErr(1046, "3D000", "No database selected")
@@ -107,23 +104,6 @@ func (c *conn) forwardTo(ctx context.Context, db *app.Database, text string, tok
 		return c.forwardMongo(ctx, db, text, toks)
 	}
 	return c.forwardSQL(ctx, db, text, toks)
-}
-
-// isDatabaseStmt 判断是否是网关管理库的语句：CREATE DATABASE、DROP DATABASE、SHOW CREATE DATABASE|SCHEMA。
-func isDatabaseStmt(toks []token) bool {
-	word := func(i int) string {
-		if i < len(toks) && toks[i].kind == 'w' {
-			return strings.ToUpper(toks[i].text)
-		}
-		return ""
-	}
-	switch word(0) {
-	case "CREATE", "DROP":
-		return word(1) == "DATABASE"
-	case "SHOW":
-		return word(1) == "CREATE" && (word(2) == "DATABASE" || word(2) == "SCHEMA")
-	}
-	return false
 }
 
 // errESForward 是转发给 elasticsearch 库时的错误：目前只支持 SELECT、INSERT、UPDATE、DELETE、DROP/CREATE/ALTER TABLE 与 SHOW（见 forwardES），其余语句还没有转发。
@@ -179,7 +159,7 @@ func txStmtKind(toks []token) string {
 	return ""
 }
 
-// ensureNoTxUSE 在事务进行中校验 USE / COM_INIT_DB 的目标库：与钉住库一致则放行，否则拒绝。
+// ensureNoTxUSE 在事务进行中校验 USE / UNUSE / COM_INIT_DB 的目标库：与钉住库一致则放行，否则拒绝。
 func (c *conn) ensureNoTxUSE(name string) error {
 	if !c.inTrans {
 		return nil
@@ -457,10 +437,13 @@ func isRedisBlocking(args []string) bool {
 
 // checkRedis 检查 redis 命令：命令名必须存在，参数个数须符合 COMMAND 表中的 arity，并返回所需权限。
 // cmds 为 nil（服务端不支持 COMMAND）时只检查命令名格式，权限按管理员处理。args 非空。
+// SELECT 是 redis 选库命令（与 SQL SELECT 同名），按 redis 命令处理，不因 SQL 关键字拒绝。
 func checkRedis(args []string, cmds map[string]*redis.CommandInfo) (perm, error) {
 	name := args[0]
-	if _, ok := sqlStmts[strings.ToUpper(name)]; ok {
-		return perm{}, newErr(1064, "42000", "SQL statement '%s' cannot be sent to redis database", name)
+	if upper := strings.ToUpper(name); upper != "SELECT" {
+		if _, ok := sqlStmts[upper]; ok {
+			return perm{}, newErr(1064, "42000", "SQL statement '%s' cannot be sent to redis database", name)
+		}
 	}
 	if !isRedisName(name) {
 		return perm{}, syntaxErr(name)

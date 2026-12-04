@@ -1,0 +1,2349 @@
+{
+  "name": "dataflow_session",
+  "started_at": "2026-12-04T12:24:58.041664+08:00",
+  "ended_at": "2026-12-04T12:24:58.084508+08:00",
+  "success": 95,
+  "failed": 12,
+  "total_ms": 40.32499999999999,
+  "results": [
+    {
+      "id": "str-01",
+      "category": "STRING",
+      "cmd": "SET compat:str:a hello",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "OK"
+        ]
+      ],
+      "duration_ms": 0.411
+    },
+    {
+      "id": "str-02",
+      "category": "STRING",
+      "cmd": "GET compat:str:a",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "hello"
+        ]
+      ],
+      "duration_ms": 0.378
+    },
+    {
+      "id": "str-03",
+      "category": "STRING",
+      "cmd": "SET compat:str:space \"v v\"",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "OK"
+        ]
+      ],
+      "duration_ms": 0.368,
+      "note": "双引号含空格"
+    },
+    {
+      "id": "str-04",
+      "category": "STRING",
+      "cmd": "GET compat:str:space",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "v v"
+        ]
+      ],
+      "duration_ms": 0.403
+    },
+    {
+      "id": "str-05",
+      "category": "STRING",
+      "cmd": "SET compat:str:sq 'v v'",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "OK"
+        ]
+      ],
+      "duration_ms": 0.321,
+      "note": "单引号含空格"
+    },
+    {
+      "id": "str-06",
+      "category": "STRING",
+      "cmd": "GET compat:str:sq",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "v v"
+        ]
+      ],
+      "duration_ms": 0.337
+    },
+    {
+      "id": "str-07",
+      "category": "STRING",
+      "cmd": "SET compat:str:hash#tag value#1",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "OK"
+        ]
+      ],
+      "duration_ms": 0.344,
+      "note": "参数含 #，redis 路径不得当注释剥掉"
+    },
+    {
+      "id": "str-08",
+      "category": "STRING",
+      "cmd": "GET compat:str:hash#tag",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "value#1"
+        ]
+      ],
+      "duration_ms": 0.331
+    },
+    {
+      "id": "str-09",
+      "category": "STRING",
+      "cmd": "MSET compat:str:m1 one compat:str:m2 two compat:str:m3 three",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "OK"
+        ]
+      ],
+      "duration_ms": 0.397
+    },
+    {
+      "id": "str-10",
+      "category": "STRING",
+      "cmd": "MGET compat:str:m1 compat:str:missing compat:str:m2",
+      "ok": true,
+      "columns": [
+        {
+          "name": "key",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "value",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "compat:str:m1",
+          "one"
+        ],
+        [
+          "compat:str:m2",
+          "two"
+        ]
+      ],
+      "duration_ms": 0.291,
+      "note": "部分缺失，value=NULL 行应省略"
+    },
+    {
+      "id": "str-11",
+      "category": "STRING",
+      "cmd": "APPEND compat:str:a _world",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "11"
+        ]
+      ],
+      "duration_ms": 0.331
+    },
+    {
+      "id": "str-12",
+      "category": "STRING",
+      "cmd": "STRLEN compat:str:a",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "11"
+        ]
+      ],
+      "duration_ms": 0.323
+    },
+    {
+      "id": "str-13",
+      "category": "STRING",
+      "cmd": "GET compat:str:a",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "hello_world"
+        ]
+      ],
+      "duration_ms": 0.255
+    },
+    {
+      "id": "str-14",
+      "category": "STRING",
+      "cmd": "SET compat:str:n 10",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "OK"
+        ]
+      ],
+      "duration_ms": 0.306
+    },
+    {
+      "id": "str-15",
+      "category": "STRING",
+      "cmd": "INCR compat:str:n",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "11"
+        ]
+      ],
+      "duration_ms": 0.485
+    },
+    {
+      "id": "str-16",
+      "category": "STRING",
+      "cmd": "DECR compat:str:n",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "10"
+        ]
+      ],
+      "duration_ms": 0.329
+    },
+    {
+      "id": "str-17",
+      "category": "STRING",
+      "cmd": "SETNX compat:str:nx first",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1"
+        ]
+      ],
+      "duration_ms": 0.289
+    },
+    {
+      "id": "str-18",
+      "category": "STRING",
+      "cmd": "SETNX compat:str:nx second",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "0"
+        ]
+      ],
+      "duration_ms": 0.295
+    },
+    {
+      "id": "str-19",
+      "category": "STRING",
+      "cmd": "GET compat:str:nx",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "first"
+        ]
+      ],
+      "duration_ms": 0.379
+    },
+    {
+      "id": "str-20",
+      "category": "STRING",
+      "cmd": "SET compat:str:gd bye",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "OK"
+        ]
+      ],
+      "duration_ms": 0.371
+    },
+    {
+      "id": "str-21",
+      "category": "STRING",
+      "cmd": "GETDEL compat:str:gd",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "bye"
+        ]
+      ],
+      "duration_ms": 0.555
+    },
+    {
+      "id": "str-22",
+      "category": "STRING",
+      "cmd": "GET compat:str:gd",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "duration_ms": 0.777,
+      "note": "已删除 → 零行"
+    },
+    {
+      "id": "str-23",
+      "category": "STRING",
+      "cmd": "GET compat:str:no_such",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "duration_ms": 0.374,
+      "note": "不存在 → 零行"
+    },
+    {
+      "id": "hash-01",
+      "category": "HASH",
+      "cmd": "HSET compat:hash:h f1 v1 f2 v2 f3 v3",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "3"
+        ]
+      ],
+      "duration_ms": 0.352
+    },
+    {
+      "id": "hash-02",
+      "category": "HASH",
+      "cmd": "HGET compat:hash:h f2",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "v2"
+        ]
+      ],
+      "duration_ms": 0.394
+    },
+    {
+      "id": "hash-03",
+      "category": "HASH",
+      "cmd": "HMGET compat:hash:h f1 missing f3",
+      "ok": true,
+      "columns": [
+        {
+          "name": "key",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "value",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "f1",
+          "v1"
+        ],
+        [
+          "f3",
+          "v3"
+        ]
+      ],
+      "duration_ms": 0.271,
+      "note": "缺失 field 省略"
+    },
+    {
+      "id": "hash-04",
+      "category": "HASH",
+      "cmd": "HGETALL compat:hash:h",
+      "ok": true,
+      "columns": [
+        {
+          "name": "key",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "value",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "f1",
+          "v1"
+        ],
+        [
+          "f2",
+          "v2"
+        ],
+        [
+          "f3",
+          "v3"
+        ]
+      ],
+      "duration_ms": 0.48
+    },
+    {
+      "id": "hash-05",
+      "category": "HASH",
+      "cmd": "HEXISTS compat:hash:h f1",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1"
+        ]
+      ],
+      "duration_ms": 0.299
+    },
+    {
+      "id": "hash-06",
+      "category": "HASH",
+      "cmd": "HEXISTS compat:hash:h no",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "0"
+        ]
+      ],
+      "duration_ms": 0.279
+    },
+    {
+      "id": "hash-07",
+      "category": "HASH",
+      "cmd": "HLEN compat:hash:h",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "3"
+        ]
+      ],
+      "duration_ms": 0.293
+    },
+    {
+      "id": "hash-08",
+      "category": "HASH",
+      "cmd": "HINCRBY compat:hash:h cnt 5",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "5"
+        ]
+      ],
+      "duration_ms": 0.36
+    },
+    {
+      "id": "hash-09",
+      "category": "HASH",
+      "cmd": "HINCRBY compat:hash:h cnt 3",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "8"
+        ]
+      ],
+      "duration_ms": 0.292
+    },
+    {
+      "id": "hash-10",
+      "category": "HASH",
+      "cmd": "HGET compat:hash:h cnt",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "8"
+        ]
+      ],
+      "duration_ms": 0.314
+    },
+    {
+      "id": "hash-11",
+      "category": "HASH",
+      "cmd": "HDEL compat:hash:h f2",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1"
+        ]
+      ],
+      "duration_ms": 0.34
+    },
+    {
+      "id": "hash-12",
+      "category": "HASH",
+      "cmd": "HGETALL compat:hash:h",
+      "ok": true,
+      "columns": [
+        {
+          "name": "key",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "value",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "cnt",
+          "8"
+        ],
+        [
+          "f1",
+          "v1"
+        ],
+        [
+          "f3",
+          "v3"
+        ]
+      ],
+      "duration_ms": 0.468
+    },
+    {
+      "id": "hash-13",
+      "category": "HASH",
+      "cmd": "HGET compat:hash:h f2",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "duration_ms": 0.362,
+      "note": "已删 field → 零行"
+    },
+    {
+      "id": "list-01",
+      "category": "LIST",
+      "cmd": "LPUSH compat:list:l c b a",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "3"
+        ]
+      ],
+      "duration_ms": 0.47
+    },
+    {
+      "id": "list-02",
+      "category": "LIST",
+      "cmd": "RPUSH compat:list:l d e",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "5"
+        ]
+      ],
+      "duration_ms": 0.319
+    },
+    {
+      "id": "list-03",
+      "category": "LIST",
+      "cmd": "LRANGE compat:list:l 0 -1",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "a"
+        ],
+        [
+          "b"
+        ],
+        [
+          "c"
+        ],
+        [
+          "d"
+        ],
+        [
+          "e"
+        ]
+      ],
+      "duration_ms": 0.478
+    },
+    {
+      "id": "list-04",
+      "category": "LIST",
+      "cmd": "LLEN compat:list:l",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "5"
+        ]
+      ],
+      "duration_ms": 0.298
+    },
+    {
+      "id": "list-05",
+      "category": "LIST",
+      "cmd": "LINDEX compat:list:l 0",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "a"
+        ]
+      ],
+      "duration_ms": 0.494
+    },
+    {
+      "id": "list-06",
+      "category": "LIST",
+      "cmd": "LINDEX compat:list:l 2",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "c"
+        ]
+      ],
+      "duration_ms": 0.425
+    },
+    {
+      "id": "list-07",
+      "category": "LIST",
+      "cmd": "LPOP compat:list:l",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "a"
+        ]
+      ],
+      "duration_ms": 0.338
+    },
+    {
+      "id": "list-08",
+      "category": "LIST",
+      "cmd": "RPOP compat:list:l",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "e"
+        ]
+      ],
+      "duration_ms": 0.284
+    },
+    {
+      "id": "list-09",
+      "category": "LIST",
+      "cmd": "LRANGE compat:list:l 0 -1",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "b"
+        ],
+        [
+          "c"
+        ],
+        [
+          "d"
+        ]
+      ],
+      "duration_ms": 0.444
+    },
+    {
+      "id": "list-10",
+      "category": "LIST",
+      "cmd": "LRANGE compat:list:l 0 1",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "b"
+        ],
+        [
+          "c"
+        ]
+      ],
+      "duration_ms": 0.318,
+      "note": "上限内小范围"
+    },
+    {
+      "id": "set-01",
+      "category": "SET",
+      "cmd": "SADD compat:set:s a b c d",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "4"
+        ]
+      ],
+      "duration_ms": 0.635
+    },
+    {
+      "id": "set-02",
+      "category": "SET",
+      "cmd": "SADD compat:set:t c d e",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "3"
+        ]
+      ],
+      "duration_ms": 0.453
+    },
+    {
+      "id": "set-03",
+      "category": "SET",
+      "cmd": "SMEMBERS compat:set:s",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "a"
+        ],
+        [
+          "b"
+        ],
+        [
+          "c"
+        ],
+        [
+          "d"
+        ]
+      ],
+      "duration_ms": 0.479
+    },
+    {
+      "id": "set-04",
+      "category": "SET",
+      "cmd": "SISMEMBER compat:set:s a",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1"
+        ]
+      ],
+      "duration_ms": 0.298
+    },
+    {
+      "id": "set-05",
+      "category": "SET",
+      "cmd": "SISMEMBER compat:set:s z",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "0"
+        ]
+      ],
+      "duration_ms": 0.287
+    },
+    {
+      "id": "set-06",
+      "category": "SET",
+      "cmd": "SMISMEMBER compat:set:s a z b",
+      "ok": true,
+      "columns": [
+        {
+          "name": "key",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "value",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "a",
+          "1"
+        ],
+        [
+          "z",
+          "0"
+        ],
+        [
+          "b",
+          "1"
+        ]
+      ],
+      "duration_ms": 0.269,
+      "note": "不存在成员仍返回 value=0"
+    },
+    {
+      "id": "set-07",
+      "category": "SET",
+      "cmd": "SCARD compat:set:s",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "4"
+        ]
+      ],
+      "duration_ms": 0.283
+    },
+    {
+      "id": "set-08",
+      "category": "SET",
+      "cmd": "SINTER compat:set:s compat:set:t",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "c"
+        ],
+        [
+          "d"
+        ]
+      ],
+      "duration_ms": 0.311
+    },
+    {
+      "id": "set-09",
+      "category": "SET",
+      "cmd": "SREM compat:set:s b",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1"
+        ]
+      ],
+      "duration_ms": 0.288
+    },
+    {
+      "id": "set-10",
+      "category": "SET",
+      "cmd": "SMEMBERS compat:set:s",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "a"
+        ],
+        [
+          "c"
+        ],
+        [
+          "d"
+        ]
+      ],
+      "duration_ms": 0.485
+    },
+    {
+      "id": "zset-01",
+      "category": "ZSET",
+      "cmd": "ZADD compat:zset:z 1 a 2 b 3 c 4 d 5 e",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "5"
+        ]
+      ],
+      "duration_ms": 0.363
+    },
+    {
+      "id": "zset-02",
+      "category": "ZSET",
+      "cmd": "ZCARD compat:zset:z",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "5"
+        ]
+      ],
+      "duration_ms": 0.283
+    },
+    {
+      "id": "zset-03",
+      "category": "ZSET",
+      "cmd": "ZSCORE compat:zset:z c",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "3"
+        ]
+      ],
+      "duration_ms": 0.263
+    },
+    {
+      "id": "zset-04",
+      "category": "ZSET",
+      "cmd": "ZCOUNT compat:zset:z 2 4",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "3"
+        ]
+      ],
+      "duration_ms": 0.322
+    },
+    {
+      "id": "zset-05",
+      "category": "ZSET",
+      "cmd": "ZRANGE compat:zset:z 0 -1",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "a"
+        ],
+        [
+          "b"
+        ],
+        [
+          "c"
+        ],
+        [
+          "d"
+        ],
+        [
+          "e"
+        ]
+      ],
+      "duration_ms": 0.577
+    },
+    {
+      "id": "zset-06",
+      "category": "ZSET",
+      "cmd": "ZRANGE compat:zset:z 0 -1 WITHSCORES",
+      "ok": true,
+      "columns": [
+        {
+          "name": "key",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "value",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "a",
+          "1"
+        ],
+        [
+          "b",
+          "2"
+        ],
+        [
+          "c",
+          "3"
+        ],
+        [
+          "d",
+          "4"
+        ],
+        [
+          "e",
+          "5"
+        ]
+      ],
+      "duration_ms": 0.645
+    },
+    {
+      "id": "zset-07",
+      "category": "ZSET",
+      "cmd": "ZREVRANGE compat:zset:z 0 2",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "e"
+        ],
+        [
+          "d"
+        ],
+        [
+          "c"
+        ]
+      ],
+      "duration_ms": 0.421
+    },
+    {
+      "id": "zset-08",
+      "category": "ZSET",
+      "cmd": "ZRANGEBYSCORE compat:zset:z 2 4",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "b"
+        ],
+        [
+          "c"
+        ],
+        [
+          "d"
+        ]
+      ],
+      "duration_ms": 0.567
+    },
+    {
+      "id": "zset-09",
+      "category": "ZSET",
+      "cmd": "ZRANGEBYSCORE compat:zset:z 1 5 LIMIT 1 2",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "b"
+        ],
+        [
+          "c"
+        ]
+      ],
+      "duration_ms": 0.336
+    },
+    {
+      "id": "zset-10",
+      "category": "ZSET",
+      "cmd": "ZRANGEBYSCORE compat:zset:z 1 5 WITHSCORES LIMIT 0 3",
+      "ok": true,
+      "columns": [
+        {
+          "name": "key",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "value",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "a",
+          "1"
+        ],
+        [
+          "b",
+          "2"
+        ],
+        [
+          "c",
+          "3"
+        ]
+      ],
+      "duration_ms": 0.409
+    },
+    {
+      "id": "zset-11",
+      "category": "ZSET",
+      "cmd": "ZREM compat:zset:z b",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1"
+        ]
+      ],
+      "duration_ms": 0.403
+    },
+    {
+      "id": "zset-12",
+      "category": "ZSET",
+      "cmd": "ZRANGE compat:zset:z 0 -1 WITHSCORES",
+      "ok": true,
+      "columns": [
+        {
+          "name": "key",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "value",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "a",
+          "1"
+        ],
+        [
+          "c",
+          "3"
+        ],
+        [
+          "d",
+          "4"
+        ],
+        [
+          "e",
+          "5"
+        ]
+      ],
+      "duration_ms": 0.583
+    },
+    {
+      "id": "key-01",
+      "category": "KEY",
+      "cmd": "EXISTS compat:str:a compat:nope",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1"
+        ]
+      ],
+      "duration_ms": 0.275
+    },
+    {
+      "id": "key-02",
+      "category": "KEY",
+      "cmd": "TYPE compat:str:a",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "string"
+        ]
+      ],
+      "duration_ms": 0.305
+    },
+    {
+      "id": "key-03",
+      "category": "KEY",
+      "cmd": "TYPE compat:hash:h",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "hash"
+        ]
+      ],
+      "duration_ms": 0.375
+    },
+    {
+      "id": "key-04",
+      "category": "KEY",
+      "cmd": "TYPE compat:list:l",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "list"
+        ]
+      ],
+      "duration_ms": 0.713
+    },
+    {
+      "id": "key-05",
+      "category": "KEY",
+      "cmd": "TYPE compat:set:s",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "set"
+        ]
+      ],
+      "duration_ms": 0.324
+    },
+    {
+      "id": "key-06",
+      "category": "KEY",
+      "cmd": "TYPE compat:zset:z",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "zset"
+        ]
+      ],
+      "duration_ms": 0.279
+    },
+    {
+      "id": "key-07",
+      "category": "KEY",
+      "cmd": "SET compat:ttl:k temp",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "OK"
+        ]
+      ],
+      "duration_ms": 0.338
+    },
+    {
+      "id": "key-08",
+      "category": "KEY",
+      "cmd": "EXPIRE compat:ttl:k 60",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1"
+        ]
+      ],
+      "duration_ms": 0.335
+    },
+    {
+      "id": "key-09",
+      "category": "KEY",
+      "cmd": "TTL compat:ttl:k",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "60"
+        ]
+      ],
+      "duration_ms": 0.263,
+      "note": "TTL 为动态值，对比时放宽为同号段"
+    },
+    {
+      "id": "key-10",
+      "category": "KEY",
+      "cmd": "DEL compat:ttl:k",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1"
+        ]
+      ],
+      "duration_ms": 0.609
+    },
+    {
+      "id": "key-11",
+      "category": "KEY",
+      "cmd": "EXISTS compat:ttl:k",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "0"
+        ]
+      ],
+      "duration_ms": 0.474
+    },
+    {
+      "id": "scan-01",
+      "category": "SCAN",
+      "cmd": "SET compat:scan:k1 v1",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "OK"
+        ]
+      ],
+      "duration_ms": 0.363
+    },
+    {
+      "id": "scan-02",
+      "category": "SCAN",
+      "cmd": "SET compat:scan:k2 v2",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "OK"
+        ]
+      ],
+      "duration_ms": 0.307
+    },
+    {
+      "id": "scan-03",
+      "category": "SCAN",
+      "cmd": "SET compat:scan:other x",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "OK"
+        ]
+      ],
+      "duration_ms": 0.317
+    },
+    {
+      "id": "scan-04",
+      "category": "SCAN",
+      "cmd": "SCAN 0 MATCH compat:scan:k* COUNT 100",
+      "ok": true,
+      "columns": [
+        {
+          "name": "cursor",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "value",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "0",
+          "compat:scan:k1"
+        ],
+        [
+          "0",
+          "compat:scan:k2"
+        ]
+      ],
+      "duration_ms": 0.412
+    },
+    {
+      "id": "scan-05",
+      "category": "SCAN",
+      "cmd": "HSET compat:scan:h a 1 b 2 c 3",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "3"
+        ]
+      ],
+      "duration_ms": 0.32
+    },
+    {
+      "id": "scan-06",
+      "category": "SCAN",
+      "cmd": "HSCAN compat:scan:h 0 MATCH * COUNT 100",
+      "ok": true,
+      "columns": [
+        {
+          "name": "cursor",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "key",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "value",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "0",
+          "a",
+          "1"
+        ],
+        [
+          "0",
+          "b",
+          "2"
+        ],
+        [
+          "0",
+          "c",
+          "3"
+        ]
+      ],
+      "duration_ms": 0.275
+    },
+    {
+      "id": "scan-07",
+      "category": "SCAN",
+      "cmd": "SADD compat:scan:s m1 m2 m3",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "3"
+        ]
+      ],
+      "duration_ms": 0.382
+    },
+    {
+      "id": "scan-08",
+      "category": "SCAN",
+      "cmd": "SSCAN compat:scan:s 0 MATCH * COUNT 100",
+      "ok": true,
+      "columns": [
+        {
+          "name": "cursor",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "value",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "0",
+          "m1"
+        ],
+        [
+          "0",
+          "m2"
+        ],
+        [
+          "0",
+          "m3"
+        ]
+      ],
+      "duration_ms": 0.445
+    },
+    {
+      "id": "scan-09",
+      "category": "SCAN",
+      "cmd": "ZADD compat:scan:z 1 x 2 y 3 z",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "3"
+        ]
+      ],
+      "duration_ms": 0.375
+    },
+    {
+      "id": "scan-10",
+      "category": "SCAN",
+      "cmd": "ZSCAN compat:scan:z 0 MATCH * COUNT 100",
+      "ok": true,
+      "columns": [
+        {
+          "name": "cursor",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "key",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "value",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "0",
+          "x",
+          "1"
+        ],
+        [
+          "0",
+          "y",
+          "2"
+        ],
+        [
+          "0",
+          "z",
+          "3"
+        ]
+      ],
+      "duration_ms": 0.288
+    },
+    {
+      "id": "limit-ok-01",
+      "category": "LIMIT_OK",
+      "cmd": "HGETALL compat:hash:h",
+      "ok": true,
+      "columns": [
+        {
+          "name": "key",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "value",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "cnt",
+          "8"
+        ],
+        [
+          "f1",
+          "v1"
+        ],
+        [
+          "f3",
+          "v3"
+        ]
+      ],
+      "duration_ms": 0.508,
+      "note": "字段数远小于 max_redis_count"
+    },
+    {
+      "id": "limit-ok-02",
+      "category": "LIMIT_OK",
+      "cmd": "LRANGE compat:list:l 0 10",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "b"
+        ],
+        [
+          "c"
+        ],
+        [
+          "d"
+        ]
+      ],
+      "duration_ms": 0.334
+    },
+    {
+      "id": "limit-ok-03",
+      "category": "LIMIT_OK",
+      "cmd": "ZRANGE compat:zset:z 0 10",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "a"
+        ],
+        [
+          "c"
+        ],
+        [
+          "d"
+        ],
+        [
+          "e"
+        ]
+      ],
+      "duration_ms": 0.257
+    },
+    {
+      "id": "limit-ok-04",
+      "category": "LIMIT_OK",
+      "cmd": "SCAN 0 MATCH compat:scan:* COUNT 10",
+      "ok": true,
+      "columns": [
+        {
+          "name": "cursor",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "value",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "25",
+          "compat:scan:other"
+        ]
+      ],
+      "duration_ms": 0.252
+    },
+    {
+      "id": "err-01",
+      "category": "ERROR",
+      "cmd": "GET",
+      "ok": false,
+      "error_number": 1064,
+      "error_sql_state": "42000",
+      "error_message": "wrong number of arguments for 'GET' command",
+      "duration_ms": 0.061,
+      "note": "arity 不足"
+    },
+    {
+      "id": "err-02",
+      "category": "ERROR",
+      "cmd": "SET compat:err:only_one",
+      "ok": false,
+      "error_number": 1064,
+      "error_sql_state": "42000",
+      "error_message": "wrong number of arguments for 'SET' command",
+      "duration_ms": 0.043,
+      "note": "arity 不足"
+    },
+    {
+      "id": "err-03",
+      "category": "ERROR",
+      "cmd": "NOTACOMMAND compat:x",
+      "ok": false,
+      "error_number": 1064,
+      "error_sql_state": "42000",
+      "error_message": "unknown redis command 'NOTACOMMAND'",
+      "duration_ms": 0.085,
+      "note": "未知命令"
+    },
+    {
+      "id": "err-04",
+      "category": "ERROR",
+      "cmd": "HGET compat:str:a f",
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "WRONGTYPE Operation against a key holding the wrong kind of value",
+      "duration_ms": 0.283,
+      "note": "WRONGTYPE：对 string 做 hash 操作"
+    },
+    {
+      "id": "err-05",
+      "category": "ERROR",
+      "cmd": "SMEMBERS compat:str:a",
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "WRONGTYPE Operation against a key holding the wrong kind of value",
+      "duration_ms": 0.252,
+      "note": "WRONGTYPE"
+    },
+    {
+      "id": "err-06",
+      "category": "ERROR",
+      "cmd": "LPUSH compat:hash:h x",
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "WRONGTYPE Operation against a key holding the wrong kind of value",
+      "duration_ms": 0.229,
+      "note": "WRONGTYPE"
+    },
+    {
+      "id": "err-07",
+      "category": "ERROR",
+      "cmd": "ZRANGE compat:set:s 0 -1",
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "WRONGTYPE Operation against a key holding the wrong kind of value",
+      "duration_ms": 0.305,
+      "note": "WRONGTYPE"
+    },
+    {
+      "id": "guard-01",
+      "category": "GUARD",
+      "cmd": "HSET compat:guard:big_h f0 v0 f1 v1 f2 v2 f3 v3 f4 v4 f5 v5 f6 v6 f7 v7 f8 v8 f9 v9 f10 v10 f11 v11 f12 v12 f13 v13 f14 v14 f15 v15 f16 v16 f17 v17 f18 v18 f19 v19 f20 v20 f21 v21 f22 v22 f23 v23 f24 v24 f25 v25 f26 v26 f27 v27 f28 v28 f29 v29 f30 v30 f31 v31 f32 v32 f33 v33 f34 v34 f35 v35 f36 v36 f37 v37 f38 v38 f39 v39 f40 v40 f41 v41 f42 v42 f43 v43 f44 v44 f45 v45 f46 v46 f47 v47 f48 v48 f49 v49 f50 v50 f51 v51 f52 v52 f53 v53 f54 v54 f55 v55 f56 v56 f57 v57 f58 v58 f59 v59 f60 v60 f61 v61 f62 v62 f63 v63 f64 v64 f65 v65 f66 v66 f67 v67 f68 v68 f69 v69 f70 v70 f71 v71 f72 v72 f73 v73 f74 v74 f75 v75 f76 v76 f77 v77 f78 v78 f79 v79 f80 v80 f81 v81 f82 v82 f83 v83 f84 v84 f85 v85 f86 v86 f87 v87 f88 v88 f89 v89 f90 v90 f91 v91 f92 v92 f93 v93 f94 v94 f95 v95 f96 v96 f97 v97 f98 v98 f99 v99 f100 v100 f101 v101 f102 v102 f103 v103 f104 v104 f105 v105 f106 v106 f107 v107 f108 v108 f109 v109 f110 v110 f111 v111 f112 v112 f113 v113 f114 v114 f115 v115 f116 v116 f117 v117 f118 v118 f119 v119 f120 v120 f121 v121 f122 v122 f123 v123 f124 v124 f125 v125 f126 v126 f127 v127 f128 v128 f129 v129 f130 v130 f131 v131 f132 v132 f133 v133 f134 v134 f135 v135 f136 v136 f137 v137 f138 v138 f139 v139 f140 v140 f141 v141 f142 v142 f143 v143 f144 v144 f145 v145 f146 v146 f147 v147 f148 v148 f149 v149 f150 v150 f151 v151 f152 v152 f153 v153 f154 v154 f155 v155 f156 v156 f157 v157 f158 v158 f159 v159 f160 v160 f161 v161 f162 v162 f163 v163 f164 v164 f165 v165 f166 v166 f167 v167 f168 v168 f169 v169 f170 v170 f171 v171 f172 v172 f173 v173 f174 v174 f175 v175 f176 v176 f177 v177 f178 v178 f179 v179 f180 v180 f181 v181 f182 v182 f183 v183 f184 v184 f185 v185 f186 v186 f187 v187 f188 v188 f189 v189 f190 v190 f191 v191 f192 v192 f193 v193 f194 v194 f195 v195 f196 v196 f197 v197 f198 v198 f199 v199 f200 v200 f201 v201 f202 v202 f203 v203 f204 v204 f205 v205 f206 v206 f207 v207 f208 v208 f209 v209 f210 v210 f211 v211 f212 v212 f213 v213 f214 v214 f215 v215 f216 v216 f217 v217 f218 v218 f219 v219 f220 v220 f221 v221 f222 v222 f223 v223 f224 v224 f225 v225 f226 v226 f227 v227 f228 v228 f229 v229 f230 v230 f231 v231 f232 v232 f233 v233 f234 v234 f235 v235 f236 v236 f237 v237 f238 v238 f239 v239 f240 v240 f241 v241 f242 v242 f243 v243 f244 v244 f245 v245 f246 v246 f247 v247 f248 v248 f249 v249 f250 v250 f251 v251 f252 v252 f253 v253 f254 v254 f255 v255 f256 v256 f257 v257 f258 v258 f259 v259 f260 v260 f261 v261 f262 v262 f263 v263 f264 v264 f265 v265 f266 v266 f267 v267 f268 v268 f269 v269 f270 v270 f271 v271 f272 v272 f273 v273 f274 v274 f275 v275 f276 v276 f277 v277 f278 v278 f279 v279 f280 v280 f281 v281 f282 v282 f283 v283 f284 v284 f285 v285 f286 v286 f287 v287 f288 v288 f289 v289 f290 v290 f291 v291 f292 v292 f293 v293 f294 v294 f295 v295 f296 v296 f297 v297 f298 v298 f299 v299 f300 v300 f301 v301 f302 v302 f303 v303 f304 v304 f305 v305 f306 v306 f307 v307 f308 v308 f309 v309 f310 v310 f311 v311 f312 v312 f313 v313 f314 v314 f315 v315 f316 v316 f317 v317 f318 v318 f319 v319 f320 v320 f321 v321 f322 v322 f323 v323 f324 v324 f325 v325 f326 v326 f327 v327 f328 v328 f329 v329 f330 v330 f331 v331 f332 v332 f333 v333 f334 v334 f335 v335 f336 v336 f337 v337 f338 v338 f339 v339 f340 v340 f341 v341 f342 v342 f343 v343 f344 v344 f345 v345 f346 v346 f347 v347 f348 v348 f349 v349 f350 v350 f351 v351 f352 v352 f353 v353 f354 v354 f355 v355 f356 v356 f357 v357 f358 v358 f359 v359 f360 v360 f361 v361 f362 v362 f363 v363 f364 v364 f365 v365 f366 v366 f367 v367 f368 v368 f369 v369 f370 v370 f371 v371 f372 v372 f373 v373 f374 v374 f375 v375 f376 v376 f377 v377 f378 v378 f379 v379 f380 v380 f381 v381 f382 v382 f383 v383 f384 v384 f385 v385 f386 v386 f387 v387 f388 v388 f389 v389 f390 v390 f391 v391 f392 v392 f393 v393 f394 v394 f395 v395 f396 v396 f397 v397 f398 v398 f399 v399 f400 v400 f401 v401 f402 v402 f403 v403 f404 v404 f405 v405 f406 v406 f407 v407 f408 v408 f409 v409 f410 v410 f411 v411 f412 v412 f413 v413 f414 v414 f415 v415 f416 v416 f417 v417 f418 v418 f419 v419 f420 v420 f421 v421 f422 v422 f423 v423 f424 v424 f425 v425 f426 v426 f427 v427 f428 v428 f429 v429 f430 v430 f431 v431 f432 v432 f433 v433 f434 v434 f435 v435 f436 v436 f437 v437 f438 v438 f439 v439 f440 v440 f441 v441 f442 v442 f443 v443 f444 v444 f445 v445 f446 v446 f447 v447 f448 v448 f449 v449 f450 v450 f451 v451 f452 v452 f453 v453 f454 v454 f455 v455 f456 v456 f457 v457 f458 v458 f459 v459 f460 v460 f461 v461 f462 v462 f463 v463 f464 v464 f465 v465 f466 v466 f467 v467 f468 v468 f469 v469 f470 v470 f471 v471 f472 v472 f473 v473 f474 v474 f475 v475 f476 v476 f477 v477 f478 v478 f479 v479 f480 v480 f481 v481 f482 v482 f483 v483 f484 v484 f485 v485 f486 v486 f487 v487 f488 v488 f489 v489 f490 v490 f491 v491 f492 v492 f493 v493 f494 v494 f495 v495 f496 v496 f497 v497 f498 v498 f499 v499 f500 v500 f501 v501 f502 v502 f503 v503 f504 v504 f505 v505 f506 v506 f507 v507 f508 v508 f509 v509 f510 v510 f511 v511 f512 v512 f513 v513 f514 v514 f515 v515 f516 v516 f517 v517 f518 v518 f519 v519 f520 v520 f521 v521 f522 v522 f523 v523 f524 v524 f525 v525 f526 v526 f527 v527 f528 v528 f529 v529 f530 v530 f531 v531 f532 v532 f533 v533 f534 v534 f535 v535 f536 v536 f537 v537 f538 v538 f539 v539 f540 v540 f541 v541 f542 v542 f543 v543 f544 v544 f545 v545 f546 v546 f547 v547 f548 v548 f549 v549 f550 v550 f551 v551 f552 v552 f553 v553 f554 v554 f555 v555 f556 v556 f557 v557 f558 v558 f559 v559 f560 v560 f561 v561 f562 v562 f563 v563 f564 v564 f565 v565 f566 v566 f567 v567 f568 v568 f569 v569 f570 v570 f571 v571 f572 v572 f573 v573 f574 v574 f575 v575 f576 v576 f577 v577 f578 v578 f579 v579 f580 v580 f581 v581 f582 v582 f583 v583 f584 v584 f585 v585 f586 v586 f587 v587 f588 v588 f589 v589 f590 v590 f591 v591 f592 v592 f593 v593 f594 v594 f595 v595 f596 v596 f597 v597 f598 v598 f599 v599 f600 v600 f601 v601 f602 v602 f603 v603 f604 v604 f605 v605 f606 v606 f607 v607 f608 v608 f609 v609 f610 v610 f611 v611 f612 v612 f613 v613 f614 v614 f615 v615 f616 v616 f617 v617 f618 v618 f619 v619 f620 v620 f621 v621 f622 v622 f623 v623 f624 v624 f625 v625 f626 v626 f627 v627 f628 v628 f629 v629 f630 v630 f631 v631 f632 v632 f633 v633 f634 v634 f635 v635 f636 v636 f637 v637 f638 v638 f639 v639 f640 v640 f641 v641 f642 v642 f643 v643 f644 v644 f645 v645 f646 v646 f647 v647 f648 v648 f649 v649 f650 v650 f651 v651 f652 v652 f653 v653 f654 v654 f655 v655 f656 v656 f657 v657 f658 v658 f659 v659 f660 v660 f661 v661 f662 v662 f663 v663 f664 v664 f665 v665 f666 v666 f667 v667 f668 v668 f669 v669 f670 v670 f671 v671 f672 v672 f673 v673 f674 v674 f675 v675 f676 v676 f677 v677 f678 v678 f679 v679 f680 v680 f681 v681 f682 v682 f683 v683 f684 v684 f685 v685 f686 v686 f687 v687 f688 v688 f689 v689 f690 v690 f691 v691 f692 v692 f693 v693 f694 v694 f695 v695 f696 v696 f697 v697 f698 v698 f699 v699 f700 v700 f701 v701 f702 v702 f703 v703 f704 v704 f705 v705 f706 v706 f707 v707 f708 v708 f709 v709 f710 v710 f711 v711 f712 v712 f713 v713 f714 v714 f715 v715 f716 v716 f717 v717 f718 v718 f719 v719 f720 v720 f721 v721 f722 v722 f723 v723 f724 v724 f725 v725 f726 v726 f727 v727 f728 v728 f729 v729 f730 v730 f731 v731 f732 v732 f733 v733 f734 v734 f735 v735 f736 v736 f737 v737 f738 v738 f739 v739 f740 v740 f741 v741 f742 v742 f743 v743 f744 v744 f745 v745 f746 v746 f747 v747 f748 v748 f749 v749 f750 v750 f751 v751 f752 v752 f753 v753 f754 v754 f755 v755 f756 v756 f757 v757 f758 v758 f759 v759 f760 v760 f761 v761 f762 v762 f763 v763 f764 v764 f765 v765 f766 v766 f767 v767 f768 v768 f769 v769 f770 v770 f771 v771 f772 v772 f773 v773 f774 v774 f775 v775 f776 v776 f777 v777 f778 v778 f779 v779 f780 v780 f781 v781 f782 v782 f783 v783 f784 v784 f785 v785 f786 v786 f787 v787 f788 v788 f789 v789 f790 v790 f791 v791 f792 v792 f793 v793 f794 v794 f795 v795 f796 v796 f797 v797 f798 v798 f799 v799 f800 v800 f801 v801 f802 v802 f803 v803 f804 v804 f805 v805 f806 v806 f807 v807 f808 v808 f809 v809 f810 v810 f811 v811 f812 v812 f813 v813 f814 v814 f815 v815 f816 v816 f817 v817 f818 v818 f819 v819 f820 v820 f821 v821 f822 v822 f823 v823 f824 v824 f825 v825 f826 v826 f827 v827 f828 v828 f829 v829 f830 v830 f831 v831 f832 v832 f833 v833 f834 v834 f835 v835 f836 v836 f837 v837 f838 v838 f839 v839 f840 v840 f841 v841 f842 v842 f843 v843 f844 v844 f845 v845 f846 v846 f847 v847 f848 v848 f849 v849 f850 v850 f851 v851 f852 v852 f853 v853 f854 v854 f855 v855 f856 v856 f857 v857 f858 v858 f859 v859 f860 v860 f861 v861 f862 v862 f863 v863 f864 v864 f865 v865 f866 v866 f867 v867 f868 v868 f869 v869 f870 v870 f871 v871 f872 v872 f873 v873 f874 v874 f875 v875 f876 v876 f877 v877 f878 v878 f879 v879 f880 v880 f881 v881 f882 v882 f883 v883 f884 v884 f885 v885 f886 v886 f887 v887 f888 v888 f889 v889 f890 v890 f891 v891 f892 v892 f893 v893 f894 v894 f895 v895 f896 v896 f897 v897 f898 v898 f899 v899 f900 v900 f901 v901 f902 v902 f903 v903 f904 v904 f905 v905 f906 v906 f907 v907 f908 v908 f909 v909 f910 v910 f911 v911 f912 v912 f913 v913 f914 v914 f915 v915 f916 v916 f917 v917 f918 v918 f919 v919 f920 v920 f921 v921 f922 v922 f923 v923 f924 v924 f925 v925 f926 v926 f927 v927 f928 v928 f929 v929 f930 v930 f931 v931 f932 v932 f933 v933 f934 v934 f935 v935 f936 v936 f937 v937 f938 v938 f939 v939 f940 v940 f941 v941 f942 v942 f943 v943 f944 v944 f945 v945 f946 v946 f947 v947 f948 v948 f949 v949 f950 v950 f951 v951 f952 v952 f953 v953 f954 v954 f955 v955 f956 v956 f957 v957 f958 v958 f959 v959 f960 v960 f961 v961 f962 v962 f963 v963 f964 v964 f965 v965 f966 v966 f967 v967 f968 v968 f969 v969 f970 v970 f971 v971 f972 v972 f973 v973 f974 v974 f975 v975 f976 v976 f977 v977 f978 v978 f979 v979 f980 v980 f981 v981 f982 v982 f983 v983 f984 v984 f985 v985 f986 v986 f987 v987 f988 v988 f989 v989 f990 v990 f991 v991 f992 v992 f993 v993 f994 v994 f995 v995 f996 v996 f997 v997 f998 v998 f999 v999 f1000 v1000",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1001"
+        ]
+      ],
+      "duration_ms": 1.248,
+      "note": "写入 1001 字段供超限 HGETALL",
+      "guard": true
+    },
+    {
+      "id": "guard-02",
+      "category": "GUARD",
+      "cmd": "HGETALL compat:guard:big_h",
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "HGETALL requests 1001 elements, exceeds the maximum allowed 1000 (max_redis_count)",
+      "duration_ms": 0.321,
+      "note": "超 max_redis_count → 1105 且未读出",
+      "guard": true
+    },
+    {
+      "id": "guard-03",
+      "category": "GUARD",
+      "cmd": "SADD compat:guard:big_s m0 m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 m11 m12 m13 m14 m15 m16 m17 m18 m19 m20 m21 m22 m23 m24 m25 m26 m27 m28 m29 m30 m31 m32 m33 m34 m35 m36 m37 m38 m39 m40 m41 m42 m43 m44 m45 m46 m47 m48 m49 m50 m51 m52 m53 m54 m55 m56 m57 m58 m59 m60 m61 m62 m63 m64 m65 m66 m67 m68 m69 m70 m71 m72 m73 m74 m75 m76 m77 m78 m79 m80 m81 m82 m83 m84 m85 m86 m87 m88 m89 m90 m91 m92 m93 m94 m95 m96 m97 m98 m99 m100 m101 m102 m103 m104 m105 m106 m107 m108 m109 m110 m111 m112 m113 m114 m115 m116 m117 m118 m119 m120 m121 m122 m123 m124 m125 m126 m127 m128 m129 m130 m131 m132 m133 m134 m135 m136 m137 m138 m139 m140 m141 m142 m143 m144 m145 m146 m147 m148 m149 m150 m151 m152 m153 m154 m155 m156 m157 m158 m159 m160 m161 m162 m163 m164 m165 m166 m167 m168 m169 m170 m171 m172 m173 m174 m175 m176 m177 m178 m179 m180 m181 m182 m183 m184 m185 m186 m187 m188 m189 m190 m191 m192 m193 m194 m195 m196 m197 m198 m199 m200 m201 m202 m203 m204 m205 m206 m207 m208 m209 m210 m211 m212 m213 m214 m215 m216 m217 m218 m219 m220 m221 m222 m223 m224 m225 m226 m227 m228 m229 m230 m231 m232 m233 m234 m235 m236 m237 m238 m239 m240 m241 m242 m243 m244 m245 m246 m247 m248 m249 m250 m251 m252 m253 m254 m255 m256 m257 m258 m259 m260 m261 m262 m263 m264 m265 m266 m267 m268 m269 m270 m271 m272 m273 m274 m275 m276 m277 m278 m279 m280 m281 m282 m283 m284 m285 m286 m287 m288 m289 m290 m291 m292 m293 m294 m295 m296 m297 m298 m299 m300 m301 m302 m303 m304 m305 m306 m307 m308 m309 m310 m311 m312 m313 m314 m315 m316 m317 m318 m319 m320 m321 m322 m323 m324 m325 m326 m327 m328 m329 m330 m331 m332 m333 m334 m335 m336 m337 m338 m339 m340 m341 m342 m343 m344 m345 m346 m347 m348 m349 m350 m351 m352 m353 m354 m355 m356 m357 m358 m359 m360 m361 m362 m363 m364 m365 m366 m367 m368 m369 m370 m371 m372 m373 m374 m375 m376 m377 m378 m379 m380 m381 m382 m383 m384 m385 m386 m387 m388 m389 m390 m391 m392 m393 m394 m395 m396 m397 m398 m399 m400 m401 m402 m403 m404 m405 m406 m407 m408 m409 m410 m411 m412 m413 m414 m415 m416 m417 m418 m419 m420 m421 m422 m423 m424 m425 m426 m427 m428 m429 m430 m431 m432 m433 m434 m435 m436 m437 m438 m439 m440 m441 m442 m443 m444 m445 m446 m447 m448 m449 m450 m451 m452 m453 m454 m455 m456 m457 m458 m459 m460 m461 m462 m463 m464 m465 m466 m467 m468 m469 m470 m471 m472 m473 m474 m475 m476 m477 m478 m479 m480 m481 m482 m483 m484 m485 m486 m487 m488 m489 m490 m491 m492 m493 m494 m495 m496 m497 m498 m499 m500 m501 m502 m503 m504 m505 m506 m507 m508 m509 m510 m511 m512 m513 m514 m515 m516 m517 m518 m519 m520 m521 m522 m523 m524 m525 m526 m527 m528 m529 m530 m531 m532 m533 m534 m535 m536 m537 m538 m539 m540 m541 m542 m543 m544 m545 m546 m547 m548 m549 m550 m551 m552 m553 m554 m555 m556 m557 m558 m559 m560 m561 m562 m563 m564 m565 m566 m567 m568 m569 m570 m571 m572 m573 m574 m575 m576 m577 m578 m579 m580 m581 m582 m583 m584 m585 m586 m587 m588 m589 m590 m591 m592 m593 m594 m595 m596 m597 m598 m599 m600 m601 m602 m603 m604 m605 m606 m607 m608 m609 m610 m611 m612 m613 m614 m615 m616 m617 m618 m619 m620 m621 m622 m623 m624 m625 m626 m627 m628 m629 m630 m631 m632 m633 m634 m635 m636 m637 m638 m639 m640 m641 m642 m643 m644 m645 m646 m647 m648 m649 m650 m651 m652 m653 m654 m655 m656 m657 m658 m659 m660 m661 m662 m663 m664 m665 m666 m667 m668 m669 m670 m671 m672 m673 m674 m675 m676 m677 m678 m679 m680 m681 m682 m683 m684 m685 m686 m687 m688 m689 m690 m691 m692 m693 m694 m695 m696 m697 m698 m699 m700 m701 m702 m703 m704 m705 m706 m707 m708 m709 m710 m711 m712 m713 m714 m715 m716 m717 m718 m719 m720 m721 m722 m723 m724 m725 m726 m727 m728 m729 m730 m731 m732 m733 m734 m735 m736 m737 m738 m739 m740 m741 m742 m743 m744 m745 m746 m747 m748 m749 m750 m751 m752 m753 m754 m755 m756 m757 m758 m759 m760 m761 m762 m763 m764 m765 m766 m767 m768 m769 m770 m771 m772 m773 m774 m775 m776 m777 m778 m779 m780 m781 m782 m783 m784 m785 m786 m787 m788 m789 m790 m791 m792 m793 m794 m795 m796 m797 m798 m799 m800 m801 m802 m803 m804 m805 m806 m807 m808 m809 m810 m811 m812 m813 m814 m815 m816 m817 m818 m819 m820 m821 m822 m823 m824 m825 m826 m827 m828 m829 m830 m831 m832 m833 m834 m835 m836 m837 m838 m839 m840 m841 m842 m843 m844 m845 m846 m847 m848 m849 m850 m851 m852 m853 m854 m855 m856 m857 m858 m859 m860 m861 m862 m863 m864 m865 m866 m867 m868 m869 m870 m871 m872 m873 m874 m875 m876 m877 m878 m879 m880 m881 m882 m883 m884 m885 m886 m887 m888 m889 m890 m891 m892 m893 m894 m895 m896 m897 m898 m899 m900 m901 m902 m903 m904 m905 m906 m907 m908 m909 m910 m911 m912 m913 m914 m915 m916 m917 m918 m919 m920 m921 m922 m923 m924 m925 m926 m927 m928 m929 m930 m931 m932 m933 m934 m935 m936 m937 m938 m939 m940 m941 m942 m943 m944 m945 m946 m947 m948 m949 m950 m951 m952 m953 m954 m955 m956 m957 m958 m959 m960 m961 m962 m963 m964 m965 m966 m967 m968 m969 m970 m971 m972 m973 m974 m975 m976 m977 m978 m979 m980 m981 m982 m983 m984 m985 m986 m987 m988 m989 m990 m991 m992 m993 m994 m995 m996 m997 m998 m999 m1000",
+      "ok": true,
+      "columns": [
+        {
+          "name": "result",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1001"
+        ]
+      ],
+      "duration_ms": 0.985,
+      "note": "写入 1001 成员供超限 SMEMBERS",
+      "guard": true
+    },
+    {
+      "id": "guard-04",
+      "category": "GUARD",
+      "cmd": "SMEMBERS compat:guard:big_s",
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "SMEMBERS requests 1001 elements, exceeds the maximum allowed 1000 (max_redis_count)",
+      "duration_ms": 0.348,
+      "note": "超 max_redis_count",
+      "guard": true
+    },
+    {
+      "id": "guard-05",
+      "category": "GUARD",
+      "cmd": "LRANGE compat:list:l 0 1000",
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "LRANGE requests 1001 elements, exceeds the maximum allowed 1000 (max_redis_count)",
+      "duration_ms": 0.159,
+      "note": "请求范围 1001 \u003e max_redis_count",
+      "guard": true
+    },
+    {
+      "id": "guard-06",
+      "category": "GUARD",
+      "cmd": "MGET compat:guard:mk0 compat:guard:mk1 compat:guard:mk2 compat:guard:mk3 compat:guard:mk4 compat:guard:mk5 compat:guard:mk6 compat:guard:mk7 compat:guard:mk8 compat:guard:mk9 compat:guard:mk10 compat:guard:mk11 compat:guard:mk12 compat:guard:mk13 compat:guard:mk14 compat:guard:mk15 compat:guard:mk16 compat:guard:mk17 compat:guard:mk18 compat:guard:mk19 compat:guard:mk20 compat:guard:mk21 compat:guard:mk22 compat:guard:mk23 compat:guard:mk24 compat:guard:mk25 compat:guard:mk26 compat:guard:mk27 compat:guard:mk28 compat:guard:mk29 compat:guard:mk30 compat:guard:mk31 compat:guard:mk32 compat:guard:mk33 compat:guard:mk34 compat:guard:mk35 compat:guard:mk36 compat:guard:mk37 compat:guard:mk38 compat:guard:mk39 compat:guard:mk40 compat:guard:mk41 compat:guard:mk42 compat:guard:mk43 compat:guard:mk44 compat:guard:mk45 compat:guard:mk46 compat:guard:mk47 compat:guard:mk48 compat:guard:mk49 compat:guard:mk50 compat:guard:mk51 compat:guard:mk52 compat:guard:mk53 compat:guard:mk54 compat:guard:mk55 compat:guard:mk56 compat:guard:mk57 compat:guard:mk58 compat:guard:mk59 compat:guard:mk60 compat:guard:mk61 compat:guard:mk62 compat:guard:mk63 compat:guard:mk64 compat:guard:mk65 compat:guard:mk66 compat:guard:mk67 compat:guard:mk68 compat:guard:mk69 compat:guard:mk70 compat:guard:mk71 compat:guard:mk72 compat:guard:mk73 compat:guard:mk74 compat:guard:mk75 compat:guard:mk76 compat:guard:mk77 compat:guard:mk78 compat:guard:mk79 compat:guard:mk80 compat:guard:mk81 compat:guard:mk82 compat:guard:mk83 compat:guard:mk84 compat:guard:mk85 compat:guard:mk86 compat:guard:mk87 compat:guard:mk88 compat:guard:mk89 compat:guard:mk90 compat:guard:mk91 compat:guard:mk92 compat:guard:mk93 compat:guard:mk94 compat:guard:mk95 compat:guard:mk96 compat:guard:mk97 compat:guard:mk98 compat:guard:mk99 compat:guard:mk100 compat:guard:mk101 compat:guard:mk102 compat:guard:mk103 compat:guard:mk104 compat:guard:mk105 compat:guard:mk106 compat:guard:mk107 compat:guard:mk108 compat:guard:mk109 compat:guard:mk110 compat:guard:mk111 compat:guard:mk112 compat:guard:mk113 compat:guard:mk114 compat:guard:mk115 compat:guard:mk116 compat:guard:mk117 compat:guard:mk118 compat:guard:mk119 compat:guard:mk120 compat:guard:mk121 compat:guard:mk122 compat:guard:mk123 compat:guard:mk124 compat:guard:mk125 compat:guard:mk126 compat:guard:mk127 compat:guard:mk128 compat:guard:mk129 compat:guard:mk130 compat:guard:mk131 compat:guard:mk132 compat:guard:mk133 compat:guard:mk134 compat:guard:mk135 compat:guard:mk136 compat:guard:mk137 compat:guard:mk138 compat:guard:mk139 compat:guard:mk140 compat:guard:mk141 compat:guard:mk142 compat:guard:mk143 compat:guard:mk144 compat:guard:mk145 compat:guard:mk146 compat:guard:mk147 compat:guard:mk148 compat:guard:mk149 compat:guard:mk150 compat:guard:mk151 compat:guard:mk152 compat:guard:mk153 compat:guard:mk154 compat:guard:mk155 compat:guard:mk156 compat:guard:mk157 compat:guard:mk158 compat:guard:mk159 compat:guard:mk160 compat:guard:mk161 compat:guard:mk162 compat:guard:mk163 compat:guard:mk164 compat:guard:mk165 compat:guard:mk166 compat:guard:mk167 compat:guard:mk168 compat:guard:mk169 compat:guard:mk170 compat:guard:mk171 compat:guard:mk172 compat:guard:mk173 compat:guard:mk174 compat:guard:mk175 compat:guard:mk176 compat:guard:mk177 compat:guard:mk178 compat:guard:mk179 compat:guard:mk180 compat:guard:mk181 compat:guard:mk182 compat:guard:mk183 compat:guard:mk184 compat:guard:mk185 compat:guard:mk186 compat:guard:mk187 compat:guard:mk188 compat:guard:mk189 compat:guard:mk190 compat:guard:mk191 compat:guard:mk192 compat:guard:mk193 compat:guard:mk194 compat:guard:mk195 compat:guard:mk196 compat:guard:mk197 compat:guard:mk198 compat:guard:mk199 compat:guard:mk200 compat:guard:mk201 compat:guard:mk202 compat:guard:mk203 compat:guard:mk204 compat:guard:mk205 compat:guard:mk206 compat:guard:mk207 compat:guard:mk208 compat:guard:mk209 compat:guard:mk210 compat:guard:mk211 compat:guard:mk212 compat:guard:mk213 compat:guard:mk214 compat:guard:mk215 compat:guard:mk216 compat:guard:mk217 compat:guard:mk218 compat:guard:mk219 compat:guard:mk220 compat:guard:mk221 compat:guard:mk222 compat:guard:mk223 compat:guard:mk224 compat:guard:mk225 compat:guard:mk226 compat:guard:mk227 compat:guard:mk228 compat:guard:mk229 compat:guard:mk230 compat:guard:mk231 compat:guard:mk232 compat:guard:mk233 compat:guard:mk234 compat:guard:mk235 compat:guard:mk236 compat:guard:mk237 compat:guard:mk238 compat:guard:mk239 compat:guard:mk240 compat:guard:mk241 compat:guard:mk242 compat:guard:mk243 compat:guard:mk244 compat:guard:mk245 compat:guard:mk246 compat:guard:mk247 compat:guard:mk248 compat:guard:mk249 compat:guard:mk250 compat:guard:mk251 compat:guard:mk252 compat:guard:mk253 compat:guard:mk254 compat:guard:mk255 compat:guard:mk256 compat:guard:mk257 compat:guard:mk258 compat:guard:mk259 compat:guard:mk260 compat:guard:mk261 compat:guard:mk262 compat:guard:mk263 compat:guard:mk264 compat:guard:mk265 compat:guard:mk266 compat:guard:mk267 compat:guard:mk268 compat:guard:mk269 compat:guard:mk270 compat:guard:mk271 compat:guard:mk272 compat:guard:mk273 compat:guard:mk274 compat:guard:mk275 compat:guard:mk276 compat:guard:mk277 compat:guard:mk278 compat:guard:mk279 compat:guard:mk280 compat:guard:mk281 compat:guard:mk282 compat:guard:mk283 compat:guard:mk284 compat:guard:mk285 compat:guard:mk286 compat:guard:mk287 compat:guard:mk288 compat:guard:mk289 compat:guard:mk290 compat:guard:mk291 compat:guard:mk292 compat:guard:mk293 compat:guard:mk294 compat:guard:mk295 compat:guard:mk296 compat:guard:mk297 compat:guard:mk298 compat:guard:mk299 compat:guard:mk300 compat:guard:mk301 compat:guard:mk302 compat:guard:mk303 compat:guard:mk304 compat:guard:mk305 compat:guard:mk306 compat:guard:mk307 compat:guard:mk308 compat:guard:mk309 compat:guard:mk310 compat:guard:mk311 compat:guard:mk312 compat:guard:mk313 compat:guard:mk314 compat:guard:mk315 compat:guard:mk316 compat:guard:mk317 compat:guard:mk318 compat:guard:mk319 compat:guard:mk320 compat:guard:mk321 compat:guard:mk322 compat:guard:mk323 compat:guard:mk324 compat:guard:mk325 compat:guard:mk326 compat:guard:mk327 compat:guard:mk328 compat:guard:mk329 compat:guard:mk330 compat:guard:mk331 compat:guard:mk332 compat:guard:mk333 compat:guard:mk334 compat:guard:mk335 compat:guard:mk336 compat:guard:mk337 compat:guard:mk338 compat:guard:mk339 compat:guard:mk340 compat:guard:mk341 compat:guard:mk342 compat:guard:mk343 compat:guard:mk344 compat:guard:mk345 compat:guard:mk346 compat:guard:mk347 compat:guard:mk348 compat:guard:mk349 compat:guard:mk350 compat:guard:mk351 compat:guard:mk352 compat:guard:mk353 compat:guard:mk354 compat:guard:mk355 compat:guard:mk356 compat:guard:mk357 compat:guard:mk358 compat:guard:mk359 compat:guard:mk360 compat:guard:mk361 compat:guard:mk362 compat:guard:mk363 compat:guard:mk364 compat:guard:mk365 compat:guard:mk366 compat:guard:mk367 compat:guard:mk368 compat:guard:mk369 compat:guard:mk370 compat:guard:mk371 compat:guard:mk372 compat:guard:mk373 compat:guard:mk374 compat:guard:mk375 compat:guard:mk376 compat:guard:mk377 compat:guard:mk378 compat:guard:mk379 compat:guard:mk380 compat:guard:mk381 compat:guard:mk382 compat:guard:mk383 compat:guard:mk384 compat:guard:mk385 compat:guard:mk386 compat:guard:mk387 compat:guard:mk388 compat:guard:mk389 compat:guard:mk390 compat:guard:mk391 compat:guard:mk392 compat:guard:mk393 compat:guard:mk394 compat:guard:mk395 compat:guard:mk396 compat:guard:mk397 compat:guard:mk398 compat:guard:mk399 compat:guard:mk400 compat:guard:mk401 compat:guard:mk402 compat:guard:mk403 compat:guard:mk404 compat:guard:mk405 compat:guard:mk406 compat:guard:mk407 compat:guard:mk408 compat:guard:mk409 compat:guard:mk410 compat:guard:mk411 compat:guard:mk412 compat:guard:mk413 compat:guard:mk414 compat:guard:mk415 compat:guard:mk416 compat:guard:mk417 compat:guard:mk418 compat:guard:mk419 compat:guard:mk420 compat:guard:mk421 compat:guard:mk422 compat:guard:mk423 compat:guard:mk424 compat:guard:mk425 compat:guard:mk426 compat:guard:mk427 compat:guard:mk428 compat:guard:mk429 compat:guard:mk430 compat:guard:mk431 compat:guard:mk432 compat:guard:mk433 compat:guard:mk434 compat:guard:mk435 compat:guard:mk436 compat:guard:mk437 compat:guard:mk438 compat:guard:mk439 compat:guard:mk440 compat:guard:mk441 compat:guard:mk442 compat:guard:mk443 compat:guard:mk444 compat:guard:mk445 compat:guard:mk446 compat:guard:mk447 compat:guard:mk448 compat:guard:mk449 compat:guard:mk450 compat:guard:mk451 compat:guard:mk452 compat:guard:mk453 compat:guard:mk454 compat:guard:mk455 compat:guard:mk456 compat:guard:mk457 compat:guard:mk458 compat:guard:mk459 compat:guard:mk460 compat:guard:mk461 compat:guard:mk462 compat:guard:mk463 compat:guard:mk464 compat:guard:mk465 compat:guard:mk466 compat:guard:mk467 compat:guard:mk468 compat:guard:mk469 compat:guard:mk470 compat:guard:mk471 compat:guard:mk472 compat:guard:mk473 compat:guard:mk474 compat:guard:mk475 compat:guard:mk476 compat:guard:mk477 compat:guard:mk478 compat:guard:mk479 compat:guard:mk480 compat:guard:mk481 compat:guard:mk482 compat:guard:mk483 compat:guard:mk484 compat:guard:mk485 compat:guard:mk486 compat:guard:mk487 compat:guard:mk488 compat:guard:mk489 compat:guard:mk490 compat:guard:mk491 compat:guard:mk492 compat:guard:mk493 compat:guard:mk494 compat:guard:mk495 compat:guard:mk496 compat:guard:mk497 compat:guard:mk498 compat:guard:mk499 compat:guard:mk500 compat:guard:mk501 compat:guard:mk502 compat:guard:mk503 compat:guard:mk504 compat:guard:mk505 compat:guard:mk506 compat:guard:mk507 compat:guard:mk508 compat:guard:mk509 compat:guard:mk510 compat:guard:mk511 compat:guard:mk512 compat:guard:mk513 compat:guard:mk514 compat:guard:mk515 compat:guard:mk516 compat:guard:mk517 compat:guard:mk518 compat:guard:mk519 compat:guard:mk520 compat:guard:mk521 compat:guard:mk522 compat:guard:mk523 compat:guard:mk524 compat:guard:mk525 compat:guard:mk526 compat:guard:mk527 compat:guard:mk528 compat:guard:mk529 compat:guard:mk530 compat:guard:mk531 compat:guard:mk532 compat:guard:mk533 compat:guard:mk534 compat:guard:mk535 compat:guard:mk536 compat:guard:mk537 compat:guard:mk538 compat:guard:mk539 compat:guard:mk540 compat:guard:mk541 compat:guard:mk542 compat:guard:mk543 compat:guard:mk544 compat:guard:mk545 compat:guard:mk546 compat:guard:mk547 compat:guard:mk548 compat:guard:mk549 compat:guard:mk550 compat:guard:mk551 compat:guard:mk552 compat:guard:mk553 compat:guard:mk554 compat:guard:mk555 compat:guard:mk556 compat:guard:mk557 compat:guard:mk558 compat:guard:mk559 compat:guard:mk560 compat:guard:mk561 compat:guard:mk562 compat:guard:mk563 compat:guard:mk564 compat:guard:mk565 compat:guard:mk566 compat:guard:mk567 compat:guard:mk568 compat:guard:mk569 compat:guard:mk570 compat:guard:mk571 compat:guard:mk572 compat:guard:mk573 compat:guard:mk574 compat:guard:mk575 compat:guard:mk576 compat:guard:mk577 compat:guard:mk578 compat:guard:mk579 compat:guard:mk580 compat:guard:mk581 compat:guard:mk582 compat:guard:mk583 compat:guard:mk584 compat:guard:mk585 compat:guard:mk586 compat:guard:mk587 compat:guard:mk588 compat:guard:mk589 compat:guard:mk590 compat:guard:mk591 compat:guard:mk592 compat:guard:mk593 compat:guard:mk594 compat:guard:mk595 compat:guard:mk596 compat:guard:mk597 compat:guard:mk598 compat:guard:mk599 compat:guard:mk600 compat:guard:mk601 compat:guard:mk602 compat:guard:mk603 compat:guard:mk604 compat:guard:mk605 compat:guard:mk606 compat:guard:mk607 compat:guard:mk608 compat:guard:mk609 compat:guard:mk610 compat:guard:mk611 compat:guard:mk612 compat:guard:mk613 compat:guard:mk614 compat:guard:mk615 compat:guard:mk616 compat:guard:mk617 compat:guard:mk618 compat:guard:mk619 compat:guard:mk620 compat:guard:mk621 compat:guard:mk622 compat:guard:mk623 compat:guard:mk624 compat:guard:mk625 compat:guard:mk626 compat:guard:mk627 compat:guard:mk628 compat:guard:mk629 compat:guard:mk630 compat:guard:mk631 compat:guard:mk632 compat:guard:mk633 compat:guard:mk634 compat:guard:mk635 compat:guard:mk636 compat:guard:mk637 compat:guard:mk638 compat:guard:mk639 compat:guard:mk640 compat:guard:mk641 compat:guard:mk642 compat:guard:mk643 compat:guard:mk644 compat:guard:mk645 compat:guard:mk646 compat:guard:mk647 compat:guard:mk648 compat:guard:mk649 compat:guard:mk650 compat:guard:mk651 compat:guard:mk652 compat:guard:mk653 compat:guard:mk654 compat:guard:mk655 compat:guard:mk656 compat:guard:mk657 compat:guard:mk658 compat:guard:mk659 compat:guard:mk660 compat:guard:mk661 compat:guard:mk662 compat:guard:mk663 compat:guard:mk664 compat:guard:mk665 compat:guard:mk666 compat:guard:mk667 compat:guard:mk668 compat:guard:mk669 compat:guard:mk670 compat:guard:mk671 compat:guard:mk672 compat:guard:mk673 compat:guard:mk674 compat:guard:mk675 compat:guard:mk676 compat:guard:mk677 compat:guard:mk678 compat:guard:mk679 compat:guard:mk680 compat:guard:mk681 compat:guard:mk682 compat:guard:mk683 compat:guard:mk684 compat:guard:mk685 compat:guard:mk686 compat:guard:mk687 compat:guard:mk688 compat:guard:mk689 compat:guard:mk690 compat:guard:mk691 compat:guard:mk692 compat:guard:mk693 compat:guard:mk694 compat:guard:mk695 compat:guard:mk696 compat:guard:mk697 compat:guard:mk698 compat:guard:mk699 compat:guard:mk700 compat:guard:mk701 compat:guard:mk702 compat:guard:mk703 compat:guard:mk704 compat:guard:mk705 compat:guard:mk706 compat:guard:mk707 compat:guard:mk708 compat:guard:mk709 compat:guard:mk710 compat:guard:mk711 compat:guard:mk712 compat:guard:mk713 compat:guard:mk714 compat:guard:mk715 compat:guard:mk716 compat:guard:mk717 compat:guard:mk718 compat:guard:mk719 compat:guard:mk720 compat:guard:mk721 compat:guard:mk722 compat:guard:mk723 compat:guard:mk724 compat:guard:mk725 compat:guard:mk726 compat:guard:mk727 compat:guard:mk728 compat:guard:mk729 compat:guard:mk730 compat:guard:mk731 compat:guard:mk732 compat:guard:mk733 compat:guard:mk734 compat:guard:mk735 compat:guard:mk736 compat:guard:mk737 compat:guard:mk738 compat:guard:mk739 compat:guard:mk740 compat:guard:mk741 compat:guard:mk742 compat:guard:mk743 compat:guard:mk744 compat:guard:mk745 compat:guard:mk746 compat:guard:mk747 compat:guard:mk748 compat:guard:mk749 compat:guard:mk750 compat:guard:mk751 compat:guard:mk752 compat:guard:mk753 compat:guard:mk754 compat:guard:mk755 compat:guard:mk756 compat:guard:mk757 compat:guard:mk758 compat:guard:mk759 compat:guard:mk760 compat:guard:mk761 compat:guard:mk762 compat:guard:mk763 compat:guard:mk764 compat:guard:mk765 compat:guard:mk766 compat:guard:mk767 compat:guard:mk768 compat:guard:mk769 compat:guard:mk770 compat:guard:mk771 compat:guard:mk772 compat:guard:mk773 compat:guard:mk774 compat:guard:mk775 compat:guard:mk776 compat:guard:mk777 compat:guard:mk778 compat:guard:mk779 compat:guard:mk780 compat:guard:mk781 compat:guard:mk782 compat:guard:mk783 compat:guard:mk784 compat:guard:mk785 compat:guard:mk786 compat:guard:mk787 compat:guard:mk788 compat:guard:mk789 compat:guard:mk790 compat:guard:mk791 compat:guard:mk792 compat:guard:mk793 compat:guard:mk794 compat:guard:mk795 compat:guard:mk796 compat:guard:mk797 compat:guard:mk798 compat:guard:mk799 compat:guard:mk800 compat:guard:mk801 compat:guard:mk802 compat:guard:mk803 compat:guard:mk804 compat:guard:mk805 compat:guard:mk806 compat:guard:mk807 compat:guard:mk808 compat:guard:mk809 compat:guard:mk810 compat:guard:mk811 compat:guard:mk812 compat:guard:mk813 compat:guard:mk814 compat:guard:mk815 compat:guard:mk816 compat:guard:mk817 compat:guard:mk818 compat:guard:mk819 compat:guard:mk820 compat:guard:mk821 compat:guard:mk822 compat:guard:mk823 compat:guard:mk824 compat:guard:mk825 compat:guard:mk826 compat:guard:mk827 compat:guard:mk828 compat:guard:mk829 compat:guard:mk830 compat:guard:mk831 compat:guard:mk832 compat:guard:mk833 compat:guard:mk834 compat:guard:mk835 compat:guard:mk836 compat:guard:mk837 compat:guard:mk838 compat:guard:mk839 compat:guard:mk840 compat:guard:mk841 compat:guard:mk842 compat:guard:mk843 compat:guard:mk844 compat:guard:mk845 compat:guard:mk846 compat:guard:mk847 compat:guard:mk848 compat:guard:mk849 compat:guard:mk850 compat:guard:mk851 compat:guard:mk852 compat:guard:mk853 compat:guard:mk854 compat:guard:mk855 compat:guard:mk856 compat:guard:mk857 compat:guard:mk858 compat:guard:mk859 compat:guard:mk860 compat:guard:mk861 compat:guard:mk862 compat:guard:mk863 compat:guard:mk864 compat:guard:mk865 compat:guard:mk866 compat:guard:mk867 compat:guard:mk868 compat:guard:mk869 compat:guard:mk870 compat:guard:mk871 compat:guard:mk872 compat:guard:mk873 compat:guard:mk874 compat:guard:mk875 compat:guard:mk876 compat:guard:mk877 compat:guard:mk878 compat:guard:mk879 compat:guard:mk880 compat:guard:mk881 compat:guard:mk882 compat:guard:mk883 compat:guard:mk884 compat:guard:mk885 compat:guard:mk886 compat:guard:mk887 compat:guard:mk888 compat:guard:mk889 compat:guard:mk890 compat:guard:mk891 compat:guard:mk892 compat:guard:mk893 compat:guard:mk894 compat:guard:mk895 compat:guard:mk896 compat:guard:mk897 compat:guard:mk898 compat:guard:mk899 compat:guard:mk900 compat:guard:mk901 compat:guard:mk902 compat:guard:mk903 compat:guard:mk904 compat:guard:mk905 compat:guard:mk906 compat:guard:mk907 compat:guard:mk908 compat:guard:mk909 compat:guard:mk910 compat:guard:mk911 compat:guard:mk912 compat:guard:mk913 compat:guard:mk914 compat:guard:mk915 compat:guard:mk916 compat:guard:mk917 compat:guard:mk918 compat:guard:mk919 compat:guard:mk920 compat:guard:mk921 compat:guard:mk922 compat:guard:mk923 compat:guard:mk924 compat:guard:mk925 compat:guard:mk926 compat:guard:mk927 compat:guard:mk928 compat:guard:mk929 compat:guard:mk930 compat:guard:mk931 compat:guard:mk932 compat:guard:mk933 compat:guard:mk934 compat:guard:mk935 compat:guard:mk936 compat:guard:mk937 compat:guard:mk938 compat:guard:mk939 compat:guard:mk940 compat:guard:mk941 compat:guard:mk942 compat:guard:mk943 compat:guard:mk944 compat:guard:mk945 compat:guard:mk946 compat:guard:mk947 compat:guard:mk948 compat:guard:mk949 compat:guard:mk950 compat:guard:mk951 compat:guard:mk952 compat:guard:mk953 compat:guard:mk954 compat:guard:mk955 compat:guard:mk956 compat:guard:mk957 compat:guard:mk958 compat:guard:mk959 compat:guard:mk960 compat:guard:mk961 compat:guard:mk962 compat:guard:mk963 compat:guard:mk964 compat:guard:mk965 compat:guard:mk966 compat:guard:mk967 compat:guard:mk968 compat:guard:mk969 compat:guard:mk970 compat:guard:mk971 compat:guard:mk972 compat:guard:mk973 compat:guard:mk974 compat:guard:mk975 compat:guard:mk976 compat:guard:mk977 compat:guard:mk978 compat:guard:mk979 compat:guard:mk980 compat:guard:mk981 compat:guard:mk982 compat:guard:mk983 compat:guard:mk984 compat:guard:mk985 compat:guard:mk986 compat:guard:mk987 compat:guard:mk988 compat:guard:mk989 compat:guard:mk990 compat:guard:mk991 compat:guard:mk992 compat:guard:mk993 compat:guard:mk994 compat:guard:mk995 compat:guard:mk996 compat:guard:mk997 compat:guard:mk998 compat:guard:mk999 compat:guard:mk1000",
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "MGET requests 1001 elements, exceeds the maximum allowed 1000 (max_redis_count)",
+      "duration_ms": 0.803,
+      "note": "MGET 1001 keys",
+      "guard": true
+    },
+    {
+      "id": "guard-07",
+      "category": "GUARD",
+      "cmd": "SCAN 0 MATCH compat:* COUNT 1001",
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "SCAN requests 1001 elements, exceeds the maximum allowed 1000 (max_redis_count)",
+      "duration_ms": 0.096,
+      "note": "COUNT 超限",
+      "guard": true
+    }
+  ]
+}

@@ -54,19 +54,105 @@ func (c *conn) dispatch(ctx context.Context, cmd byte, body []byte) error {
 	return newErr(1047, "08S01", "Unknown command")
 }
 
-// query 区分网关语句与转发语句：网关语句由网关处理，其余语句转发给 USE 选中的外部库。
-// tokenize 失败时无法判断语句归属，交给 forward 按目标库类型处理（redis 参数中的引号不是 SQL 语法）。
+// alwaysGatewayForms 是无论是否已 USE、是否带 USE name 前缀都由网关处理的语句形式。
+// 每项为从语句开头起连续匹配的关键字（不区分大小写）。后续同类语句往这里追加即可。
+// SHOW 全部由网关入口处理（元数据本地执行；需后端的形式由网关按目标库转调）。
+// SET 不进名单：无 USE name 前缀时按 isGatewaySetStmt 形态判断；USE name SET … 一律转发 name。
+var alwaysGatewayForms = [][]string{
+	{"CREATE", "DATABASE"},
+	{"DROP", "DATABASE"},
+	{"SHOW"},
+}
+
+// isAlwaysGatewayStmt 判断语句是否属于 alwaysGatewayForms（始终由网关处理，绝不转发）。
+func isAlwaysGatewayStmt(toks []token) bool {
+	for _, form := range alwaysGatewayForms {
+		if matchKeywordPrefix(toks, form) {
+			return true
+		}
+	}
+	return false
+}
+
+// isGatewaySetStmt 判断是否是改 variables / 会话设置的 SET（无 USE name 前缀时由网关执行）。
+// SET NAMES|PASSWORD|GLOBAL|SESSION|LOCAL …、SET @@var …、SET name =|:= … 为真；
+// SET k v（redis）为假。带 USE name 前缀的 SET 不走此判断，直接转发 name。
+func isGatewaySetStmt(toks []token) bool {
+	if len(toks) == 0 || toks[0].kind != 'w' || !strings.EqualFold(toks[0].text, "SET") {
+		return false
+	}
+	tok := func(i int) token {
+		if i < len(toks) {
+			return toks[i]
+		}
+		return token{}
+	}
+	word := func(i int) string {
+		if t := tok(i); t.kind == 'w' {
+			return strings.ToUpper(t.text)
+		}
+		return ""
+	}
+	switch word(1) {
+	case "NAMES", "PASSWORD", "GLOBAL", "SESSION", "LOCAL":
+		return true
+	}
+	return tok(1).kind == 'v' && strings.HasPrefix(tok(1).text, "@@") ||
+		tok(2).kind == 'y' && (tok(2).text == "=" || tok(2).text == ":=")
+}
+
+// matchKeywordPrefix 判断 toks 开头是否依次为 words 中的关键字（不区分大小写）。
+func matchKeywordPrefix(toks []token, words []string) bool {
+	if len(toks) < len(words) {
+		return false
+	}
+	for i, w := range words {
+		if toks[i].kind != 'w' || !strings.EqualFold(toks[i].text, w) {
+			return false
+		}
+	}
+	return true
+}
+
+// query 按是否有 USE 决定执行方：
+//  1. alwaysGatewayForms（CREATE/DROP DATABASE、全部 SHOW）任何情况下由网关处理；
+//     即使带 USE name 前缀也忽略 name（SHOW 的目标库用会话 USE）；
+//  2. 语句自带 USE name <语句>：优先，一次性转发给 name（不改会话当前库）；
+//     任意 USE name SET …（含变量形态与 redis SET k v）均走此路径；
+//  3. 否则若会话已 USE：数据语句按后端类型通通 forward（含无 FROM 的 SELECT、redis SET k v）；
+//     变量形态 SET 等网关元数据语句仍留在网关；
+//  4. 否则（无 USE）：变量形态 SET / 其它网关语句由网关执行；redis SET k v 等鉴权后返回错误。
+//
+// USE / UNUSE 本身是会话选库，始终由网关处理。tokenize 失败且会话已 USE 时交给 forward
+// （redis 参数中的引号不是 SQL 语法）；无 USE 时鉴权后返回词法错误。
 func (c *conn) query(ctx context.Context, text string) error {
 	toks, spans, err := tokenizeSpans(text)
-	// USE name <语句>：只作用于这一条语句，原样转发，不参与下面的分类。
+	// USE name <语句>：只作用于这一条，优先级高于会话 USE。
 	// name 之后只有注释或 ; 时不算语句，按 USE name 处理（设置会话的当前库）。
 	if err == nil && len(toks) > 2 && isWord(toks[0], "USE") && (toks[1].kind == 'w' || toks[1].kind == 'i') {
-		rest, _ := tokenize(text[spans[1].end:])
-		if n := len(rest); n > 0 && rest[n-1].kind == 'y' && rest[n-1].text == ";" {
-			rest = rest[:n-1]
-		}
-		if len(rest) > 0 {
-			return c.forwardOnce(ctx, text[spans[1].start:spans[1].end], text[spans[1].end:])
+		ident := text[spans[1].start:spans[1].end]
+		restText := text[spans[1].end:]
+		rest, restSpans, restErr := tokenizeSpans(restText)
+		if restErr != nil {
+			// 后缀无法按 SQL 词法解析：非空则一次性转发（redis 等）
+			if strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(restText), ";")) != "" {
+				return c.forwardOnce(ctx, ident, restText)
+			}
+		} else {
+			for len(rest) > 0 && rest[len(rest)-1].kind == 'y' && rest[len(rest)-1].text == ";" {
+				rest = rest[:len(rest)-1]
+				restSpans = restSpans[:len(restSpans)-1]
+			}
+			if len(rest) > 0 {
+				// 始终网关：忽略 USE name。其余（含任意 SET）转发 name
+				if isAlwaysGatewayStmt(rest) {
+					if matchKeywordPrefix(rest, []string{"SHOW"}) {
+						return c.gatewayShow(ctx, restText, rest, restSpans, c.db)
+					}
+					return c.gatewayQuery(ctx, restText, rest, restSpans)
+				}
+				return c.forwardOnce(ctx, ident, restText)
+			}
 		}
 	}
 	if err == nil {
@@ -77,15 +163,59 @@ func (c *conn) query(ctx context.Context, text string) error {
 		if len(toks) == 0 {
 			return newErr(1065, "42000", "Query was empty")
 		}
+		if isAlwaysGatewayStmt(toks) {
+			if matchKeywordPrefix(toks, []string{"SHOW"}) {
+				return c.gatewayShow(ctx, text, toks, spans, c.db)
+			}
+			return c.gatewayQuery(ctx, text, toks, spans)
+		}
+		if c.db != "" {
+			// 有会话 USE：无 FROM 的 SELECT 也转发；其余网关元数据语句仍本地执行
+			if isGatewayStmt(toks) && !isSelectWithoutFrom(toks) {
+				return c.gatewayQuery(ctx, text, toks, spans)
+			}
+			return c.forward(ctx, text, toks, err)
+		}
 		if isGatewayStmt(toks) {
 			return c.gatewayQuery(ctx, text, toks, spans)
 		}
+		if e := c.require(ctx, deniedPerm(toks)); e != nil {
+			return e
+		}
+		return newErr(1105, "HY000", "unsupported statement")
 	}
-	return c.forward(ctx, text, toks, err)
+	if c.db != "" {
+		return c.forward(ctx, text, toks, err)
+	}
+	if e := c.require(ctx, permRead); e != nil {
+		return e
+	}
+	return err
 }
 
-// isGatewayStmt 判断语句是否属于网关自身的管理语句。同名关键字的其它形式（如 CREATE TABLE、SELECT ... FROM、
-// SET k v）不属于网关，需要转发给当前库。
+// isSelectWithoutFrom 判断是否是不带 FROM 的 SELECT（有 USE 时应转发给后端，不再留在网关）。
+func isSelectWithoutFrom(toks []token) bool {
+	if len(toks) == 0 || toks[0].kind != 'w' || !strings.EqualFold(toks[0].text, "SELECT") {
+		return false
+	}
+	return !slices.ContainsFunc(toks, func(t token) bool {
+		return t.kind == 'w' && strings.EqualFold(t.text, "FROM")
+	})
+}
+
+// deniedPerm 无 USE 时网关拒绝语句前的鉴权权限：已知 SQL 类型按 sqlStmts，其余按 READ。
+func deniedPerm(toks []token) perm {
+	if len(toks) > 0 && toks[0].kind == 'w' {
+		if s, ok := sqlStmts[strings.ToUpper(toks[0].text)]; ok {
+			return s.need
+		}
+	}
+	return permRead
+}
+
+// isGatewayStmt 判断语句是否属于网关自身的管理语句。
+// 同名关键字的其它形式（如 CREATE TABLE、SELECT ... FROM、SET k v）不属于网关。
+// 有会话 USE 时：无 FROM 的 SELECT 改为转发，其余仍由网关处理；语句 USE name <语句> 一律转发。
 func isGatewayStmt(toks []token) bool {
 	tok := func(i int) token {
 		if i < len(toks) {
@@ -99,35 +229,20 @@ func isGatewayStmt(toks []token) bool {
 		}
 		return ""
 	}
+	if isAlwaysGatewayStmt(toks) {
+		return true
+	}
 	switch word(0) {
-	case "USE", "GRANT", "REVOKE":
+	case "USE", "UNUSE", "GRANT", "REVOKE":
 		return true
 	case "CREATE", "DROP":
-		return word(1) == "DATABASE" || word(1) == "USER"
+		return word(1) == "USER"
 	case "ALTER":
 		return word(1) == "USER"
 	case "SHOW":
-		i := 1
-		if w := word(i); w == "GLOBAL" || w == "SESSION" || w == "LOCAL" {
-			i++
-		}
-		switch word(i) {
-		case "DATABASE", "DATABASES", "SCHEMA", "SCHEMAS", "GRANTS", "VARIABLES", "TABLES", "TABLE":
-			return true
-		case "FULL":
-			return word(i+1) == "TABLES" || word(i+1) == "TABLE"
-		case "CREATE":
-			return word(i+1) == "DATABASE" || word(i+1) == "SCHEMA"
-		}
-		return false
+		return true // 全部 SHOW 亦在 alwaysGatewayForms；此处保持 isGatewayStmt 一致
 	case "SET":
-		switch word(1) {
-		case "NAMES", "PASSWORD", "GLOBAL", "SESSION", "LOCAL":
-			return true
-		}
-		// SET @@var = ... 与 SET name = ... 是会话变量，SET k v 等是 redis 命令
-		return tok(1).kind == 'v' && strings.HasPrefix(tok(1).text, "@@") ||
-			tok(2).kind == 'y' && (tok(2).text == "=" || tok(2).text == ":=")
+		return isGatewaySetStmt(toks)
 	case "SELECT":
 		// 带 FROM 的查询交给外部库
 		return !slices.ContainsFunc(toks, func(t token) bool { return t.kind == 'w' && strings.EqualFold(t.text, "FROM") })
@@ -135,14 +250,23 @@ func isGatewayStmt(toks []token) bool {
 	return false
 }
 
-// gatewayQuery 处理网关语句，调用前已由 isGatewayStmt 确认语句归网关。
+// gatewayShow 处理始终由网关入口接管的 SHOW：defaultDB 为会话当前库（USE name 前缀不参与选库）。
+func (c *conn) gatewayShow(ctx context.Context, text string, toks []token, spans []tokenSpan, defaultDB string) error {
+	p := &parser{toks: toks, src: text, spans: spans}
+	if !p.kw("SHOW") {
+		return newErr(1105, "HY000", "unsupported statement")
+	}
+	return c.showStmt(ctx, p, text, toks, defaultDB)
+}
+
+// gatewayQuery 处理网关语句，调用前已由 isGatewayStmt / alwaysGatewayForms 确认语句归网关。
 func (c *conn) gatewayQuery(ctx context.Context, text string, toks []token, spans []tokenSpan) error {
 	p := &parser{toks: toks, src: text, spans: spans}
 	switch {
 	case p.kw("SELECT"):
 		return c.selectStmt(ctx, p)
 	case p.kw("SHOW"):
-		return c.showStmt(ctx, p)
+		return c.showStmt(ctx, p, text, toks, c.db)
 	case p.kw("SET"):
 		return c.setStmt(ctx, p)
 	case p.kw("ALTER"):
@@ -170,6 +294,16 @@ func (c *conn) gatewayQuery(ctx context.Context, text string, toks []token, span
 			return err
 		}
 		c.db = t.text
+		return c.writeOK(0)
+	case p.kw("UNUSE"):
+		// 只清除会话当前库，不影响 CREATE/DROP DATABASE，也不影响 USE name <语句> 的一次性转发。
+		if !p.done() {
+			return syntaxErr(p.peek().text)
+		}
+		if err := c.ensureNoTxUSE(""); err != nil {
+			return err
+		}
+		c.db = ""
 		return c.writeOK(0)
 	}
 	return newErr(1105, "HY000", "unsupported statement")

@@ -264,9 +264,9 @@ func TestShowCreateDatabase(t *testing.T) {
 		{"unknown", "SHOW CREATE DATABASE nope", 1049},
 		{"missing name", "SHOW CREATE DATABASE", 1064},
 		{"extra", "SHOW CREATE DATABASE shop junk", 1064},
-		// 非网关语句需要转发，未选库时返回 1046
-		{"table forwarded", "SHOW CREATE TABLE t", 1046},
-		{"create only", "SHOW CREATE", 1046},
+		// 非网关语句、未选库：鉴权后 1105
+		{"table forwarded", "SHOW CREATE TABLE t", 1105},
+		{"create only", "SHOW CREATE", 1105},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -476,12 +476,17 @@ func TestShowCreateTableES(t *testing.T) {
 		"  `user.geo` json DEFAULT NULL COMMENT 'es type: geo_point',\n" +
 		"  `user.id` bigint unsigned DEFAULT NULL COMMENT 'es type: unsigned_long'\n" +
 		") ENGINE=Elasticsearch DEFAULT CHARSET=utf8mb4"
-	// 没有 USE 时，库名限定不能选库
-	if got := run(t, c, buf, "SHOW CREATE TABLE e.logs"); got.kind != 0xff || got.code != 1046 {
-		t.Errorf("no database selected: %+v", got)
+	// 无会话 USE 时：SHOW 虽走网关，但无目标库；USE name 前缀也会被忽略
+	if got := run(t, c, buf, "SHOW CREATE TABLE e.logs"); got.kind != 0xff || got.code != 1105 {
+		t.Errorf("unsupported without session: %+v", got)
 	}
+	if got := run(t, c, buf, "USE e SHOW CREATE TABLE logs"); got.kind != 0xff || got.code != 1105 {
+		t.Errorf("USE name SHOW ignores name without session: %+v", got)
+	}
+	run(t, c, buf, "USE e")
 	for _, sql := range []string{
-		"USE e SHOW CREATE TABLE logs", "USE e SHOW CREATE TABLE e.logs", "use `e` show create table `e`.`logs`;",
+		"SHOW CREATE TABLE logs", "SHOW CREATE TABLE e.logs", "show create table `e`.`logs`;",
+		"USE other SHOW CREATE TABLE logs", // 前缀 name 忽略，仍用会话库 e
 	} {
 		got := run(t, c, buf, sql)
 		if got.kind != 'r' || !reflect.DeepEqual(got.cols, []string{"Table", "Create Table"}) || len(got.rows) != 1 ||
@@ -489,17 +494,13 @@ func TestShowCreateTableES(t *testing.T) {
 			t.Errorf("%q: %+v\nwant %q", sql, got, want)
 		}
 	}
-	run(t, c, buf, "USE e")
-	if got := run(t, c, buf, "SHOW CREATE TABLE logs"); got.kind != 'r' || got.rows[0][1] != want {
-		t.Errorf("after USE: %+v", got)
-	}
 	if got := run(t, c, buf, "SHOW CREATE TABLE empty"); got.kind != 'r' ||
 		got.rows[0][1] != "CREATE TABLE `empty` (\n) ENGINE=Elasticsearch DEFAULT CHARSET=utf8mb4" {
 		t.Errorf("empty mapping: %+v", got)
 	}
 
 	// SHOW COLUMNS：与 SHOW CREATE TABLE 同一份 mapping，列顺序一致
-	for _, sql := range []string{"SHOW COLUMNS FROM logs", "show fields in e.logs;", "SHOW COLUMNS FROM `logs` FROM E", "USE e SHOW COLUMNS FROM logs"} {
+	for _, sql := range []string{"SHOW COLUMNS FROM logs", "show fields in e.logs;", "SHOW COLUMNS FROM `logs` FROM E", "USE x SHOW COLUMNS FROM logs"} {
 		got := run(t, c, buf, sql)
 		if got.kind != 'r' || !reflect.DeepEqual(got.cols, []string{"Field", "Type", "Null", "Key", "Default", "Extra"}) || len(got.rows) != 10 ||
 			!reflect.DeepEqual(got.rows[0], []string{"it's", "int", "YES", "", "NULL", ""}) ||
@@ -525,7 +526,7 @@ func TestShowCreateTableES(t *testing.T) {
 	}
 
 	// SHOW INDEX：空结果集，不检查 index 是否存在
-	for _, sql := range []string{"SHOW INDEX FROM logs", "show keys in e.logs;", "SHOW INDEXES FROM nope FROM e", "USE e SHOW INDEX FROM logs"} {
+	for _, sql := range []string{"SHOW INDEX FROM logs", "show keys in e.logs;", "SHOW INDEXES FROM nope FROM e", "USE x SHOW INDEX FROM logs"} {
 		got := run(t, c, buf, sql)
 		if got.kind != 'r' || !reflect.DeepEqual(got.cols, showIndexCols) || len(got.rows) != 0 {
 			t.Errorf("%q: %+v", sql, got)
@@ -621,6 +622,8 @@ func startFakeRedis(t *testing.T, password, slotsHost string) int {
 						resp = "-WRONGPASS invalid username-password pair\r\n"
 					case cmd == "PING":
 						resp = "+PONG\r\n"
+					case cmd == "SELECT":
+						resp = "+OK\r\n"
 					case cmd == "COMMAND":
 						resp = fakeCommandReply
 					case cmd == "KEYS":
