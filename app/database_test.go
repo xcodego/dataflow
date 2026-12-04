@@ -30,8 +30,8 @@ func TestCreateSQL(t *testing.T) {
 		{"credis options sorted", DBConfig{Name: "c", Type: "credis", Host: "h", Port: 7001, Password: "p0",
 			Options: map[string]string{"host_to": "8.8.8.8", "host_from": "10.0.0.1"}},
 			"CREATE DATABASE `c` WITH (type = 'credis', host = 'h', port = 7001, password = '', host_from = '10.0.0.1', host_to = '8.8.8.8')"},
-		{"es", DBConfig{Name: "e", Type: "es", Host: "h", Port: 9200, User: "elastic", Password: "p0", Options: map[string]string{"scheme": "https"}},
-			"CREATE DATABASE `e` WITH (type = 'es', host = 'h', port = 9200, user = 'elastic', password = '', scheme = 'https')"},
+		{"es", DBConfig{Name: "e", Type: "es", Host: "h", Port: 9200, User: "elastic", Password: "p0", Options: map[string]string{"tls": "on"}},
+			"CREATE DATABASE `e` WITH (type = 'es', host = 'h', port = 9200, user = 'elastic', password = '', tls = 'on')"},
 		{"rmongo", DBConfig{Name: "m", Type: "rmongo", Host: "a:27017,b:27017", User: "u", Password: "p0", Database: "shop",
 			Options: map[string]string{"replica_set": "rs0", "auth_source": "admin", "read_preference": "secondaryPreferred", "host_from": "mongodb", "host_to": "127.0.0.1"}},
 			"CREATE DATABASE `m` WITH (type = 'rmongo', host = 'a:27017,b:27017', user = 'u', password = '', database = 'shop', auth_source = 'admin', host_from = 'mongodb', host_to = '127.0.0.1', read_preference = 'secondaryPreferred', replica_set = 'rs0')"},
@@ -104,13 +104,21 @@ func TestOpenDatabaseOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cr.Close()
-	e, err := openDatabase(DBConfig{Name: "e", Type: "es", Host: "::1", Port: 9200, Options: map[string]string{"scheme": "https", "read_timeout": "7"}})
+	e, err := openDatabase(DBConfig{Name: "e", Type: "es", Host: "::1", Port: 9200, Options: map[string]string{"tls": "on", "tls_insecure": "true", "read_timeout": "7"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer e.Close()
 	if e.ES.BaseURL != "https://[::1]:9200" || e.ES.HTTP.Timeout != 7*time.Second || e.ES.HTTP.Transport.(*http.Transport).MaxIdleConnsPerHost != 50 {
 		t.Errorf("es client: url=%s timeout=%v", e.ES.BaseURL, e.ES.HTTP.Timeout)
+	}
+	eHTTP, err := openDatabase(DBConfig{Name: "e2", Type: "es", Host: "127.0.0.1", Port: 9200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eHTTP.Close()
+	if eHTTP.ES.BaseURL != "http://127.0.0.1:9200" {
+		t.Errorf("es default http: url=%s", eHTTP.ES.BaseURL)
 	}
 
 	if o := cr.Redis.(*redis.ClusterClient).Options(); o.PoolSize != 100 || o.MaxRetries != 3 || o.ConnMaxIdleTime != 5*time.Minute {

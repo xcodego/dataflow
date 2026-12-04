@@ -18,19 +18,26 @@ import (
 // dbTypes 是支持的外部数据库类型：默认端口、必填选项和可选选项（type 对所有类型必填，不列在内）。
 // 数值型可选项（超时、连接池等）登记在 app.DBIntOptions 中，这里不重复列出。
 // 新增类型时在这里登记，并在 app.openDatabase 中实现连接。
+// tlsOpts 是所有 type 共用的 TLS 可选项，挂到各类型的 optional 上。
+var tlsOpts = []string{"tls", "tls_ca", "tls_cert", "tls_key", "tls_insecure", "tls_server_name"}
+
+func withTLS(opts ...string) []string {
+	return append(append([]string{}, opts...), tlsOpts...)
+}
+
 var dbTypes = map[string]struct {
 	port     int
 	required []string
 	optional []string
 }{
-	"mysql":  {3306, []string{"host", "user", "database"}, []string{"port", "password"}},
-	"rw":     {4566, []string{"host", "user", "database"}, []string{"port", "password"}}, // RisingWave，PostgreSQL 协议
-	"sredis": {6379, []string{"host"}, []string{"port", "user", "password", "database"}},
-	"credis": {6379, []string{"host"}, []string{"port", "user", "password", "host_from", "host_to"}},
-	"es":     {9200, []string{"host"}, []string{"port", "user", "password", "scheme"}},
+	"mysql":  {3306, []string{"host", "user", "database"}, withTLS("port", "password")},
+	"rw":     {4566, []string{"host", "user", "database"}, withTLS("port", "password")}, // RisingWave，PostgreSQL 协议
+	"sredis": {6379, []string{"host"}, withTLS("port", "user", "password", "database")},
+	"credis": {6379, []string{"host"}, withTLS("port", "user", "password", "host_from", "host_to")},
+	"es":     {9200, []string{"host"}, withTLS("port", "user", "password")},
 	// mongo 的 host 自带端口（如 host:27017），可写多个节点逗号分隔；database 是 mongo 中的库名，转发的语句都在它里面执行
-	"rmongo": {0, []string{"host", "database"}, []string{"user", "password", "replica_set", "auth_source", "read_preference", "host_from", "host_to"}},
-	"smongo": {0, []string{"host", "database"}, []string{"user", "password", "auth_source", "read_preference", "host_from", "host_to"}},
+	"rmongo": {0, []string{"host", "database"}, withTLS("user", "password", "replica_set", "auth_source", "read_preference", "host_from", "host_to")},
+	"smongo": {0, []string{"host", "database"}, withTLS("user", "password", "auth_source", "read_preference", "host_from", "host_to")},
 }
 
 // createDatabase 处理 CREATE DATABASE [IF NOT EXISTS] name WITH (key = value, ...)。
@@ -63,8 +70,9 @@ func (c *conn) createDatabase(ctx context.Context, p *parser) error {
 		}
 		key := strings.ToLower(k.text)
 		switch key {
-		case "type", "host", "port", "user", "password", "database", "host_from", "host_to", "scheme",
+		case "type", "host", "port", "user", "password", "database", "host_from", "host_to",
 			"replica_set", "auth_source", "read_preference",
+			"tls", "tls_ca", "tls_cert", "tls_key", "tls_insecure", "tls_server_name",
 			"connect_timeout", "read_timeout", "write_timeout", "max_open_conns", "max_idle_conns",
 			"conn_max_lifetime", "conn_max_idle_time", "pool_size", "min_idle_conns", "max_retries":
 		default:
@@ -121,13 +129,6 @@ func (c *conn) createDatabase(ctx context.Context, p *parser) error {
 		}
 	}
 	if cfg.Type == "es" {
-		scheme := strings.ToLower(opts["scheme"])
-		if _, ok := opts["scheme"]; ok && scheme != "http" && scheme != "https" {
-			return newErr(1105, "HY000", "invalid scheme '%s', must be 'http' or 'https'", opts["scheme"])
-		}
-		if scheme != "" {
-			cfg.Options = map[string]string{"scheme": scheme}
-		}
 		if opts["password"] != "" && opts["user"] == "" {
 			return newErr(1105, "HY000", "option 'password' requires option 'user'")
 		}
@@ -169,6 +170,9 @@ func (c *conn) createDatabase(ctx context.Context, p *parser) error {
 		cfg.Options["host_from"] = opts["host_from"]
 		cfg.Options["host_to"] = opts["host_to"]
 	}
+	if err := applyTLSOptions(&cfg, opts); err != nil {
+		return err
+	}
 	// 数值型选项：未指定的不保存，由 app 在连接时取默认值；指定的按整数规范化后保存（如 '050' 存为 '50'）
 	for _, key := range slices.Sorted(maps.Keys(intOpts)) {
 		s, ok := opts[key]
@@ -205,6 +209,62 @@ func (c *conn) createDatabase(ctx context.Context, p *parser) error {
 		zap.String("type", cfg.Type), zap.String("host", cfg.Host), zap.Int("port", cfg.Port),
 		zap.String("user", cfg.User), zap.String("database", cfg.Database))
 	return c.writeOK(0)
+}
+
+// applyTLSOptions 校验并写入 TLS 相关 Options。所有 type 共用；es 的 http/https 由 tls 决定。
+func applyTLSOptions(cfg *app.DBConfig, opts map[string]string) error {
+	ensure := func() {
+		if cfg.Options == nil {
+			cfg.Options = map[string]string{}
+		}
+	}
+	enabled := false
+	if s, ok := opts["tls"]; ok {
+		v, valid := app.ParseBoolOption(s)
+		if !valid {
+			return newErr(1105, "HY000", "invalid tls '%s', must be on/off (or true/false)", s)
+		}
+		enabled = v
+		ensure()
+		if v {
+			cfg.Options["tls"] = "on"
+		} else {
+			cfg.Options["tls"] = "off"
+		}
+	}
+	if s, ok := opts["tls_insecure"]; ok {
+		v, valid := app.ParseBoolOption(s)
+		if !valid {
+			return newErr(1105, "HY000", "invalid tls_insecure '%s', must be true/false", s)
+		}
+		if !enabled {
+			return newErr(1105, "HY000", "option 'tls_insecure' requires tls='on'")
+		}
+		ensure()
+		if v {
+			cfg.Options["tls_insecure"] = "true"
+		} else {
+			cfg.Options["tls_insecure"] = "false"
+		}
+	}
+	if (opts["tls_cert"] == "") != (opts["tls_key"] == "") {
+		return newErr(1105, "HY000", "options 'tls_cert' and 'tls_key' must be used together")
+	}
+	for _, key := range []string{"tls_ca", "tls_cert", "tls_key", "tls_server_name"} {
+		v, ok := opts[key]
+		if !ok {
+			continue
+		}
+		if v == "" {
+			return newErr(1105, "HY000", "option '%s' must not be empty", key)
+		}
+		if !enabled {
+			return newErr(1105, "HY000", "option '%s' requires tls='on'", key)
+		}
+		ensure()
+		cfg.Options[key] = v
+	}
+	return nil
 }
 
 // dropDatabase 处理 DROP DATABASE [IF EXISTS] name，关闭连接并删除记录。

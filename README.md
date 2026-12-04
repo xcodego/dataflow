@@ -47,9 +47,15 @@ CREATE DATABASE redis WITH (
     host_from = '172.16.0.10', host_to = '203.0.113.10'
 );
 
--- Elasticsearch，开启了安全认证时带 user / password，https 用 scheme 指定
+-- Elasticsearch，开启了安全认证时带 user / password；https 由 tls='on' 决定
 CREATE DATABASE es WITH (
-    type = 'es', host = '127.0.0.1', port = 9200, user = 'elastic', password = 'your-es-password', scheme = 'https'
+    type = 'es', host = '127.0.0.1', port = 9200, user = 'elastic', password = 'your-es-password', tls = 'on'
+);
+
+-- 任意类型可开启 TLS；需要自定义 CA / 客户端证书时一并写在 WITH 里
+CREATE DATABASE secure_mysql WITH (
+    type = 'mysql', host = 'db.example.com', port = 3306, user = 'root', password = 'secret', database = 'shop',
+    tls = 'on', tls_ca = '/etc/certs/ca.pem', tls_server_name = 'db.example.com'
 );
 
 -- MongoDB 副本集（rmongo）：host 自带端口，可写多个节点逗号分隔；database 是 mongo 中的库名
@@ -74,13 +80,25 @@ SHOW CREATE DATABASE db;
 
 | type | 说明 | 必填 | 可选（默认值） | 业务代码获取 |
 | --- | --- | --- | --- | --- |
-| `mysql` | MySQL | `host`、`user`、`database` | `port`（3306）、`password`，以及下表的数值选项 | `GetDatabase(name).SQL`（`*sql.DB`） |
-| `rw` | RisingWave（PostgreSQL 协议） | `host`、`user`、`database` | `port`（4566）、`password`，以及下表的数值选项 | `GetDatabase(name).SQL`（`*sql.DB`，经 `pgx`） |
-| `sredis` | Redis 单机 | `host` | `port`（6379）、`user`、`password`、`database`（库序号，非负整数，默认 0），以及下表的数值选项 | `GetDatabase(name).Redis`（`redis.UniversalClient`，`sredis` 实际是 `*redis.Client`） |
-| `credis` | Redis Cluster | `host` | `port`（6379）、`user`、`password`、`host_from`、`host_to`，以及下表的数值选项 | `GetDatabase(name).Redis`（`redis.UniversalClient`，`credis` 实际是 `*redis.ClusterClient`） |
-| `es` | Elasticsearch | `host` | `port`（9200）、`user`、`password`（必须同时指定 `user`）、`scheme`（`http`（默认）或 `https`，不区分大小写），以及下表的数值选项 | `GetDatabase(name).ES`（`*app.ESClient`，见下文） |
-| `rmongo` | MongoDB 副本集 | `host`、`database` | `user`、`password`（必须同时指定 `user`）、`replica_set`（副本集名称）、`auth_source`（认证库，默认 `admin`）、`read_preference`（`primary`（默认）、`primaryPreferred`、`secondary`、`secondaryPreferred`、`nearest`，不区分大小写）、`host_from`、`host_to`，以及下表的数值选项 | `GetDatabase(name).Mongo`（`*mongo.Client`，`go.mongodb.org/mongo-driver/v2`），库名为 `GetDatabase(name).Schema` |
+| `mysql` | MySQL | `host`、`user`、`database` | `port`（3306）、`password`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).SQL`（`*sql.DB`） |
+| `rw` | RisingWave（PostgreSQL 协议） | `host`、`user`、`database` | `port`（4566）、`password`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).SQL`（`*sql.DB`，经 `pgx`） |
+| `sredis` | Redis 单机 | `host` | `port`（6379）、`user`、`password`、`database`（库序号，非负整数，默认 0），以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Redis`（`redis.UniversalClient`，`sredis` 实际是 `*redis.Client`） |
+| `credis` | Redis Cluster | `host` | `port`（6379）、`user`、`password`、`host_from`、`host_to`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Redis`（`redis.UniversalClient`，`credis` 实际是 `*redis.ClusterClient`） |
+| `es` | Elasticsearch | `host` | `port`（9200）、`user`、`password`（必须同时指定 `user`），以及下表的数值选项与 TLS 选项（`tls='on'` 时用 https，否则 http） | `GetDatabase(name).ES`（`*app.ESClient`，见下文） |
+| `rmongo` | MongoDB 副本集 | `host`、`database` | `user`、`password`（必须同时指定 `user`）、`replica_set`（副本集名称）、`auth_source`（认证库，默认 `admin`）、`read_preference`（`primary`（默认）、`primaryPreferred`、`secondary`、`secondaryPreferred`、`nearest`，不区分大小写）、`host_from`、`host_to`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Mongo`（`*mongo.Client`，`go.mongodb.org/mongo-driver/v2`），库名为 `GetDatabase(name).Schema` |
 | `smongo` | MongoDB 分片集群 | `host`、`database` | 同 `rmongo`，但没有 `replica_set` | 同 `rmongo` |
+
+TLS 选项（所有 type 共用，创建时选择是否开启；路径为服务端本地文件）：
+
+| 选项 | 说明 |
+| --- | --- |
+| `tls` | `on` / `off`（也接受 `true`/`false`/`1`/`0`），默认 `off`。`es` 开启后使用 `https`，关闭时使用 `http` |
+| `tls_ca` | CA 证书 PEM 文件路径，用于校验服务端证书 |
+| `tls_cert` / `tls_key` | 客户端证书与私钥 PEM 路径，**必须成对** |
+| `tls_insecure` | `true` / `false`，跳过证书校验（仅测试环境） |
+| `tls_server_name` | TLS 握手用的 ServerName（SNI / 主机名校验）；未指定时非 mongo 类型默认用 `host` |
+
+`tls_ca` / `tls_cert` / `tls_key` / `tls_insecure` / `tls_server_name` 仅在 TLS 启用时可用，否则返回 1105。
 
 数值选项（超时、连接池等）都是整数，时间单位为秒。未指定时使用括号中的默认值，取值超出范围返回 1105：
 
@@ -98,9 +116,9 @@ SHOW CREATE DATABASE db;
 | `max_retries` | — | — | 3（0–10） | — | — | 网络错误时的重试次数，0 表示不重试 |
 
 - 数值选项未指定时不保存，也不出现在 `create_sql` 中，而是在连接时取当前版本的默认值。因此升级后，未指定这些选项的已有连接会在下次启动时使用新默认值（如 mysql 的 `max_open_conns` 从不限变为 100）。需要固定某个值时，建连时显式指定即可。
-- `es` 创建时请求 `GET /` 验证连通与认证（需返回 200），所以认证失败、`scheme` 与服务端不符都会创建失败。`user` 非空时使用 Basic 认证；证书按系统根证书校验，不支持跳过校验；不使用环境变量中的代理。`USE es` 之后可以用 SQL 查询，见 [转发](#转发)。业务代码用 `GetDatabase(name).ES.Do(ctx, method, path, body)` 发请求（`path` 以 `/` 开头，调用方关闭响应体）。
-- `rw` 创建时 ping 验证连通与认证（PostgreSQL 协议，默认不使用 TLS），认证失败或节点不可达都会创建失败。`database` 是 RisingWave 中的库名（默认常见为 `dev`），转发的语句都在这个库里执行，网关库名与 RW 库名可以不同。`USE name` 之后用 PostgreSQL 语法的 SQL，网关检查权限后**原样转发**（不做 SQL 翻译），见 [转发](#转发)。
-- `rmongo`、`smongo` 创建时 ping 验证连通与认证（`user` 非空时用 SCRAM 认证，认证库为 `auth_source`），所以认证失败、节点不可达都会创建失败。`host` 自带端口（如 `'10.0.0.1:27017'`），可以写多个节点，逗号分隔；没有写端口的节点默认 `27017`（IPv6 写作 `[::1]:27017`）。不支持单独的 `port` 选项。`rmongo` 填副本集的成员（驱动会发现其余成员，`replica_set` 指定副本集名称，建议填写），`smongo` 填 mongos 路由节点。`read_preference` 决定读取的节点，默认 `primary`。`database` 是 mongo 中的库名，转发的语句都在这个库里执行，网关库名与 mongo 的库名可以不同。不使用 TLS，连接池大小是每个节点各自的。副本集/分片通告的节点地址可能是 Docker 内网主机名（如 `mongodb`），外网解析不了，此时与 `credis` 一样用 `host_from` / `host_to` 在拨号时替换主机名（精确匹配，端口不变）。`USE name` 之后可以用 SQL 查询，也可以发 `db.adminCommand` / `db.runCommand` / `db.<collection>.find` 等 shell 原生命令，见 [转发](#转发)。业务代码用 `GetDatabase(name).Mongo.Database(GetDatabase(name).Schema)` 取得 `*mongo.Database`。
+- `es` 创建时请求 `GET /` 验证连通与认证（需返回 200），所以认证失败、TLS 与服务端不符都会创建失败。`user` 非空时使用 Basic 认证；`tls='on'` 时用 https（可用 `tls_ca` / `tls_insecure` 等），否则 http；不使用环境变量中的代理。`USE es` 之后可以用 SQL 查询，见 [转发](#转发)。业务代码用 `GetDatabase(name).ES.Do(ctx, method, path, body)` 发请求（`path` 以 `/` 开头，调用方关闭响应体）。
+- `rw` 创建时 ping 验证连通与认证（PostgreSQL 协议；默认不使用 TLS，`tls='on'` 时启用），认证失败或节点不可达都会创建失败。`database` 是 RisingWave 中的库名（默认常见为 `dev`），转发的语句都在这个库里执行，网关库名与 RW 库名可以不同。`USE name` 之后用 PostgreSQL 语法的 SQL，网关检查权限后**原样转发**（不做 SQL 翻译），见 [转发](#转发)。
+- `rmongo`、`smongo` 创建时 ping 验证连通与认证（`user` 非空时用 SCRAM 认证，认证库为 `auth_source`），所以认证失败、节点不可达都会创建失败。`host` 自带端口（如 `'10.0.0.1:27017'`），可以写多个节点，逗号分隔；没有写端口的节点默认 `27017`（IPv6 写作 `[::1]:27017`）。不支持单独的 `port` 选项。`rmongo` 填副本集的成员（驱动会发现其余成员，`replica_set` 指定副本集名称，建议填写），`smongo` 填 mongos 路由节点。`read_preference` 决定读取的节点，默认 `primary`。`database` 是 mongo 中的库名，转发的语句都在这个库里执行，网关库名与 mongo 的库名可以不同。默认不使用 TLS（`tls='on'` 时启用），连接池大小是每个节点各自的。副本集/分片通告的节点地址可能是 Docker 内网主机名（如 `mongodb`），外网解析不了，此时与 `credis` 一样用 `host_from` / `host_to` 在拨号时替换主机名（精确匹配，端口不变）。`USE name` 之后可以用 SQL 查询，也可以发 `db.adminCommand` / `db.runCommand` / `db.<collection>.find` 等 shell 原生命令，见 [转发](#转发)。业务代码用 `GetDatabase(name).Mongo.Database(GetDatabase(name).Schema)` 取得 `*mongo.Database`。
 - `host` 是主机名或 IP（mongo 为 `host:port`），`database` 是外部数据库中的库名；`type` 对所有类型必填，不区分大小写。
 - `credis` 的 `host:port` 是种子节点，其余节点由集群返回。集群返回的节点地址可能是内网 IP，外网连不上，此时用 `host_from` / `host_to` 把节点地址里的主机部分（精确匹配，端口不变）换成外网地址。两者**必须成对出现**，都不填就不替换；只填一个返回 1105。创建时会 ping 所有主节点，所以替换后的地址不可达会直接报错。`rmongo` / `smongo` 的 `host_from` / `host_to` 语义相同。
 - 业务代码通过 `app.GetDatabase(name)` 取得 `*app.Database`（不存在返回 `nil`），用它的 `Type` 判断类型，再用对应字段：`mysql` / `rw` 用 `SQL`，`sredis` / `credis` 用 `Redis`，`es` 用 `ES`，`rmongo` / `smongo` 用 `Mongo`，其余字段为 `nil`。

@@ -17,21 +17,21 @@ import (
 )
 
 type StmtResult struct {
-	ID           string        `json:"id"`
-	Category     string        `json:"category"`
-	SQL          string        `json:"sql"`
-	Kind         string        `json:"kind"`
-	Ordered      bool          `json:"ordered"`
-	OK           bool          `json:"ok"`
-	ErrorNumber  uint16        `json:"error_number,omitempty"`
+	ID            string       `json:"id"`
+	Category      string       `json:"category"`
+	SQL           string       `json:"sql"`
+	Kind          string       `json:"kind"`
+	Ordered       bool         `json:"ordered"`
+	OK            bool         `json:"ok"`
+	ErrorNumber   uint16       `json:"error_number,omitempty"`
 	ErrorSQLState string       `json:"error_sql_state,omitempty"`
-	ErrorMessage string        `json:"error_message,omitempty"`
-	RowsAffected int64         `json:"rows_affected"`
-	LastInsertID int64         `json:"last_insert_id"`
-	Columns      []ColumnMeta  `json:"columns,omitempty"`
-	Rows         [][]string    `json:"rows,omitempty"`
-	DurationMS   float64       `json:"duration_ms"`
-	Note         string        `json:"note,omitempty"`
+	ErrorMessage  string       `json:"error_message,omitempty"`
+	RowsAffected  int64        `json:"rows_affected"`
+	LastInsertID  int64        `json:"last_insert_id"`
+	Columns       []ColumnMeta `json:"columns,omitempty"`
+	Rows          [][]string   `json:"rows,omitempty"`
+	DurationMS    float64      `json:"duration_ms"`
+	Note          string       `json:"note,omitempty"`
 }
 
 type ColumnMeta struct {
@@ -42,26 +42,27 @@ type ColumnMeta struct {
 }
 
 type PhaseReport struct {
-	Name      string        `json:"name"`
-	StartedAt string        `json:"started_at"`
-	EndedAt   string        `json:"ended_at"`
-	Success   int           `json:"success"`
-	Failed    int           `json:"failed"`
-	TotalMS   float64       `json:"total_ms"`
-	Results   []StmtResult  `json:"results"`
+	Name      string       `json:"name"`
+	StartedAt string       `json:"started_at"`
+	EndedAt   string       `json:"ended_at"`
+	Success   int          `json:"success"`
+	Failed    int          `json:"failed"`
+	TotalMS   float64      `json:"total_ms"`
+	Results   []StmtResult `json:"results"`
 }
 
 type DiffItem struct {
-	ID       string   `json:"id"`
-	Category string   `json:"category"`
-	SQL      string   `json:"sql"`
-	Diffs    []string `json:"diffs"`
+	ID       string     `json:"id"`
+	Category string     `json:"category"`
+	SQL      string     `json:"sql"`
+	Diffs    []string   `json:"diffs"`
 	TiDB     StmtResult `json:"tidb"`
 	Dataflow StmtResult `json:"dataflow"`
 }
 
 func main() {
 	outDir := flag.String("out", "out", "output directory")
+	regenReport := flag.Bool("regen-report", false, "rebuild REPORT.md from existing phase JSON (no DB)")
 	tidbHost := flag.String("tidb-host", "127.0.0.1", "TiDB host")
 	tidbPort := flag.Int("tidb-port", 4000, "TiDB port")
 	tidbUser := flag.String("tidb-user", "root", "TiDB user")
@@ -73,6 +74,17 @@ func main() {
 	dfPass := flag.String("df-pass", "", "Dataflow password")
 	dfDB := flag.String("df-db", "tidb", "Dataflow logical database")
 	flag.Parse()
+
+	cases := buildCases()
+	if *regenReport {
+		tidbPhase := loadPhase(filepath.Join(*outDir, "phase1_tidb.json"))
+		dfPhase := loadPhase(filepath.Join(*outDir, "phase2_dataflow.json"))
+		diffs := comparePhases(cases, tidbPhase, dfPhase)
+		writeJSON(filepath.Join(*outDir, "diff.json"), diffs)
+		writeReport(*outDir, cases, tidbPhase, dfPhase, diffs)
+		return
+	}
+
 	if *tidbPass == "" || *dfPass == "" {
 		fmt.Fprintln(os.Stderr, "both -tidb-pass and -df-pass are required")
 		os.Exit(2)
@@ -84,7 +96,6 @@ func main() {
 	tidbDSN := buildDSN(*tidbUser, *tidbPass, *tidbHost, *tidbPort, *tidbDB)
 	dfDSN := buildDSN(*dfUser, *dfPass, *dfHost, *dfPort, *dfDB)
 
-	cases := buildCases()
 	fmt.Printf("cases=%d\n", len(cases))
 
 	fmt.Println("=== Phase 1: TiDB direct ===")
@@ -104,8 +115,24 @@ func main() {
 	fmt.Println("=== Phase 3: Compare ===")
 	diffs := comparePhases(cases, tidbPhase, dfPhase)
 	writeJSON(filepath.Join(*outDir, "diff.json"), diffs)
-	report := renderReport(cases, tidbPhase, dfPhase, diffs)
-	reportPath := filepath.Join(*outDir, "REPORT.md")
+	writeReport(*outDir, cases, tidbPhase, dfPhase, diffs)
+}
+
+func loadPhase(path string) *PhaseReport {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		fatal(err)
+	}
+	var p PhaseReport
+	if err := json.Unmarshal(b, &p); err != nil {
+		fatal(err)
+	}
+	return &p
+}
+
+func writeReport(outDir string, cases []Case, tidb, df *PhaseReport, diffs []DiffItem) {
+	report := renderReport(cases, tidb, df, diffs)
+	reportPath := filepath.Join(outDir, "REPORT.md")
 	if err := os.WriteFile(reportPath, []byte(report), 0o644); err != nil {
 		fatal(err)
 	}
@@ -817,6 +844,8 @@ func renderReport(cases []Case, tidb, df *PhaseReport, diffs []DiffItem) string 
 	}
 	b.WriteString("\n")
 
+	b.WriteString(renderCoverage(cases))
+
 	if len(diffs) == 0 {
 		b.WriteString("## 不一致用例明细\n\n无不一致用例。\n")
 		return b.String()
@@ -839,6 +868,113 @@ func renderReport(cases []Case, tidb, df *PhaseReport, diffs []DiffItem) string 
 		b.WriteString("\n---\n\n")
 	}
 	return b.String()
+}
+
+// renderCoverage 生成「用例覆盖说明」：按分类汇总覆盖点，并列出全部用例清单。
+func renderCoverage(cases []Case) string {
+	var b strings.Builder
+	b.WriteString("## 用例覆盖说明\n\n")
+	b.WriteString("本套用例按分类覆盖的能力如下（不含 database 级管理语句）。\n\n")
+
+	type cov struct {
+		cat    string
+		title  string
+		points []string
+	}
+	catalog := []cov{
+		{"DDL", "DDL / 元数据", []string{
+			"CREATE TABLE / CREATE TABLE IF NOT EXISTS",
+			"CREATE INDEX / CREATE UNIQUE INDEX / DROP INDEX",
+			"ALTER TABLE：ADD/MODIFY/DROP COLUMN、ADD INDEX",
+			"TRUNCATE TABLE、DROP TABLE",
+			"SHOW TABLES、DESCRIBE、SHOW INDEX",
+		}},
+		{"DML", "DML", []string{
+			"INSERT 多行 / 含 JSON / CAST AS JSON",
+			"UPDATE / DELETE（均带 WHERE）",
+			"REPLACE INTO、INSERT ... ON DUPLICATE KEY UPDATE",
+			"INSERT ... SELECT",
+			"子查询 DELETE（NOT IN SELECT）",
+		}},
+		{"SELECT", "SELECT", []string{
+			"WHERE：比较、LIKE、IS NULL、BETWEEN、IN",
+			"ORDER BY / LIMIT / OFFSET / DISTINCT",
+			"无 FROM 字面量 SELECT、标量子查询",
+			"投影含 CAST(JSON AS CHAR) 等",
+		}},
+		{"AGG", "聚合", []string{
+			"COUNT / SUM / AVG / MIN / MAX",
+			"GROUP BY、HAVING、ROUND(AVG(...))",
+		}},
+		{"JOIN", "JOIN / 子查询", []string{
+			"INNER / LEFT / RIGHT JOIN",
+			"IN (子查询)、相关子查询（SELECT 列表中的标量子查询）",
+		}},
+		{"TYPE", "数据类型", []string{
+			"整数族、FLOAT/DOUBLE、DECIMAL",
+			"CHAR/VARCHAR/TEXT/BLOB、JSON、DATE/DATETIME/TIMESTAMP、BOOLEAN、NULL",
+			"JSON_EXTRACT；无 FROM 与有 FROM 的 CAST 对照",
+		}},
+		{"TX", "事务", []string{
+			"BEGIN / START TRANSACTION / COMMIT / ROLLBACK",
+			"回滚后余额与行数可见性",
+		}},
+		{"PREPARE", "预处理", []string{
+			"Prepare + Query（单/多参数）",
+			"Prepare + Exec（UPDATE / INSERT）",
+		}},
+		{"ERROR", "边界 / 异常", []string{
+			"唯一键冲突、NOT NULL、重复列、语法错误",
+			"不存在的表/列、类型错误、空结果集、0 行 DML",
+			"Dataflow 允许范围内的 LIMIT / WHERE 边界成功路径",
+		}},
+		{"FUNC", "函数 / 表达式", []string{
+			"UPPER / LENGTH / COALESCE / IF / CONCAT",
+			"DATE_FORMAT / JSON_OBJECT / CAST",
+			"无 FROM（网关本地求值）与有 FROM（转发 TiDB）对照",
+		}},
+	}
+
+	b.WriteString("### 覆盖能力总览\n\n")
+	present := map[string]bool{}
+	for _, c := range cases {
+		present[c.Category] = true
+	}
+	for _, item := range catalog {
+		if !present[item.cat] {
+			continue
+		}
+		b.WriteString(fmt.Sprintf("**%s**（`%s`）\n\n", item.title, item.cat))
+		for _, p := range item.points {
+			b.WriteString(fmt.Sprintf("- %s\n", p))
+		}
+		b.WriteString("\n")
+	}
+
+	b.WriteString("### 用例清单\n\n")
+	b.WriteString("| ID | 分类 | 说明 |\n|---|---|---|\n")
+	for _, c := range cases {
+		b.WriteString(fmt.Sprintf("| `%s` | %s | %s |\n", c.ID, c.Category, caseSummary(c)))
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+func caseSummary(c Case) string {
+	if strings.TrimSpace(c.Note) != "" {
+		return escapeMDCell(c.Note)
+	}
+	sql := strings.Join(strings.Fields(c.SQL), " ")
+	if len(sql) > 100 {
+		sql = sql[:97] + "..."
+	}
+	return escapeMDCell(sql)
+}
+
+func escapeMDCell(s string) string {
+	s = strings.ReplaceAll(s, "|", "\\|")
+	s = strings.ReplaceAll(s, "\n", " ")
+	return s
 }
 
 func avg(p *PhaseReport) float64 {

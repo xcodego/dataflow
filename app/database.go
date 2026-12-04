@@ -352,6 +352,10 @@ func (d *Database) Ping(ctx context.Context) error {
 func openDatabase(c DBConfig) (*Database, error) {
 	d := &Database{Name: c.Name, Type: c.Type, Schema: c.Database}
 	addr := net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
+	tlsCfg, err := c.TLSConfig()
+	if err != nil {
+		return nil, err
+	}
 	switch c.Type {
 	case "mysql":
 		cfg := mysql.NewConfig()
@@ -363,6 +367,7 @@ func openDatabase(c DBConfig) (*Database, error) {
 		cfg.Timeout = c.durOpt("connect_timeout")
 		cfg.ReadTimeout = c.durOpt("read_timeout")
 		cfg.WriteTimeout = c.durOpt("write_timeout")
+		cfg.TLS = tlsCfg
 		connector, err := mysql.NewConnector(cfg)
 		if err != nil {
 			return nil, err
@@ -374,14 +379,25 @@ func openDatabase(c DBConfig) (*Database, error) {
 		d.SQL.SetConnMaxIdleTime(c.durOpt("conn_max_idle_time"))
 		return d, nil
 	case "rw":
-		// RisingWave 兼容 PostgreSQL 协议；sslmode=disable 与本地/内网默认部署一致。
-		cfg, err := pgx.ParseConfig(fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=disable",
-			c.Host, c.Port, c.User, c.Database))
+		// RisingWave 兼容 PostgreSQL 协议；默认 sslmode=disable，tls=on 时启用 TLS。
+		sslmode := "disable"
+		if tlsCfg != nil {
+			if tlsCfg.InsecureSkipVerify {
+				sslmode = "require"
+			} else {
+				sslmode = "verify-full"
+			}
+		}
+		cfg, err := pgx.ParseConfig(fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=%s",
+			c.Host, c.Port, c.User, c.Database, sslmode))
 		if err != nil {
 			return nil, err
 		}
 		cfg.Password = c.Password
 		cfg.ConnectTimeout = c.durOpt("connect_timeout")
+		if tlsCfg != nil {
+			cfg.TLSConfig = tlsCfg
+		}
 		// 简单协议转发任意 SQL，避免扩展协议对非常规语句（如 WITH connector 选项）不兼容。
 		cfg.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
 		d.SQL = stdlib.OpenDB(*cfg)
@@ -414,6 +430,7 @@ func openDatabase(c DBConfig) (*Database, error) {
 			MinIdleConns:    c.intOpt("min_idle_conns"),
 			MaxRetries:      retries,
 			ConnMaxIdleTime: c.durOpt("conn_max_idle_time"),
+			TLSConfig:       tlsCfg,
 		})
 		return d, nil
 	case "credis":
@@ -432,6 +449,7 @@ func openDatabase(c DBConfig) (*Database, error) {
 			MinIdleConns:    c.intOpt("min_idle_conns"),
 			MaxRetries:      retries,
 			ConnMaxIdleTime: c.durOpt("conn_max_idle_time"),
+			TLSConfig:       tlsCfg,
 		}
 		// 集群返回的节点地址可能是内网 IP，外网连不上：拨号时把 host_from 换成 host_to。
 		// 种子地址、MOVED/ASK 重定向、CLUSTER SLOTS 返回的节点都经过这个 Dialer。
@@ -448,24 +466,28 @@ func openDatabase(c DBConfig) (*Database, error) {
 		d.Redis = redis.NewClusterClient(opt)
 		return d, nil
 	case "es":
-		scheme := c.Options["scheme"]
-		if scheme == "" {
-			scheme = "http"
+		scheme := "http"
+		if tlsCfg != nil {
+			scheme = "https"
 		}
 		idle := c.intOpt("max_idle_conns")
+		tr := &http.Transport{
+			DialContext:         (&net.Dialer{Timeout: c.durOpt("connect_timeout"), KeepAlive: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout: c.durOpt("connect_timeout"),
+			MaxIdleConns:        idle,
+			MaxIdleConnsPerHost: idle,
+			IdleConnTimeout:     c.durOpt("conn_max_idle_time"),
+		}
+		if tlsCfg != nil {
+			tr.TLSClientConfig = tlsCfg
+		}
 		d.ES = &ESClient{
 			BaseURL:  scheme + "://" + addr,
 			user:     c.User,
 			password: c.Password,
 			HTTP: &http.Client{
-				Timeout: c.durOpt("read_timeout"),
-				Transport: &http.Transport{
-					DialContext:         (&net.Dialer{Timeout: c.durOpt("connect_timeout"), KeepAlive: 30 * time.Second}).DialContext,
-					TLSHandshakeTimeout: c.durOpt("connect_timeout"),
-					MaxIdleConns:        idle,
-					MaxIdleConnsPerHost: idle,
-					IdleConnTimeout:     c.durOpt("conn_max_idle_time"),
-				},
+				Timeout:   c.durOpt("read_timeout"),
+				Transport: tr,
 			},
 		}
 		return d, nil
@@ -482,6 +504,9 @@ func openDatabase(c DBConfig) (*Database, error) {
 			SetMaxPoolSize(uint64(c.intOpt("pool_size"))).
 			SetMinPoolSize(uint64(c.intOpt("min_idle_conns"))).
 			SetMaxConnIdleTime(c.durOpt("conn_max_idle_time"))
+		if tlsCfg != nil {
+			opt.SetTLSConfig(tlsCfg)
+		}
 		// 副本集/分片通告的节点地址可能是内网主机名（如 Docker 里的 mongodb），外网解析不了：
 		// 拨号时把 host_from 换成 host_to（与 credis 相同）。
 		from, to := c.Options["host_from"], c.Options["host_to"]

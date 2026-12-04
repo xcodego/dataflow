@@ -828,12 +828,17 @@ func TestCreateDatabaseOptions(t *testing.T) {
 		{"redis max_open_conns", "type='sredis', host='h', max_open_conns=1"},
 		{"es missing host", "type='es', port=9200"},
 		{"es database", "type='es', host='h', database='d'"},
-		{"es bad scheme", "type='es', host='h', scheme='ftp'"},
-		{"es empty scheme", "type='es', host='h', scheme=''"},
+		{"es scheme removed", "type='es', host='h', scheme='https'"},
 		{"es password without user", "type='es', host='h', password='p'"},
 		{"es max_idle_conns zero", "type='es', host='h', max_idle_conns=0"},
 		{"es max_open_conns", "type='es', host='h', max_open_conns=1"},
-		{"scheme on mysql", "type='mysql', host='h', user='u', database='d', scheme='http'"},
+		{"scheme unknown", "type='mysql', host='h', user='u', database='d', scheme='http'"},
+		{"tls bad value", "type='mysql', host='h', user='u', database='d', tls='maybe'"},
+		{"tls_ca without tls", "type='mysql', host='h', user='u', database='d', tls_ca='/ca.pem'"},
+		{"tls_insecure without tls", "type='mysql', host='h', user='u', database='d', tls_insecure='true'"},
+		{"tls_cert alone", "type='mysql', host='h', user='u', database='d', tls='on', tls_cert='/c.pem'"},
+		{"tls_key alone", "type='sredis', host='h', tls='on', tls_key='/k.pem'"},
+		{"tls_ca empty", "type='rw', host='h', user='u', database='d', tls='on', tls_ca=''"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -845,6 +850,33 @@ func TestCreateDatabaseOptions(t *testing.T) {
 				t.Error("failed create left a record")
 			}
 		})
+	}
+}
+
+func TestCreateDatabaseTLSOptions(t *testing.T) {
+	c, buf := newTestConn(t)
+	port := itoa(startFakeMySQL(t))
+	// 明文 fake MySQL 上 tls=on 会连接失败，但选项应被接受并在错误前完成校验；
+	// 用可达的明文连接 + tls=off 验证 create_sql 可显式记录 off。
+	if got := run(t, c, buf, "CREATE DATABASE plain_tls WITH (type='mysql', host='127.0.0.1', port="+port+", user='u', password='p', database='shop', tls='off')"); got.kind != 0 {
+		t.Fatalf("create tls=off: %+v", got)
+	}
+	wantOff := "CREATE DATABASE `plain_tls` WITH (type = 'mysql', host = '127.0.0.1', port = " + port + ", user = 'u', password = '', database = 'shop', tls = 'off')"
+	if got := run(t, c, buf, "SHOW CREATE DATABASE plain_tls"); got.kind != 'r' || len(got.rows) != 1 || got.rows[0][1] != wantOff {
+		t.Fatalf("show create: %+v want %q", got, wantOff)
+	}
+
+	// tls=on 对明文服务应连接失败（1105），且不落库
+	if got := run(t, c, buf, "CREATE DATABASE secure WITH (type='mysql', host='127.0.0.1', port="+port+", user='u', password='p', database='shop', tls='on', tls_insecure='true')"); got.kind != 0xff || got.code != 1105 {
+		t.Fatalf("tls=on against plain server: %+v", got)
+	}
+	if countRecords(t, "secure") != 0 {
+		t.Fatal("failed tls create left a record")
+	}
+
+	// es tls=on：选项校验通过后因不可达返回连接错误 1105（不是未知选项/语法错误）
+	if got := run(t, c, buf, "CREATE DATABASE es_tls WITH (type='es', host='127.0.0.1', port=1, tls='on', tls_insecure='true')"); got.kind != 0xff || got.code != 1105 {
+		t.Fatalf("es tls=on: %+v", got)
 	}
 }
 
@@ -865,7 +897,7 @@ func TestCreateESDatabase(t *testing.T) {
 	}
 	base := "type='ES', host='127.0.0.1', port=" + itoa(port)
 
-	if got := create("e", base+", user='elastic', password='pw', scheme='HTTP', read_timeout=10"); got.kind != 0 {
+	if got := create("e", base+", user='elastic', password='pw', read_timeout=10"); got.kind != 0 {
 		t.Fatalf("create es: %+v", got)
 	}
 	db := app.GetDatabase("e")
@@ -882,7 +914,7 @@ func TestCreateESDatabase(t *testing.T) {
 	if err := app.Meta.QueryRow(`SELECT create_sql, password FROM databases WHERE name = 'e'`).Scan(&createSQL, &pwd); err != nil {
 		t.Fatal(err)
 	}
-	want := "CREATE DATABASE `e` WITH (type = 'es', host = '127.0.0.1', port = " + itoa(port) + ", user = 'elastic', password = '', read_timeout = '10', scheme = 'http')"
+	want := "CREATE DATABASE `e` WITH (type = 'es', host = '127.0.0.1', port = " + itoa(port) + ", user = 'elastic', password = '', read_timeout = '10')"
 	if createSQL != want || pwd == "" || pwd == "pw" {
 		t.Errorf("create_sql=%q password=%q, want create_sql=%q", createSQL, pwd, want)
 	}
@@ -917,7 +949,7 @@ func TestCreateESDatabase(t *testing.T) {
 		}
 	}
 
-	// 重启后从 meta.db 恢复，凭据与 scheme 仍然生效
+	// 重启后从 meta.db 恢复，凭据仍然生效
 	Stop()
 	app.Stop()
 	if err := app.Init(context.Background()); err != nil {
