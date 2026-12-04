@@ -31,7 +31,12 @@ var dbTypes = map[string]struct {
 	optional []string
 }{
 	"mysql":         {3306, []string{"host", "user", "database"}, withTLS("port", "password")},
-	"risingwave":    {4566, []string{"host", "user", "database"}, withTLS("port", "password")}, // RisingWave，PostgreSQL 协议
+	"doris":         {9030, []string{"host", "user", "database"}, withTLS("port", "password")},            // Apache Doris（MySQL 协议）
+	"clickhouse":    {9000, []string{"host", "user", "database"}, withTLS("port", "password")},            // ClickHouse 原生协议
+	"risingwave":    {4566, []string{"host", "user", "database"}, withTLS("port", "password")},            // RisingWave，PostgreSQL 协议
+	"kafka":         {9092, []string{"host"}, withTLS("port", "user", "password")},                        // Kafka；host 可逗号分隔多个 broker（可带 :port）
+	"rabbitmq":      {5672, []string{"host", "user"}, withTLS("port", "password", "database")},            // RabbitMQ；database 为 vhost（默认 /）
+	"s3":            {443, []string{"user", "password", "region"}, withTLS("host", "port", "path_style")}, // AWS S3 / 兼容存储；host 空则用 AWS 默认端点
 	"redis":         {6379, []string{"host"}, withTLS("port", "user", "password", "database")},
 	"redis_cluster": {6379, []string{"host"}, withTLS("port", "user", "password", "host_from", "host_to")},
 	"elasticsearch": {9200, []string{"host"}, withTLS("port", "user", "password")},
@@ -71,10 +76,11 @@ func (c *conn) createDatabase(ctx context.Context, p *parser) error {
 		key := strings.ToLower(k.text)
 		switch key {
 		case "type", "host", "port", "user", "password", "database", "host_from", "host_to",
-			"replica_set", "auth_source", "read_preference",
+			"replica_set", "auth_source", "read_preference", "region", "path_style",
 			"tls", "tls_ca", "tls_cert", "tls_key", "tls_insecure", "tls_server_name",
 			"connect_timeout", "read_timeout", "write_timeout", "max_open_conns", "max_idle_conns",
-			"conn_max_lifetime", "conn_max_idle_time", "pool_size", "min_idle_conns", "max_retries":
+			"conn_max_lifetime", "conn_max_idle_time", "pool_size", "min_idle_conns", "max_retries",
+			"management_port":
 		default:
 			return newErr(1105, "HY000", "unknown option '%s'", k.text)
 		}
@@ -101,7 +107,7 @@ func (c *conn) createDatabase(ctx context.Context, p *parser) error {
 	}
 	spec, ok := dbTypes[cfg.Type]
 	if !ok {
-		return newErr(1105, "HY000", "unsupported database type '%s', supported: mysql, risingwave, redis, redis_cluster, elasticsearch, mongo, mongo_shared", opts["type"])
+		return newErr(1105, "HY000", "unsupported database type '%s', supported: mysql, doris, clickhouse, risingwave, kafka, rabbitmq, s3, redis, redis_cluster, elasticsearch, mongo, mongo_shared", opts["type"])
 	}
 	cfg.Port = spec.port
 	intOpts := app.DBIntOptions[cfg.Type]
@@ -128,9 +134,28 @@ func (c *conn) createDatabase(ctx context.Context, p *parser) error {
 			return newErr(1105, "HY000", "invalid redis database '%s', must be a non-negative integer", s)
 		}
 	}
-	if cfg.Type == "elasticsearch" {
+	if cfg.Type == "elasticsearch" || cfg.Type == "kafka" {
 		if opts["password"] != "" && opts["user"] == "" {
 			return newErr(1105, "HY000", "option 'password' requires option 'user'")
+		}
+	}
+	if cfg.Type == "s3" {
+		if opts["host"] == "" && opts["port"] != "" {
+			return newErr(1105, "HY000", "option 'port' requires option 'host'")
+		}
+		if cfg.Options == nil {
+			cfg.Options = map[string]string{}
+		}
+		cfg.Options["region"] = opts["region"]
+		if v, ok := opts["path_style"]; ok {
+			switch strings.ToLower(v) {
+			case "on", "true", "1":
+				cfg.Options["path_style"] = "on"
+			case "off", "false", "0":
+				cfg.Options["path_style"] = "off"
+			default:
+				return newErr(1105, "HY000", "invalid path_style '%s', must be on/off", v)
+			}
 		}
 	}
 	if cfg.Type == "mongo" || cfg.Type == "mongo_shared" {

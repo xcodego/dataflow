@@ -20,7 +20,7 @@ mysql -h 127.0.0.1 -P 3206 -u root -proot
 
 下面列出的是网关自己处理的语句（会话选库、库/账号管理、变量、以及未选库时的无 `FROM` 表达式 `SELECT` 等）。已选库时，无 `FROM` 的 `SELECT` 与其它非网关语句会转发给后端，见 [转发](#转发)。除特别说明外，语句末尾的 `;` 可有可无，关键字不区分大小写，名称可用反引号引用。
 
-**所有语句都支持注释**：`/* ... */`、`--`（`--` 后需要有空白或换行）、`#`、`//` 四种写法，可以出现在语句的任意位置（包括 `USE name <语句>` 的前面、中间与末尾），注释不影响结果。`USE name` 之后只有注释或 `;` 时，等同于 `USE name`。转发给 mysql / risingwave 的语句在发送前去掉注释（注释处替换为一个空格，字符串中的注释符号不受影响），因此远端收到的语句不含注释，`/*! ... */` 也不会被执行；mongo、es 的语句只使用解析后的结构，不转发原文。例外是 redis：redis 命令没有注释语法，`#` 等字符可能是 key 的一部分，因此 redis 命令的参数原样解析，不去除注释。
+**所有语句都支持注释**：`/* ... */`、`--`（`--` 后需要有空白或换行）、`#`、`//` 四种写法，可以出现在语句的任意位置（包括 `USE name <语句>` 的前面、中间与末尾），注释不影响结果。`USE name` 之后只有注释或 `;` 时，等同于 `USE name`。转发给 mysql / doris / clickhouse / risingwave 的语句在发送前去掉注释（注释处替换为一个空格，字符串中的注释符号不受影响），因此远端收到的语句不含注释，`/*! ... */` 也不会被执行；mongo、es 的语句只使用解析后的结构，不转发原文。例外是 redis / kafka / rabbitmq / s3：命令没有注释语法，`#` 等字符可能是参数的一部分，因此按空白与引号切分参数，不去除注释。
 
 ### 外部数据库连接
 
@@ -36,9 +36,39 @@ CREATE DATABASE [IF NOT EXISTS] db WITH (
     database = 'shop'
 );
 
+-- Apache Doris（MySQL 协议），默认端口 9030
+CREATE DATABASE doris WITH (
+    type = 'doris', host = '127.0.0.1', port = 9030, user = 'root', password = '', database = 'test'
+);
+
+-- ClickHouse（原生协议），默认端口 9000
+CREATE DATABASE ch WITH (
+    type = 'clickhouse', host = '127.0.0.1', port = 9000, user = 'root', password = '', database = 'default'
+);
+
 -- RisingWave（PostgreSQL 协议），默认端口 4566
 CREATE DATABASE rw WITH (
     type = 'risingwave', host = '127.0.0.1', port = 4566, user = 'root', password = '', database = 'dev'
+);
+
+-- Kafka（SASL PLAIN）；host 可写多个 broker，逗号分隔，每项可带 :port
+CREATE DATABASE kafka WITH (
+    type = 'kafka', host = '203.0.113.10:9092,203.0.113.10:9094', user = 'root', password = 'your-kafka-password'
+);
+
+-- RabbitMQ（AMQP）；database 为 vhost，默认 /；QUEUES / SHOW TABLES 走 Management API（management_port 默认 15672）
+CREATE DATABASE rmq WITH (
+    type = 'rabbitmq', host = '127.0.0.1', port = 5672, user = 'root', password = 'your-rabbitmq-password'
+);
+
+-- AWS S3（默认端点）；user/password 为 Access Key / Secret Key
+CREATE DATABASE s3 WITH (
+    type = 's3', user = 'AKIA...', password = 'your-secret-key', region = 'ap-northeast-1'
+);
+
+-- S3 兼容（MinIO 等）：填 host/port，默认 path-style
+CREATE DATABASE minio WITH (
+    type = 's3', host = '127.0.0.1', port = 9100, user = 'root', password = 'your-minio-password', region = 'us-east-1'
 );
 
 -- redis 集群，节点返回内网 IP 时用 host_from -> host_to 换成外网 IP
@@ -81,7 +111,12 @@ SHOW CREATE DATABASE db;
 | type | 说明 | 必填 | 可选（默认值） | 业务代码获取 |
 | --- | --- | --- | --- | --- |
 | `mysql` | MySQL | `host`、`user`、`database` | `port`（3306）、`password`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).SQL`（`*sql.DB`） |
+| `doris` | Apache Doris（MySQL 协议） | `host`、`user`、`database` | `port`（9030）、`password`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).SQL`（`*sql.DB`，与 mysql 相同驱动） |
+| `clickhouse` | ClickHouse（原生协议） | `host`、`user`、`database` | `port`（9000）、`password`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).SQL`（`*sql.DB`，经 `clickhouse-go`） |
 | `risingwave` | RisingWave（PostgreSQL 协议） | `host`、`user`、`database` | `port`（4566）、`password`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).SQL`（`*sql.DB`，经 `pgx`） |
+| `kafka` | Kafka | `host` | `port`（9092；`host` 项已带端口时忽略）、`user`、`password`（有 `password` 时必须同时指定 `user`；指定 `user` 时启用 SASL PLAIN），以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Kafka`（`*app.KafkaClient`） |
+| `rabbitmq` | RabbitMQ | `host`、`user` | `port`（5672）、`password`、`database`（vhost，默认 `/`），以及下表的数值选项与 TLS 选项（`tls='on'` 时 AMQP 用 `amqps`，Management 用 `https`） | `GetDatabase(name).Rabbit`（`*app.RabbitClient`） |
+| `s3` | AWS S3 / S3 兼容（MinIO 等） | `user`、`password`、`region` | `host`、`port`（有 `host` 时默认 443；无 `host` 时用 AWS 默认端点）、`path_style`（`on`/`off`；有 `host` 时默认 `on`，否则默认 `off`），以及下表的数值选项与 TLS 选项（`tls='on'` 时用 https） | `GetDatabase(name).S3`（`*app.S3Client`） |
 | `redis` | Redis 单机 | `host` | `port`（6379）、`user`、`password`、`database`（库序号，非负整数，默认 0），以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Redis`（`redis.UniversalClient`，`redis` 实际是 `*redis.Client`） |
 | `redis_cluster` | Redis Cluster | `host` | `port`（6379）、`user`、`password`、`host_from`、`host_to`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Redis`（`redis.UniversalClient`，`redis_cluster` 实际是 `*redis.ClusterClient`） |
 | `elasticsearch` | Elasticsearch | `host` | `port`（9200）、`user`、`password`（必须同时指定 `user`），以及下表的数值选项与 TLS 选项（`tls='on'` 时用 https，否则 http） | `GetDatabase(name).ES`（`*app.ESClient`，见下文） |
@@ -102,26 +137,32 @@ TLS 选项（所有 type 共用，创建时选择是否开启；路径为服务�
 
 数值选项（超时、连接池等）都是整数，时间单位为秒。未指定时使用括号中的默认值，取值超出范围返回 1105：
 
-| 选项 | mysql（默认值，范围） | risingwave（默认值，范围） | redis / redis_cluster（默认值，范围） | elasticsearch（默认值，范围） | mongo / mongo_shared（默认值，范围） | 说明 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `connect_timeout` | 5（1–300） | 5（1–300） | 5（1–300） | 5（1–300） | 5（1–300） | 建立连接的超时（es 含 TLS 握手），也用于创建时的 ping。mongo 中同时是选择节点的超时 |
-| `read_timeout` | 30（1–3600） | — | 3（1–300） | 30（1–3600） | — | 读超时，防止请求长时间挂起。需要执行更慢的查询时调大。elasticsearch 为单个请求的总超时。risingwave 的单次查询超时由转发 context（30 秒）控制 |
-| `write_timeout` | 30（1–3600） | — | 3（1–300） | — | — | 写超时 |
-| `max_open_conns` | 100（1–1000） | 100（1–1000） | — | — | — | 连接池最大连接数 |
-| `max_idle_conns` | 50（0–1000） | 50（0–1000） | — | 50（1–1000） | — | 连接池最大空闲连接数 |
-| `conn_max_lifetime` | 1800（0–86400） | 1800（0–86400） | — | — | — | 连接最长存活时间，0 表示不限 |
-| `conn_max_idle_time` | 300（0–86400） | 300（0–86400） | 300（1–86400） | 300（0–86400） | 300（0–86400） | 连接最长空闲时间，0 表示不限（redis 不接受 0）。应小于中间负载均衡器的空闲断开时间 |
-| `pool_size` | — | — | 100（1–1000） | — | 100（1–1000） | 连接池大小。redis_cluster 下每个主节点各有这么多连接，mongo 下每个节点各有这么多连接 |
-| `min_idle_conns` | — | — | 10（0–1000） | — | 0（0–1000） | 连接池保持的最少空闲连接数 |
-| `max_retries` | — | — | 3（0–10） | — | — | 网络错误时的重试次数，0 表示不重试 |
+| 选项 | mysql / doris | clickhouse | risingwave | kafka | rabbitmq | s3 | redis / redis_cluster | elasticsearch | mongo / mongo_shared | 说明 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `connect_timeout` | 5（1–300） | 5（1–300） | 5（1–300） | 5（1–300） | 5（1–300） | 5（1–300） | 5（1–300） | 5（1–300） | 5（1–300） | 建立连接的超时（es 含 TLS 握手），也用于创建时的 ping。mongo 中同时是选择节点的超时 |
+| `read_timeout` | 30（1–3600） | 30（1–3600） | — | — | — | 30（1–3600） | 3（1–300） | 30（1–3600） | — | 读超时。elasticsearch / s3 为单个请求总超时。risingwave / kafka / rabbitmq 的单次操作超时由转发 context（30 秒）控制 |
+| `write_timeout` | 30（1–3600） | — | — | — | — | — | 3（1–300） | — | — | 写超时 |
+| `max_open_conns` | 100（1–1000） | 100（1–1000） | 100（1–1000） | — | — | — | — | — | — | 连接池最大连接数 |
+| `max_idle_conns` | 50（0–1000） | 50（0–1000） | 50（0–1000） | — | — | 50（1–1000） | — | 50（1–1000） | — | 连接池最大空闲连接数 |
+| `conn_max_lifetime` | 1800（0–86400） | 1800（0–86400） | 1800（0–86400） | — | — | — | — | — | — | 连接最长存活时间，0 表示不限 |
+| `conn_max_idle_time` | 300（0–86400） | 300（0–86400） | 300（0–86400） | 300（0–86400） | 300（0–86400） | 300（0–86400） | 300（1–86400） | 300（0–86400） | 300（0–86400） | 连接最长空闲时间，0 表示不限（redis 不接受 0）。kafka 为 Transport 空闲断开时间；rabbitmq / s3 为 HTTP Transport 空闲断开时间 |
+| `pool_size` | — | — | — | — | — | — | 100（1–1000） | — | 100（1–1000） | 连接池大小。redis_cluster 下每个主节点各有这么多连接，mongo 下每个节点各有这么多连接 |
+| `min_idle_conns` | — | — | — | — | — | — | 10（0–1000） | — | 0（0–1000） | 连接池保持的最少空闲连接数 |
+| `max_retries` | — | — | — | — | — | — | 3（0–10） | — | — | 网络错误时的重试次数，0 表示不重试 |
+| `management_port` | — | — | — | — | 15672（1–65535） | — | — | — | — | RabbitMQ Management HTTP 端口，供 `QUEUES` / `SHOW TABLES` 使用 |
 
 - 数值选项未指定时不保存，也不出现在 `create_sql` 中，而是在连接时取当前版本的默认值。因此升级后，未指定这些选项的已有连接会在下次启动时使用新默认值（如 mysql 的 `max_open_conns` 从不限变为 100）。需要固定某个值时，建连时显式指定即可。
 - `elasticsearch` 创建时请求 `GET /` 验证连通与认证（需返回 200），所以认证失败、TLS 与服务端不符都会创建失败。`user` 非空时使用 Basic 认证；`tls='on'` 时用 https（可用 `tls_ca` / `tls_insecure` 等），否则 http；不使用环境变量中的代理。`USE es` 之后可以用 SQL 查询，见 [转发](#转发)。业务代码用 `GetDatabase(name).ES.Do(ctx, method, path, body)` 发请求（`path` 以 `/` 开头，调用方关闭响应体）。
+- `doris` 创建时 ping 验证连通与认证（MySQL 协议；默认不使用 TLS，`tls='on'` 时启用），选项、驱动与转发行为与 `mysql` 相同（默认端口 9030）。`database` 是 Doris 中的库名，转发的语句都在这个库里执行。
+- `clickhouse` 创建时 ping 验证连通与认证（ClickHouse 原生协议，经 `clickhouse-go`；默认不使用 TLS，`tls='on'` 时启用），认证失败或节点不可达都会创建失败。`database` 是 ClickHouse 中的库名（默认常见为 `default`），转发的语句都在这个库里执行，网关库名与 CH 库名可以不同。`USE name` 之后用 ClickHouse SQL，网关检查权限后**原样转发**（不做 SQL 翻译）；不支持显式事务（返回 1064），见 [转发](#转发)。
+- `kafka` 创建时拨号首个 broker 并拉取元数据验证连通与认证（`segmentio/kafka-go`；默认不使用 TLS，`tls='on'` 时启用）。`host` 可写多个 broker，逗号分隔，每项可以是 `host` 或 `host:port`（无端口时用 `port`，默认 9092）。指定 `user` 时启用 SASL PLAIN（`password` 可为空；有 `password` 时必须同时指定 `user`）。`USE name` 之后用原生命令（`TOPICS` / `PRODUCE` / `CONSUME`），见 [转发](#转发)。业务代码用 `GetDatabase(name).Kafka`（`*app.KafkaClient`）。
+- `rabbitmq` 创建时建立 AMQP 连接并打开 channel 验证连通与认证（`amqp091-go`；默认不使用 TLS，`tls='on'` 时用 `amqps` / Management `https`）。`database` 是 vhost（默认 `/`）。`QUEUES` / `SHOW TABLES` 经 Management HTTP API（`management_port` 默认 15672，需启用 management 插件）。`USE name` 之后用原生命令（`QUEUES` / `PUBLISH` / `CONSUME`），见 [转发](#转发)。业务代码用 `GetDatabase(name).Rabbit`（`*app.RabbitClient`）。
+- `s3` 创建时用静态凭证列出 bucket 验证连通与认证（`aws-sdk-go-v2`；默认不使用 TLS，`tls='on'` 时用 https）。`region` 必填。不填 `host` 时走 AWS 默认端点；填写 `host`（及可选 `port`）时连 S3 兼容服务（如 MinIO），默认 path-style（可用 `path_style` 覆盖）。`USE name` 之后用原生命令（`BUCKETS` / `LS` / `GET` / `PUT` / `RM`），见 [转发](#转发)。业务代码用 `GetDatabase(name).S3`（`*app.S3Client`）。
 - `risingwave` 创建时 ping 验证连通与认证（PostgreSQL 协议；默认不使用 TLS，`tls='on'` 时启用），认证失败或节点不可达都会创建失败。`database` 是 RisingWave 中的库名（默认常见为 `dev`），转发的语句都在这个库里执行，网关库名与 RW 库名可以不同。`USE name` 之后用 PostgreSQL 语法的 SQL，网关检查权限后**原样转发**（不做 SQL 翻译），见 [转发](#转发)。
 - `mongo`、`mongo_shared` 创建时 ping 验证连通与认证（`user` 非空时用 SCRAM 认证，认证库为 `auth_source`），所以认证失败、节点不可达都会创建失败。`host` 自带端口（如 `'10.0.0.1:27017'`），可以写多个节点，逗号分隔；没有写端口的节点默认 `27017`（IPv6 写作 `[::1]:27017`）。不支持单独的 `port` 选项。`mongo` 填副本集的成员（驱动会发现其余成员，`replica_set` 指定副本集名称，建议填写），`mongo_shared` 填 mongos 路由节点。`read_preference` 决定读取的节点，默认 `primary`。`database` 是 mongo 中的库名，转发的语句都在这个库里执行，网关库名与 mongo 的库名可以不同。默认不使用 TLS（`tls='on'` 时启用），连接池大小是每个节点各自的。副本集/分片通告的节点地址可能是 Docker 内网主机名（如 `mongodb`），外网解析不了，此时与 `redis_cluster` 一样用 `host_from` / `host_to` 在拨号时替换主机名（精确匹配，端口不变）。`USE name` 之后可以用 SQL 查询，也可以发 `db.adminCommand` / `db.runCommand` / `db.<collection>.find` 等 shell 原生命令，见 [转发](#转发)。业务代码用 `GetDatabase(name).Mongo.Database(GetDatabase(name).Schema)` 取得 `*mongo.Database`。
-- `host` 是主机名或 IP（mongo 为 `host:port`），`database` 是外部数据库中的库名；`type` 对所有类型必填，不区分大小写。
+- `host` 是主机名或 IP（mongo / kafka 可为 `host:port`，kafka 还可逗号分隔多个 broker），`database` 是外部数据库中的库名（kafka / s3 不使用；rabbitmq 为 vhost，默认 `/`）；`type` 对所有类型必填，不区分大小写。
 - `redis_cluster` 的 `host:port` 是种子节点，其余节点由集群返回。集群返回的节点地址可能是内网 IP，外网连不上，此时用 `host_from` / `host_to` 把节点地址里的主机部分（精确匹配，端口不变）换成外网地址。两者**必须成对出现**，都不填就不替换；只填一个返回 1105。创建时会 ping 所有主节点，所以替换后的地址不可达会直接报错。`mongo` / `mongo_shared` 的 `host_from` / `host_to` 语义相同。
-- 业务代码通过 `app.GetDatabase(name)` 取得 `*app.Database`（不存在返回 `nil`），用它的 `Type` 判断类型，再用对应字段：`mysql` / `risingwave` 用 `SQL`，`redis` / `redis_cluster` 用 `Redis`，`elasticsearch` 用 `ES`，`mongo` / `mongo_shared` 用 `Mongo`，其余字段为 `nil`。
+- 业务代码通过 `app.GetDatabase(name)` 取得 `*app.Database`（不存在返回 `nil`），用它的 `Type` 判断类型，再用对应字段：`mysql` / `doris` / `clickhouse` / `risingwave` 用 `SQL`，`kafka` 用 `Kafka`，`rabbitmq` 用 `Rabbit`，`s3` 用 `S3`，`redis` / `redis_cluster` 用 `Redis`，`elasticsearch` 用 `ES`，`mongo` / `mongo_shared` 用 `Mongo`，其余字段为 `nil`。
 
 - `db` 是连接的名称，不区分大小写，保存时统一转为小写，不能重复。
 - 创建时会真正连接并 ping（超时 5 秒），失败则返回错误，不保存记录。
@@ -181,15 +222,15 @@ SET NAMES charset [COLLATE collation];
 
 | 语句 | 说明 |
 | --- | --- |
-| `SELECT expr [AS alias], ...` | 未选库时由网关计算：不带 `FROM` 的查询，每列是一个表达式（见下文），可带 `LIMIT`。已选库（会话 `USE` 或 `USE name SELECT ...`）时转发给后端；带 `FROM` 的转发 `SELECT` 须带 `LIMIT`，无 `FROM` 不强制。需要 `READ` |
+| `SELECT expr [AS alias], ...` | 未选库时由网关计算：不带 `FROM` 的查询，每列是一个表达式（见下文），可带 `LIMIT`。已选库（会话 `USE` 或 `USE name SELECT ...`）时转发给后端；**例外**：`SELECT DATABASE()` / `SELECT SCHEMA()`（可带别名与 `LIMIT`）**一律由网关执行**，返回会话逻辑库名。带 `FROM` 的转发 `SELECT` 须带 `LIMIT`，无 `FROM` 不强制。需要 `READ` |
 | `SHOW DATABASES` | 列出所有外部连接的名称（`Database` 列），按名称排序，数据来自 `meta.db` 的 `databases` 表。需要 `READ` |
 | `USE name` | 修改会话的当前库名，`DATABASE()` 会返回它。不校验是否存在，转发时若库不存在返回 1049 |
-| `USE name <语句>` | 只对这一条语句生效：优先于会话 `USE`，语句转发给 `name` 指定的库，不改变会话的当前库，见 [转发](#转发)。`CREATE`/`DROP DATABASE`、任意 `SHOW …` 忽略 `name` 由网关执行；任意 `SET …`（含 `SET NAMES` 与 `SET k v`）都转发给 `name` |
+| `USE name <语句>` | 只对这一条语句生效：优先于会话 `USE`，语句转发给 `name` 指定的库，不改变会话的当前库，见 [转发](#转发)。`CREATE`/`DROP DATABASE`、`SELECT DATABASE()`/`SCHEMA()` 忽略 `name` 由网关执行；全部 `SHOW …` 仍由网关执行，但用 `name` 作为目标库（按后端类型处理 `SHOW TABLES`/`SHOW INDEX` 等）；任意 `SET …`（含 `SET NAMES` 与 `SET k v`）都转发给 `name` |
 | `UNUSE` | 清除会话的当前库名（撤销 `USE name` 对会话的作用），`DATABASE()` 变为 NULL；之后未再选库时仅网关语句可执行，其它返回 1105。不删除外部库连接。事务进行中拒绝（与跨库 `USE` 相同，1105） |
 
 #### 无 FROM 的 SELECT 表达式
 
-未选库时，`SELECT` 不带 `FROM` 的每一列是一个表达式，网关直接计算，例如 `SELECT 102960 * 4`、`SELECT ROUND(3.14159, 2) AS pi2`。列名为别名；没有别名时为表达式的原文（字符串字面量为其内容）。已选库时该类 `SELECT` 走转发，不再由网关计算。
+未选库时，`SELECT` 不带 `FROM` 的每一列是一个表达式，网关直接计算，例如 `SELECT 102960 * 4`、`SELECT ROUND(3.14159, 2) AS pi2`。列名为别名；没有别名时为表达式的原文（字符串字面量为其内容）。已选库时该类 `SELECT` 走转发，不再由网关计算；**例外** `SELECT DATABASE()` / `SELECT SCHEMA()` 始终网关求值。
 
 - **运算符**，优先级从低到高：`OR`、`XOR`、`AND`、`NOT`、比较 `= <> != < <= > >= <=>`（`<=>` 对 NULL 安全）与 `IS [NOT] NULL | TRUE | FALSE`、`[NOT] BETWEEN ... AND ...`、`[NOT] IN (...)`、`[NOT] LIKE`（`%`、`_`，`\` 转义，区分大小写）、`+ -`、`* / DIV % MOD`、一元 `- + !`、括号。位运算（`& | ^ ~ << >>`）暂不支持。
 - **数值类型**：整数为 BIGINT，溢出返回 1690；小数字面量与 `/` 的结果为 DECIMAL，精确计算，`/` 的小数位数为被除数的小数位数加 4（如 `10 / 4` 得 `2.5000`）；科学计数法（`1e3`）与数学函数的结果为 DOUBLE。`/`、`DIV`、`%`、`MOD` 的除数为 0 时返回 NULL。字符串参与运算时取前导数字，没有则为 0（`'12abc' * 2` 得 `24`）。
@@ -212,9 +253,9 @@ SET NAMES charset [COLLATE collation];
 
 语句是否转发由 **USE** 决定。处理流程如下：
 
-1. `CREATE DATABASE` / `DROP DATABASE`、全部 `SHOW …`**任何情况下**由网关处理；即使带 `USE name` 前缀也忽略 `name`。元数据类 `SHOW` 本地执行；需查后端的 `SHOW` 按**会话当前库**转调。
+1. `CREATE DATABASE` / `DROP DATABASE`、全部 `SHOW …`、`SELECT DATABASE()` / `SELECT SCHEMA()`**任何情况下**由网关处理。`CREATE`/`DROP DATABASE`、`SELECT DATABASE()`/`SCHEMA()` 忽略 `USE name` 前缀；`SHOW` 用 `USE name`（若有）或会话当前库作为目标库。元数据类 `SHOW` 本地执行；需查后端的 `SHOW`（如 `TABLES`/`INDEX`/`COLUMNS`）按该库**后端类型**由网关转调。`DATABASE()` 返回会话逻辑库名（未选库为 NULL）。
 2. 以 `USE name ` 开头且后面还有其它语句：优先于会话 `USE`，一律转发给 `name`（库不存在返回 1049），转到第 5 步。任意 `USE name SET …`（变量形态或 redis `SET k v`）都走转发。
-3. 否则若会话已 `USE name`：非网关元数据语句（含无 `FROM` 的 `SELECT`、redis `SET k v`）**通通**转发给会话当前库；变量形态 `SET`（`SET NAMES` / `SET name = …` 等）仍由网关按形态留下。
+3. 否则若会话已 `USE name`：非网关元数据语句（含无 `FROM` 的其它 `SELECT`、redis `SET k v`）**通通**转发给会话当前库；变量形态 `SET`（`SET NAMES` / `SET name = …` 等）仍由网关按形态留下。
 4. 否则（无语句 USE、也无会话 USE）：变量形态 `SET` 与其它网关语句由网关执行；`SET k v` 等鉴权后返回 1105（不再返回 1046）。
 5. 已知库的类型：先判断是否是该类型的原生语句（redis 命令、mongo 的 `db.<...>` shell 语句、mysql 的 SQL），是则检查权限后原样转发；后端不支持或本地预检失败则直接报错，不发给后端。
 6. 否则语句只能是 SQL：解析 SQL，检查权限，翻译成该类型的原生语句后转发（es 的 `_search` 等请求、mongo 的查询）；无法翻译或不支持则报错。
@@ -227,25 +268,25 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
 ```
 
 - `name` 为裸标识符或反引号标识符，不区分大小写；库不存在返回 1049。
-- 转发前的语法预检、权限与拦截规则与普通转发完全相同（见下文各类型的说明）：mysql 的首个关键字、单条语句、括号配对、`LIMIT` / `WHERE` 规则，redis 的命令名、参数个数与禁用命令，权限按语句类型区分 `READ` / `WRITE` / `ADMIN`。
+- 转发前的语法预检、权限与拦截规则与普通转发完全相同（见下文各类型的说明）：mysql / doris / clickhouse / risingwave 的首个关键字、单条语句、括号配对、`LIMIT` / `WHERE` 规则，redis / kafka / rabbitmq / s3 的命令名与参数个数（及 redis 禁用命令），权限按语句类型区分 `READ` / `WRITE` / `ADMIN`。
 
-没有 `USE name` 前缀、但会话已选库的 SQL 语句，表名可以带库名限定（如 `` SELECT * FROM `db`.`t` ``），但库名限定不能选库：它只能是会话的当前库本身（不区分大小写），否则按跨库语句返回 1105；未选库时该类语句由网关拒绝（1105）。库名只在表名位置识别（`FROM`、`JOIN`、`UPDATE`、`INTO`、`TABLE`，以及 `FROM` 子句中逗号之后），列引用如 `t.id` 不算。mysql / risingwave 类型转发前，库名限定会改写为该库的真实库名（`database` 选项）：mysql 用反引号（如 `` `shop_real`.`t` ``），risingwave 用双引号（如 `"dev".t`），因此网关库名与外部库名可以不同；`database` 为空时不改写。
+没有 `USE name` 前缀、但会话已选库的 SQL 语句，表名可以带库名限定（如 `` SELECT * FROM `db`.`t` ``），但库名限定不能选库：它只能是会话的当前库本身（不区分大小写），否则按跨库语句返回 1105；未选库时该类语句由网关拒绝（1105）。库名只在表名位置识别（`FROM`、`JOIN`、`UPDATE`、`INTO`、`TABLE`，以及 `FROM` 子句中逗号之后），列引用如 `t.id` 不算。mysql / doris / clickhouse / risingwave 类型转发前，库名限定会改写为该库的真实库名（`database` 选项）：mysql / doris / clickhouse 用反引号（如 `` `shop_real`.`t` ``），risingwave 用双引号（如 `"dev".t`），因此网关库名与外部库名可以不同；`database` 为空时不改写。
 
-- **mysql / risingwave**：语句发给外部库执行，结果集或影响行数原样返回。mysql 的错误码与 SQLSTATE 原样返回；risingwave（PostgreSQL）保留远端 SQLSTATE，错误号统一为 1105。转发前做本地预检：必须是单条语句，首个关键字为下表之一，括号配对。其余语法由远端服务端判断。risingwave 使用 PostgreSQL 语法，**不做 SQL 翻译**（`CREATE MATERIALIZED VIEW`、`CREATE SOURCE` 等以 `CREATE` 开头的语句同样转发）。**mysql** 支持显式事务：`BEGIN` / `BEGIN WORK` / `START TRANSACTION`（含 `READ ONLY` 等选项）/ `COMMIT` / `ROLLBACK`；事务期间会话钉住一条后端连接，OK/EOF 带 `SERVER_STATUS_IN_TRANS`。不支持 `SAVEPOINT`、`XA`，以及 `SET autocommit=0` 的隐式事务（`SET` 仍只改网关变量）。**risingwave** 不转发事务语句，返回 1064。其它非网关形式的 `SET` 对两者均返回 1064；变量类 `SET`（`SET NAMES` / `SET var = ...` 等）始终由网关处理，即使已选库。事务进行中 `USE` / `UNUSE` / `COM_INIT_DB` / `USE name <语句>`：目标库与当前钉住的库一致则放行（一次性转发仍走钉住连接），不一致则拒绝；客户端断开或 `COM_RESET_CONNECTION` 时自动 `ROLLBACK` 并归还连接。DDL（`CREATE`/`ALTER`/`DROP`/`TRUNCATE`）在 MySQL 上会隐式提交并释放钉住的连接。
+- **mysql / doris / clickhouse / risingwave**：语句发给外部库执行，结果集或影响行数原样返回。mysql / doris 的错误码与 SQLSTATE 原样返回；risingwave（PostgreSQL）保留远端 SQLSTATE，错误号统一为 1105；clickhouse 保留异常文案，错误号统一为 1105。转发前做本地预检：必须是单条语句，首个关键字为下表之一，括号配对。其余语法由远端服务端判断。risingwave 使用 PostgreSQL 语法，clickhouse 使用 ClickHouse SQL，**均不做 SQL 翻译**（`CREATE MATERIALIZED VIEW`、`CREATE SOURCE` 等以 `CREATE` 开头的语句同样转发）。**mysql / doris** 支持显式事务：`BEGIN` / `BEGIN WORK` / `START TRANSACTION`（含 `READ ONLY` 等选项）/ `COMMIT` / `ROLLBACK`；事务期间会话钉住一条后端连接，OK/EOF 带 `SERVER_STATUS_IN_TRANS`。不支持 `SAVEPOINT`、`XA`，以及 `SET autocommit=0` 的隐式事务（`SET` 仍只改网关变量）。**risingwave / clickhouse** 不转发事务语句，返回 1064。其它非网关形式的 `SET` 对上述 SQL 类型均返回 1064；变量类 `SET`（`SET NAMES` / `SET var = ...` 等）始终由网关处理，即使已选库。事务进行中 `USE` / `UNUSE` / `COM_INIT_DB` / `USE name <语句>`：目标库与当前钉住的库一致则放行（一次性转发仍走钉住连接），不一致则拒绝；客户端断开或 `COM_RESET_CONNECTION` 时自动 `ROLLBACK` 并归还连接。DDL（`CREATE`/`ALTER`/`DROP`/`TRUNCATE`）在 MySQL / Doris 上会隐式提交并释放钉住的连接。
 
   | 首个关键字 | 所需权限 |
   | --- | --- |
   | `SELECT`、`SHOW`、`DESC`、`DESCRIBE`、`EXPLAIN` | `READ` |
   | `INSERT`、`UPDATE`、`DELETE`、`REPLACE`、`WITH` | `WRITE` |
-  | `BEGIN`、`COMMIT`、`ROLLBACK`、`START`（`START TRANSACTION`） | `WRITE`（仅 mysql） |
+  | `BEGIN`、`COMMIT`、`ROLLBACK`、`START`（`START TRANSACTION`） | `WRITE`（仅 mysql / doris） |
   | `CREATE`、`ALTER`、`DROP`、`TRUNCATE` | `ADMIN` |
 
   通过预检后还会拦截危险语句，违反时返回 1105，语句不会发给远端。只检查最外层的子句，子查询里的 `LIMIT`、`WHERE` 不算；`WITH` 语句按其主语句（`SELECT` / `UPDATE` / `DELETE`）检查：
   - 带 `FROM` 的 `SELECT` 必须带 `LIMIT`，`LIMIT` 不能超过 `max_query_limit`，`OFFSET` 不能超过 `max_query_offset`。`LIMIT` 的数字必须是字面量，三种写法 `LIMIT n`、`LIMIT offset, n`、`LIMIT n OFFSET offset` 都会检查。因此 `SELECT COUNT(*) FROM t` 这类聚合查询也要写 `LIMIT`。无 `FROM` 的 `SELECT`（如 `SELECT 1`）不强制 `LIMIT`，若写了仍校验数值上限；
   - `UPDATE`、`DELETE` 必须带 `WHERE`（不判断条件是否恒真）；
-  - 语句含 `/*! ... */`、`/*M! ... */` 时拒绝（MySQL 会执行其中的内容；risingwave 同样拒绝以免绕过检查）。
+  - 语句含 `/*! ... */`、`/*M! ... */` 时拒绝（MySQL 会执行其中的内容；clickhouse / risingwave 同样拒绝以免绕过检查）。
 
-  `SHOW TABLES` / `SHOW TABLE STATUS` 由网关处理：mysql 原样转发给远端；risingwave 查 `information_schema.tables`（排除系统 schema），列名与 mysql 的 `SHOW TABLES` 一致，`LIKE` 在网关侧按 MySQL 规则匹配。
+  `SHOW TABLES` / `SHOW TABLE STATUS` 由网关处理：mysql / doris / clickhouse 原样转发给远端；risingwave 查 `information_schema.tables`（排除系统 schema），列名与 mysql 的 `SHOW TABLES` 一致，`LIKE` 在网关侧按 MySQL 规则匹配。
 
 - **redis / redis_cluster**：按空白切分命令，支持 `"..."` 与 `'...'` 引号。转发前检查：
   - 首个词是上表中的 SQL 关键字时返回 1064（SQL 不能发给 redis）；例外：`SELECT` 是 redis 选库命令（`SELECT index`），按 redis 命令处理，不因与 SQL 同名而拒绝；
@@ -278,7 +319,31 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
   - `SET` 有两种形式：`SET NAMES ...`、`SET PASSWORD ...`、`SET [GLOBAL | SESSION | LOCAL] name = ...`、`SET @@var = ...` 由网关处理（即使已选库）；其余（如 `SET key value`）转发。已选库时 `SELECT index` 按 redis 选库命令转发；初始库序号也可在 `CREATE DATABASE` 的 `database` 选项指定。
   - `HSCAN key cursor [MATCH pattern] [COUNT count]`、`ZSCAN key cursor [MATCH pattern] [COUNT count]`：列名为 `cursor`、`key`、`value`，每个字段（ZSCAN 为成员）占一行，`key` 为字段名或成员，`value` 为值（ZSCAN 为分数）。每行都带本次应答的下一游标 `cursor`，客户端取任意一行的 `cursor` 即可继续翻页，`cursor` 为 `0` 时遍历结束；本页没有元素时仍返回一行，`key`、`value` 为 `NULL`，保证游标不丢失；
   - `SCAN cursor [MATCH pattern] [COUNT count]`、`SSCAN key cursor [MATCH pattern] [COUNT count]`：列名为 `cursor`、`value`，每个元素占一行，`value` 为键名或集合成员。与 `HSCAN` 相同，每行都带下一游标 `cursor`，本页没有元素时仍返回一行，`value` 为 `NULL`；
-- **elasticsearch**：`SHOW CREATE TABLE`、`SHOW COLUMNS`、`SHOW INDEX` 按 mapping 返回表结构（index 视为表，嵌套对象展开为 `a.b` 列），`SELECT` 转成 `_search` 请求，`INSERT` 转成 `_bulk` 请求，`UPDATE` 转成 `_update_by_query` 请求，`DELETE` 转成 `_delete_by_query` 请求，`CREATE TABLE` / `ALTER TABLE` / `DROP TABLE` 管理 index 与 mapping（见下文），其余语句返回 1105。`SELECT` 的语法：
+- **kafka**：按空白切分命令，支持 `"..."` 与 `'...'` 引号（与 redis 相同，不去除注释）。转发前检查：
+  - 首个词是 SQL 关键字时返回 1064（SQL 不能发给 kafka）；
+  - 支持的命令：
+    - `TOPICS`：列出 topic（`READ`），结果单列 `topic`；
+    - `PRODUCE topic value` / `PRODUCE topic key value`：写入一条消息（`WRITE`），结果列为 `topic`、`partition`、`offset`；
+    - `CONSUME topic count` / `CONSUME topic partition count`：从指定分区（默认 0）的起始 offset 顺序读取至多 `count` 条（`READ`），`count` 必须是正整数且不超过 `max_query_limit`；结果列为 `topic`、`partition`、`offset`、`key`、`value`。不阻塞等待新消息；超时或无更多消息时返回已读到的行；
+  - `SHOW TABLES` / `SHOW TABLE STATUS` 把 topic 当作表（`LIKE` 在网关侧过滤）。
+- **rabbitmq**：按空白切分命令，支持 `"..."` 与 `'...'` 引号（与 redis / kafka 相同，不去除注释）。转发前检查：
+  - 首个词是 SQL 关键字时返回 1064（SQL 不能发给 rabbitmq）；
+  - 支持的命令：
+    - `QUEUES`：经 Management API 列出当前 vhost 的队列（`READ`），结果单列 `queue`；
+    - `PUBLISH queue value`：经默认交换机（exchange 为空、routing key = queue）写入一条消息（`WRITE`）；
+    - `PUBLISH exchange routing_key value`：写入指定交换机（`WRITE`）；结果列为 `exchange`、`routing_key`；
+    - `CONSUME queue count`：用 `basic.get` 非阻塞取至多 `count` 条并自动 ack（`READ`），`count` 必须是正整数且不超过 `max_query_limit`；结果列为 `queue`、`exchange`、`routing_key`、`delivery_tag`、`body`。队列为空时返回已读到的行（可能为空）；
+  - `SHOW TABLES` / `SHOW TABLE STATUS` 把 queue 当作表（`LIKE` 在网关侧过滤；依赖 Management API）。
+- **s3**：按空白切分命令，支持 `"..."` 与 `'...'` 引号（与 redis / kafka 相同，不去除注释）。转发前检查：
+  - 首个词是 SQL 关键字时返回 1064（SQL 不能发给 s3；删除对象用 `RM` 而不是 `DELETE`）；
+  - 支持的命令：
+    - `BUCKETS`：列出 bucket（`READ`），结果单列 `bucket`；
+    - `LS bucket [prefix] [count]`：列出对象（`READ`），`count` 为正整数且不超过 `max_query_limit`（省略时用该上限）；结果列为 `key`、`size`、`last_modified`；
+    - `GET bucket key`：读取对象正文（`READ`），最大 1MiB；结果列为 `bucket`、`key`、`content_type`、`body`；
+    - `PUT bucket key value`：写入对象（`WRITE`），`value` 最大 1MiB；结果列为 `bucket`、`key`、`size`；
+    - `RM bucket key`：删除对象（`WRITE`）；结果列为 `bucket`、`key`；
+  - `SHOW TABLES` / `SHOW TABLE STATUS` 把 bucket 当作表（`LIKE` 在网关侧过滤）。
+- **elasticsearch**：`SHOW TABLES` / `SHOW FULL TABLES` 把 index 当作表（列名固定为 `Tables`，FULL 时另有 `Table_type`；`LIKE` 在网关侧过滤，不写入列名），`SHOW CREATE TABLE`、`SHOW COLUMNS`、`SHOW INDEX` 按 mapping 返回表结构（嵌套对象展开为 `a.b` 列），`SELECT` 转成 `_search` 请求，`INSERT` 转成 `_bulk` 请求，`UPDATE` 转成 `_update_by_query` 请求，`DELETE` 转成 `_delete_by_query` 请求，`CREATE TABLE` / `ALTER TABLE` / `DROP TABLE` 管理 index 与 mapping（见下文），其余语句返回 1105。`SELECT` 的语法：
 
   ```sql
   SELECT * | expr [AS alias] | agg [AS alias], ...
@@ -351,7 +416,7 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
   USE mg db.users.find()          -- 一次性转发，写法相同
   ```
 
-  - 参数为 JS 风格文档字面量（键可不加引号，支持嵌套对象/数组、字符串、数字、`true`/`false`/`null`、尾逗号）。结果转为 **MySQL 结果集**：文档顶层字段为列（`_id` 优先，其余按首次出现顺序），每个文档一行；标量按文本输出，**对象与数组字段直接返回 JSON 字符串**（不展开为 `a.b`）。无匹配时返回零行结果集，表头空白（协议不允许零列，用空格列名占位；有 projection 时列为投影字段）；集合不存在同样返回空结果集，不是 1146。`adminCommand` / `runCommand` 同样把应答文档展开为列。
+  - 参数为 JS 风格文档字面量（键可不加引号，支持嵌套对象/数组、字符串、数字、`true`/`false`/`null`、尾逗号）。结果转为 **MySQL 结果集**：文档顶层字段为列（`_id` 优先，其余按名字排序），每个文档一行；标量按文本输出，**对象与数组字段直接返回 JSON 字符串**（不展开为 `a.b`）。无匹配时返回零行结果集，表头空白（协议不允许零列，用空格列名占位；有 projection 时列为投影字段）；集合不存在同样返回空结果集，不是 1146。`adminCommand` / `runCommand` 同样把应答文档展开为列。
   - `show collections` 需要 `READ`，列出当前库中的集合名（不含 `system.` 开头的），按名称排序，结果列与 `SHOW TABLES` 相同。不支持额外参数；`SHOW TABLES` 仍由网关处理，也可用于列出同一批集合。
   - `find` / `findOne` 需要 `READ`。未写 `.limit(n)` 时最多返回 `max_query_limit` 条；`.limit` / `.skip` 分别不能超过 `max_query_limit` / `max_query_offset`。
   - `countDocuments([filter])` 需要 `READ`，统计匹配文档数，返回一列 `n`。参数可省略或为一个 filter 文档，不支持 options 与链式调用。集合不存在时返回 `0`，与 mongo 一致。

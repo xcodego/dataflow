@@ -72,8 +72,8 @@ func (c *conn) getVar(ctx context.Context, scope, name string) (string, error) {
 	return v, nil
 }
 
-// showStmt 处理 SHOW：元数据类本地执行；其余有目标库时由网关转调后端（forwardTo）。
-// defaultDB 为会话当前库；USE name SHOW 中的 name 会被忽略。
+// showStmt 处理 SHOW：元数据类本地执行；其余有目标库时由网关按后端类型转调（forwardTo / 专用实现）。
+// defaultDB 为目标逻辑库（会话 c.db，或 USE name SHOW 中的 name）。
 func (c *conn) showStmt(ctx context.Context, p *parser, text string, toks []token, defaultDB string) error {
 	if p.kw("GRANTS") {
 		return c.showGrants(ctx, p)
@@ -184,7 +184,7 @@ func (c *conn) showStmt(ctx context.Context, p *parser, text string, toks []toke
 	return c.showForward(ctx, text, toks, defaultDB)
 }
 
-// showForward 把需后端的 SHOW 转调到会话库（defaultDB）对应的外部库。
+// showForward 把需后端的 SHOW 转调到 defaultDB 对应的外部库（由网关按类型选择行为）。
 func (c *conn) showForward(ctx context.Context, text string, toks []token, defaultDB string) error {
 	name := defaultDB
 	if name == "" {
@@ -210,7 +210,7 @@ var esStatusCols = []string{"Name", "Engine", "Rows", "Avg_row_length", "Data_le
 
 // showTables 处理 SHOW [FULL] TABLES 和 SHOW TABLE STATUS，均可带 [FROM|IN name] [LIKE 'pattern']。
 // 默认返回空集合；name（缺省为当前库）是 mysql 类型的连接时，转发给该连接并原样返回结果；
-// 是 rw 类型时，查 information_schema 列出表（见 showRWTables）；
+// 是 risingwave 类型时，查 information_schema 列出表（见 showPGTables）；
 // 是 elasticsearch 类型的连接时，把 index 当作表返回（见 showESIndices）；是 mongo、mongo_shared 类型的连接时，把集合当作表返回（见 showMongoCollections）。
 func (c *conn) showTables(ctx context.Context, p *parser, full, status bool, defaultDB string) error {
 	if err := c.require(ctx, permRead); err != nil {
@@ -251,8 +251,17 @@ func (c *conn) showTables(ctx context.Context, p *parser, full, status bool, def
 	if db != nil && db.Mongo != nil {
 		return c.showMongoCollections(ctx, db, full, status, like, hasLike)
 	}
+	if db != nil && db.Kafka != nil {
+		return c.showKafkaTopics(ctx, db, full, status, like, hasLike)
+	}
+	if db != nil && db.Rabbit != nil {
+		return c.showRabbitQueues(ctx, db, full, status, like, hasLike)
+	}
+	if db != nil && db.S3 != nil {
+		return c.showS3Buckets(ctx, db, full, status, like, hasLike)
+	}
 	if db != nil && db.Type == "risingwave" {
-		return c.showRWTables(ctx, db, full, status, like, hasLike)
+		return c.showPGTables(ctx, db, full, status, like, hasLike)
 	}
 	if db == nil || db.SQL == nil {
 		cols := tableStatusCols
@@ -311,15 +320,16 @@ func (c *conn) showTables(ctx context.Context, p *parser, full, status bool, def
 	return c.writeResultCols(cols, rows)
 }
 
-// showRWTables 处理 rw 库的 SHOW [FULL] TABLES / SHOW TABLE STATUS：查 information_schema，
+// showPGTables 处理 risingwave 库的 SHOW [FULL] TABLES / SHOW TABLE STATUS：查 information_schema，
 // 排除系统 schema；LIKE 在网关侧按 MySQL 规则匹配。列名与 mysql 的 SHOW TABLES 一致。
-func (c *conn) showRWTables(ctx context.Context, db *app.Database, full, status bool, like string, hasLike bool) error {
+func (c *conn) showPGTables(ctx context.Context, db *app.Database, full, status bool, like string, hasLike bool) error {
 	qctx, cancel := context.WithTimeout(ctx, forwardTimeout)
 	defer cancel()
-	const q = `SELECT table_name, CASE WHEN table_type = 'VIEW' THEN 'VIEW' ELSE 'BASE TABLE' END
+	q := `SELECT table_name, CASE WHEN table_type = 'VIEW' THEN 'VIEW' ELSE 'BASE TABLE' END
 FROM information_schema.tables
 WHERE table_schema NOT IN ('information_schema', 'pg_catalog', 'rw_catalog', 'rw_internal')
 ORDER BY table_name`
+	engine := "RisingWave"
 	dbRows, err := db.SQL.QueryContext(qctx, q)
 	if err != nil {
 		return newErr(1105, "HY000", "show tables on database '%s': %s", db.Name, err.Error())
@@ -352,7 +362,7 @@ ORDER BY table_name`
 		for i, name := range names {
 			row := make([]sql.NullString, len(tableStatusCols))
 			row[0] = sql.NullString{String: name, Valid: true}
-			row[1] = sql.NullString{String: "RisingWave", Valid: true}
+			row[1] = sql.NullString{String: engine, Valid: true}
 			rows[i] = row
 		}
 		return c.writeResultSet(tableStatusCols, rows)
@@ -376,8 +386,9 @@ ORDER BY table_name`
 	return c.writeResultSet(cols, rows)
 }
 
-// showESIndices 处理 es 库的 SHOW [FULL] TABLES 和 SHOW TABLE STATUS：index 当作表，来自 _cat/indices，按名称排序。
-// LIKE 在网关侧按 MySQL 规则匹配。SHOW TABLE STATUS 只返回 es 能提供的列（esStatusCols，列名与 MySQL 一致）：
+// showESIndices 处理 elasticsearch 库的 SHOW [FULL] TABLES 和 SHOW TABLE STATUS：index 当作表，来自 _cat/indices，按名称排序。
+// LIKE 在网关侧按 MySQL 规则匹配。SHOW TABLES 列名固定为 Tables（FULL 时另加 Table_type），不像 mysql 的 Tables_in_<db>。
+// SHOW TABLE STATUS 只返回 elasticsearch 能提供的列（esStatusCols，列名与 MySQL 一致）：
 // Rows 为文档数，Data_length 为主分片大小，Create_time 为索引创建时间，Comment 为健康状态与打开状态；
 // closed 索引没有统计信息，对应单元格为 NULL。
 func (c *conn) showESIndices(ctx context.Context, db *app.Database, full, status bool, like string, hasLike bool) error {
@@ -429,11 +440,8 @@ func (c *conn) showESIndices(ctx context.Context, db *app.Database, full, status
 	})
 
 	if !status {
-		col := "Tables_in_" + db.Name
-		if hasLike {
-			col += " (" + like + ")"
-		}
-		cols := []string{col}
+		// elasticsearch 用固定列名 Tables（不像 mysql 的 Tables_in_<db>）。
+		cols := []string{"Tables"}
 		if full {
 			cols = append(cols, "Table_type")
 		}

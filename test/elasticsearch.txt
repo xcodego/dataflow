@@ -1,0 +1,127 @@
+# elasticsearch 与 Dataflow SQL 覆盖回归测试
+
+请直接执行一套完整的 elasticsearch 兼容性覆盖测试，比较「直连 Elasticsearch（REST）」与「经 Dataflow SQL 转发到 elasticsearch」的行为差异，并产出报告。
+
+**本任务只负责测试与报告，不要修改 Dataflow / elasticsearch 产品代码。** 发现的不一致记入报告即可；修复由后续单独任务处理。
+
+可新建脚手架：`test/elasticsearch_compat/`（建议 `cases.go` + `main.go`，风格对齐 `test/redis_compat/` / `test/mysql_compat/`）。允许扩展用例与对比逻辑；Dataflow 两轮必须使用完全相同的 SQL 集。
+
+本轮测逻辑库 **`elasticsearch`**（`type='elasticsearch'`，与文件名一致）。不要与其它逻辑库混在同一对比里。
+
+## 连接（均关闭 TLS）
+
+连接账号只从本机未跟踪文件 `.cursor/local-test-databases.md` 读取（统一密码、elasticsearch 后端的 CREATE DATABASE 参数（本轮 Dataflow 逻辑库名用全称 `elasticsearch`））；**不要**把真实 password / host 实值写进会进 git 的源码常量、用例或报告样例。用 flag / 环境变量 / 本地未跟踪配置传入。
+
+| 端 | 说明 |
+|---|---|
+| Elasticsearch 直连 | 后端服务 elasticsearch（见 local-test-databases：通常 `127.0.0.1:9200`，user=`elastic`，password 同统一账号） |
+| Dataflow | `127.0.0.1:3206`，MySQL 协议登录（账号见 Dataflow 本地配置 / README 默认），逻辑库名 `elasticsearch` |
+
+- Dataflow 非 TLS 认证需支持公钥检索（Go 驱动用 `mysql.Config` 构造 DSN；mysql CLI 加 `--get-server-public-key`）。
+- 直连用 HTTP REST（`net/http` + Basic Auth）；经 Dataflow 时以 MySQL 文本查询发出 SQL（如 `SELECT … FROM … LIMIT n`、`USE elasticsearch SELECT …`）。
+- **elasticsearch 无原生 MySQL SQL**：直连阶段执行与用例 SQL **语义等价** 的 REST 操作，结果规范化到可对比形态；Dataflow 阶段发 SQL。
+- 连接配置缺失或连不上时先询问，不要自行假设。
+- 密码等连接信息只用于本地执行，不要写入会进 git 的源码常量。
+
+## 三阶段流程
+
+### 第一阶段：直连 Elasticsearch（REST）
+
+1. 生成 / 更新覆盖面完整的 SQL 测试集（见下文「覆盖范围」与「回归重点」）；直连侧为每条用例提供等价 REST（或 `SkipDirect`）。
+2. 初始化干净环境后（删除本轮 `compat_elasticsearch_*` 索引），按顺序执行。
+3. 记录：成功/失败、错误码（映射到 MySQL 错误号便于对比）、结果数据（规范化后）、耗时。
+4. 写入后主动 `_refresh`，避免 refresh 间隔导致 SELECT 看不到文档。
+5. 保存完整 JSON 记录。
+
+### 第二阶段：经 Dataflow
+
+1. 使用**完全相同**的 SQL 测试集（禁止为 Dataflow 单独改写语义；允许仅在「发出形式」上加 `USE name` 前缀）。
+2. 再次初始化到与第一阶段相同的初始状态后执行；DML 后同样 `_refresh`（直连 Elasticsearch，保证可见性与第一阶段对齐）。
+3. 记录维度与第一阶段相同。
+4. 保存完整 JSON 记录。
+
+### 第三阶段：对比与报告
+
+按用例 ID 逐条对比，生成 Markdown 报告。
+
+对比项：
+
+1. 成功 / 失败是否一致  
+2. 错误码是否一致（Elasticsearch HTTP 状态 / 错误类型需映射到 Dataflow 的 MySQL 错误号；映射规则写进报告「测试说明」）  
+3. 错误信息：语法类不要求文案一致；其它错误仍比较规范化后的文案  
+4. 结果数据是否一致（含 NULL / 布尔 1|0 / 日期 / 嵌套 `a.b` 列）  
+5. Dataflow 结果集列名是否符合 mapping / `SHOW COLUMNS` 约定  
+
+结果顺序：
+
+- 带确定性 `ORDER BY` 的查询按顺序比较。  
+- 无 `ORDER BY` 的查询按多重集合比较，不能仅因行序不同判不一致。  
+- `SHOW TABLES` / `SHOW COLUMNS` 行序按名称排序后比较（或多重集合）。
+
+报告至少包含：
+
+- 总用例数；两端成功/失败数；完全一致数；不一致数  
+- 耗时统计（总和 / 平均）  
+- 按差异类型与按 Category 的汇总  
+- 不一致明细（醒目标记）：原始 SQL、两端结果、具体差异  
+- 对「仅列类型/形态不同、载荷等价」与「两端都成功但载荷不同」分开统计  
+- 会话模式 vs 一次性模式一致性  
+
+输出目录建议：`test/elasticsearch_compat/out/`（`REPORT.md`、`phase1_elasticsearch.json`、`phase2_dataflow_session.json`、`phase3_dataflow_once.json`、`diff_*.json`）。
+
+## 覆盖范围
+
+必须覆盖（统一使用索引前缀 `compat_elasticsearch_`，不要测 database 级管理语句）：
+
+- **DDL**：`CREATE TABLE` / `ALTER TABLE … ADD COLUMN` / `DROP TABLE [IF EXISTS]`；`SHOW TABLES` / `SHOW COLUMNS` / `SHOW CREATE TABLE`  
+- **DML**：`INSERT`（含 `_id`、多行、嵌套 `user.id`）；`UPDATE … WHERE`；`DELETE FROM … WHERE`  
+- **SELECT**：`*` / 列清单 / 嵌套字段；`WHERE`（`=` / 比较 / `AND` / `OR` / `IN` / `BETWEEN` / `LIKE` on keyword / `IS NULL` / `MATCH` on text）；`ORDER BY`；`LIMIT` / `OFFSET`  
+- **聚合**（无 `GROUP BY`）：`COUNT(*)` / `COUNT(f)` / `SUM` / `AVG` / `MIN` / `MAX`  
+- **表达式列**：简单算术 / `UPPER` / `CONCAT`（网关计算）  
+- **边界 / 异常**：未知表/列、重复 `_id`（1062）、语法错误、空结果  
+- **守卫相关边界**（必须保留；见文末：超限记现象，主对比以允许范围内为准）：  
+  - 无 `LIMIT` 的 `SELECT`  
+  - 超大 `LIMIT` / `OFFSET`  
+  - 无 `WHERE` 的 `UPDATE` / `DELETE`  
+  - 不支持的语句（如 `JOIN` / `GROUP BY` / `SELECT` 无 FROM 发给 elasticsearch 库等，按文档）
+
+**不要测**：`CREATE DATABASE` / `DROP DATABASE` 及任何 Dataflow 逻辑库管理语句；不要对共享集群做 `_all` / 删无关索引 / 改集群设置。
+
+## 回归重点（首次可作基线；之后每次必须重新验证）
+
+在报告「主要发现」中点名以下类别是否仍存在或已消失：
+
+1. **DDL / mapping**：`CREATE`/`ALTER`/`SHOW COLUMNS`/`SHOW CREATE TABLE` 与直连 mapping 是否一致（嵌套展开为 `a.b`）。  
+2. **DML 可见性**：`INSERT` 后 refresh 可见；`UPDATE`/`DELETE`（`refresh=true`）立即可见。  
+3. **`_id` 语义**：可在 `INSERT` 指定；不能作为 `SELECT`/`WHERE` 列（1054）；重复 `_id` → 1062。  
+4. **MATCH / LIKE**：`text` 用 `MATCH`；`keyword` 上 `LIKE`；`text` 上 `LIKE` 应 1105。  
+5. **聚合与 LIMIT**：聚合可不带 `LIMIT`；非聚合必须 `LIMIT`（守卫）。  
+6. **转发守卫**：无 `WHERE` 的 `UPDATE`/`DELETE`、超限 `LIMIT`/`OFFSET` 是否仍 1105。  
+7. **载荷一致性**：忽略「REST JSON vs Dataflow 表格化」包装后，文档字段值是否一致。  
+8. **双路径一致性**：会话 `USE elasticsearch` 后执行，与 `USE elasticsearch <stmt>`（会话当前库 ≠ `elasticsearch`）是否一致。  
+
+基线报告可参考：`test/elasticsearch_compat/out/REPORT.md`（若仍存在）。不要把旧报告当作本轮结果；必须重新执行各轮。
+
+## 安全与隔离
+
+- 仅在上述专用本地环境执行。  
+- 所有测试索引使用固定前缀 `compat_elasticsearch_`；每轮开始前按前缀删除。  
+- 两轮不得互相污染；阶段结束后再次清理。  
+- Dataflow 两轮 SQL 集完全一致。  
+- 单连接顺序执行（经 Dataflow 用同一 MySQL 会话）。  
+
+## 执行要求
+
+- 必须实际连接并跑完各轮 + 对比，不能只生成 SQL 或只写程序不跑。  
+- 跑前确认后端 elasticsearch（`9200`）与 Dataflow `3206`、逻辑库 `elasticsearch` 可用。  
+- 最终在对话中给出：总用例、一致/不一致、主要差异结论，并给出 `REPORT.md` 路径。  
+
+-- dataflow 的 LIMIT / OFFSET / WHERE 限制是正常设计；主对比用例写在允许范围内，超限与无 WHERE 另作「守卫边界」用例记录现象，不把「直连成功 vs Dataflow 1105」算作产品缺陷
+-- 无 ORDER BY 的结果按多重集合比较，不能仅因行序不同判不一致
+-- 语法错误不要求错误 message 一致；错误码需有明确对照说明
+-- 所有测试用例，Dataflow 要两种方式来跑：一种是连接后 USE elasticsearch 再执行 stmt；另一种是每条都 USE elasticsearch <stmt>；USE elasticsearch <stmt> 执行时会话当前库不要是 elasticsearch（先 USE 到其它逻辑库，如 mysql 或 redis），并校验执行后 DATABASE() 仍不是 elasticsearch
+-- 守卫是正常的设计，不是差异
+-- INSERT 后对比 SELECT 前两侧都要 refresh，避免 refresh 间隔误判
+-- 忽略「仅列类型名不同、单元格载荷相同」的差异（如直连无 MySQL 类型元数据）
+-- `_id` 不能出现在 SELECT 列表或 WHERE（设计如此）；相关用例记观察，不算缺陷
+-- 守卫是正常的设计，不是差异

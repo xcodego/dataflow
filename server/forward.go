@@ -13,6 +13,7 @@ import (
 
 	"dataflow/app"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/redis/go-redis/v9"
@@ -27,11 +28,16 @@ const forwardTimeout = 30 * time.Second
 // alwaysGatewayForms（如 CREATE/DROP DATABASE）在 query 中已剥掉 USE 前缀交网关，不会进入这里。
 // ident 是 name 的原文（裸标识符或反引号标识符），text 是其后的语句原文（可以带注释）。
 // 事务进行中仅允许 name 与钉住库一致（走钉住连接）；切到其它库拒绝。
-func (c *conn) forwardOnce(ctx context.Context, ident, text string) error {
-	name := ident
-	if strings.HasPrefix(ident, "`") {
-		name = strings.ReplaceAll(ident[1:len(ident)-1], "``", "`")
+// useIdentName 把 USE 目标的原文（裸标识符或反引号标识符）还原为逻辑库名。
+func useIdentName(ident string) string {
+	if strings.HasPrefix(ident, "`") && strings.HasSuffix(ident, "`") && len(ident) >= 2 {
+		return strings.ReplaceAll(ident[1:len(ident)-1], "``", "`")
 	}
+	return ident
+}
+
+func (c *conn) forwardOnce(ctx context.Context, ident, text string) error {
+	name := useIdentName(ident)
 	if err := c.ensureTxDB(name); err != nil {
 		return err
 	}
@@ -43,8 +49,8 @@ func (c *conn) forwardOnce(ctx context.Context, ident, text string) error {
 	for len(toks) > 0 && toks[len(toks)-1].kind == 'y' && toks[len(toks)-1].text == ";" {
 		toks = toks[:len(toks)-1]
 	}
-	// redis 不使用 SQL 词法，词法错误交给 forwardTo 按类型处理；其余类型下空语句在这里拒绝
-	if lexErr == nil && len(toks) == 0 && db.Redis == nil {
+	// redis / kafka / rabbitmq / s3 不使用 SQL 词法，词法错误交给 forwardTo 按类型处理；其余类型下空语句在这里拒绝
+	if lexErr == nil && len(toks) == 0 && db.Redis == nil && db.Kafka == nil && db.Rabbit == nil && db.S3 == nil {
 		return newErr(1065, "42000", "Query was empty")
 	}
 	return c.forwardTo(ctx, db, text, toks, lexErr)
@@ -75,8 +81,9 @@ func (c *conn) forward(ctx context.Context, text string, toks []token, lexErr er
 			if err != nil {
 				return err
 			}
-			// mysql 用反引号；rw（PostgreSQL）用双引号
-			text = rewriteDBQualifiers(text, spans, qual, db.Schema, db.Type == "risingwave")
+			// mysql / doris / clickhouse 用反引号；risingwave 用双引号
+			pgProto := db.Type == "risingwave"
+			text = rewriteDBQualifiers(text, spans, qual, db.Schema, pgProto)
 		}
 	}
 	return c.forwardTo(ctx, db, text, toks, lexErr)
@@ -84,15 +91,25 @@ func (c *conn) forward(ctx context.Context, text string, toks []token, lexErr er
 
 // forwardTo 把语句转发给 db（语句处理流程第三、四步）：按库的类型先判断是否是该类型的原生语句，
 // 原生语句检查权限后原样转发；否则必须是 SQL 语句，解析 SQL、检查权限、翻译成该类型的原生语句后转发。
-//   - redis：语句全部是原生命令（SQL 关键字开头的语句被拒绝）；
+//   - redis / kafka / rabbitmq / s3：语句全部是原生命令（SQL 关键字开头的语句被拒绝）；
 //   - mongo / mongo_shared：db.<...> 形式的 shell 语句是原生语句，其余是 SQL，转为 mongo 查询；
 //   - es：没有原生语句，SQL 转为 _search 等请求；
-//   - mysql / risingwave：SQL 即原生语句，检查后原样转发（rw 为 PostgreSQL 语法，不做翻译）。
+//   - mysql / doris / clickhouse / risingwave：SQL 即原生语句，检查后原样转发
+//     （rw 为 PostgreSQL 语法；clickhouse 为 ClickHouse SQL，均不做翻译）。
 //
-// toks 非空且已去掉结尾的 ;，lexErr 是 SQL 词法分析的错误；redis 不使用 SQL 词法，所以只在其它类型时返回。
+// toks 非空且已去掉结尾的 ;，lexErr 是 SQL 词法分析的错误；redis / kafka / rabbitmq / s3 不使用 SQL 词法，所以只在其它类型时返回。
 func (c *conn) forwardTo(ctx context.Context, db *app.Database, text string, toks []token, lexErr error) error {
 	if db.Redis != nil {
 		return c.forwardRedis(ctx, db, text)
+	}
+	if db.Kafka != nil {
+		return c.forwardKafka(ctx, db, text)
+	}
+	if db.Rabbit != nil {
+		return c.forwardRabbit(ctx, db, text)
+	}
+	if db.S3 != nil {
+		return c.forwardS3(ctx, db, text)
 	}
 	if lexErr != nil {
 		return lexErr
@@ -202,7 +219,7 @@ func (c *conn) abortSQLConn() {
 	c.closeSQLConn()
 }
 
-// beginSQL 在 mysql 上开启显式事务：从连接池取出一条连接并钉在会话上。
+// beginSQL 在 mysql / doris 上开启显式事务：从连接池取出一条连接并钉在会话上。
 func (c *conn) beginSQL(ctx context.Context, db *app.Database, text string) error {
 	if err := c.ensureTxDB(db.Name); err != nil {
 		return err
@@ -229,7 +246,7 @@ func (c *conn) beginSQL(ctx context.Context, db *app.Database, text string) erro
 	return c.writeOK(0)
 }
 
-// endSQL 提交或回滚 mysql 事务并归还钉住的连接。
+// endSQL 提交或回滚 mysql / doris 事务并归还钉住的连接。
 func (c *conn) endSQL(ctx context.Context, db *app.Database, text string) error {
 	qctx, cancel := context.WithTimeout(ctx, forwardTimeout)
 	defer cancel()
@@ -250,17 +267,19 @@ func (c *conn) endSQL(ctx context.Context, db *app.Database, text string) error 
 	return c.writeOK(0)
 }
 
-// forwardSQL 检查后把语句转发给 mysql / risingwave 类型的外部库。
+// forwardSQL 检查后把语句转发给 mysql / doris / clickhouse / risingwave 类型的外部库。
 // 语法只做本地预检（单条语句、语句类型、括号配对），其余由远端服务端判断。
-// mysql 错误码与 SQLSTATE 原样返回；rw（PostgreSQL）用远端 SQLSTATE，错误号统一为 1105。
-// mysql 显式事务期间语句走会话钉住的 *sql.Conn；rw 不支持事务语句。
+// mysql / doris 错误码与 SQLSTATE 原样返回；rw / clickhouse 用远端信息，错误号统一为 1105。
+// mysql / doris 显式事务期间语句走会话钉住的 *sql.Conn；risingwave / clickhouse 不支持事务语句。
 func (c *conn) forwardSQL(ctx context.Context, db *app.Database, text string, toks []token) error {
 	stmt, err := checkSQL(toks)
 	if err != nil {
 		return err
 	}
 	txKind := txStmtKind(toks)
-	if txKind != "" && db.Type != "mysql" {
+	mysqlProto := db.Type == "mysql" || db.Type == "doris"
+	supportsTx := mysqlProto
+	if txKind != "" && !supportsTx {
 		return syntaxErr(toks[0].text)
 	}
 	if err := c.require(ctx, stmt.need); err != nil {
@@ -275,7 +294,7 @@ func (c *conn) forwardSQL(ctx context.Context, db *app.Database, text string, to
 	if err != nil {
 		return err
 	}
-	if db.Type == "mysql" {
+	if supportsTx {
 		switch txKind {
 		case "begin":
 			return c.beginSQL(ctx, db, text)
@@ -312,10 +331,10 @@ func (c *conn) forwardSQL(ctx context.Context, db *app.Database, text string, to
 		if err != nil {
 			return forwardErr(err)
 		}
-		// MySQL/TiDB 自增写入会带回 last_insert_id；rw/postgres 驱动不支持时保持 0
+		// MySQL/TiDB 自增写入会带回 last_insert_id；rw 驱动不支持时保持 0
 		id, _ := res.LastInsertId()
-		// DDL 在 MySQL 上会隐式提交，释放钉住的连接以免池泄漏并纠正 IN_TRANS
-		if c.inTrans {
+		// DDL 在 MySQL 协议族上会隐式提交，释放钉住的连接以免池泄漏并纠正 IN_TRANS。
+		if c.inTrans && mysqlProto {
 			switch strings.ToUpper(toks[0].text) {
 			case "CREATE", "ALTER", "DROP", "TRUNCATE":
 				c.inTrans = false
@@ -883,7 +902,8 @@ func redisEscape(ch byte) byte {
 	return ch
 }
 
-// forwardErr 把外部库的错误转为客户端错误。MySQL 类型保留原始错误码与 SQLSTATE；PostgreSQL / RisingWave 保留 SQLSTATE，错误号为 1105。
+// forwardErr 把外部库的错误转为客户端错误。MySQL 类型保留原始错误码与 SQLSTATE；
+// RisingWave 保留 SQLSTATE，错误号为 1105；ClickHouse 保留异常文案，错误号为 1105。
 func forwardErr(err error) error {
 	var me *mysql.MySQLError
 	if errors.As(err, &me) {
@@ -900,6 +920,10 @@ func forwardErr(err error) error {
 			state = "HY000"
 		}
 		return newErr(1105, state, "%s", pe.Message)
+	}
+	var che *clickhouse.Exception
+	if errors.As(err, &che) {
+		return newErr(1105, "HY000", "%s", che.Error())
 	}
 	return newErr(1105, "HY000", "%s", err.Error())
 }

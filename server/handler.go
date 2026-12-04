@@ -57,6 +57,7 @@ func (c *conn) dispatch(ctx context.Context, cmd byte, body []byte) error {
 // alwaysGatewayForms 是无论是否已 USE、是否带 USE name 前缀都由网关处理的语句形式。
 // 每项为从语句开头起连续匹配的关键字（不区分大小写）。后续同类语句往这里追加即可。
 // SHOW 全部由网关入口处理（元数据本地执行；需后端的形式由网关按目标库转调）。
+// SELECT DATABASE()/SCHEMA() 另见 isSelectDatabaseStmt，同样始终网关。
 // SET 不进名单：无 USE name 前缀时按 isGatewaySetStmt 形态判断；USE name SET … 一律转发 name。
 var alwaysGatewayForms = [][]string{
 	{"CREATE", "DATABASE"},
@@ -64,14 +65,59 @@ var alwaysGatewayForms = [][]string{
 	{"SHOW"},
 }
 
-// isAlwaysGatewayStmt 判断语句是否属于 alwaysGatewayForms（始终由网关处理，绝不转发）。
+// isAlwaysGatewayStmt 判断语句是否属于 alwaysGatewayForms 或 SELECT DATABASE()/SCHEMA()（始终由网关处理，绝不转发）。
 func isAlwaysGatewayStmt(toks []token) bool {
 	for _, form := range alwaysGatewayForms {
 		if matchKeywordPrefix(toks, form) {
 			return true
 		}
 	}
-	return false
+	return isSelectDatabaseStmt(toks)
+}
+
+// isSelectDatabaseStmt 判断是否为 SELECT DATABASE()|SCHEMA() [AS alias] [LIMIT …]（始终网关，返回逻辑库名）。
+func isSelectDatabaseStmt(toks []token) bool {
+	if len(toks) < 4 {
+		return false
+	}
+	if toks[0].kind != 'w' || !strings.EqualFold(toks[0].text, "SELECT") {
+		return false
+	}
+	if toks[1].kind != 'w' || (!strings.EqualFold(toks[1].text, "DATABASE") && !strings.EqualFold(toks[1].text, "SCHEMA")) {
+		return false
+	}
+	if toks[2].kind != 'y' || toks[2].text != "(" || toks[3].kind != 'y' || toks[3].text != ")" {
+		return false
+	}
+	i := 4
+	if i < len(toks) && toks[i].kind == 'w' && strings.EqualFold(toks[i].text, "AS") {
+		i++
+		if i >= len(toks) || (toks[i].kind != 'w' && toks[i].kind != 'i' && toks[i].kind != 's') {
+			return false
+		}
+		i++
+	} else if i < len(toks) {
+		t := toks[i]
+		if t.kind == 'i' || t.kind == 's' ||
+			(t.kind == 'w' && !strings.EqualFold(t.text, "LIMIT") && !strings.EqualFold(t.text, "FROM") && !strings.EqualFold(t.text, "OFFSET")) {
+			i++
+		}
+	}
+	if i < len(toks) && toks[i].kind == 'w' && strings.EqualFold(toks[i].text, "LIMIT") {
+		i++
+		if i >= len(toks) || toks[i].kind != 'n' {
+			return false
+		}
+		i++
+		if i < len(toks) && toks[i].kind == 'w' && strings.EqualFold(toks[i].text, "OFFSET") {
+			i++
+			if i >= len(toks) || toks[i].kind != 'n' {
+				return false
+			}
+			i++
+		}
+	}
+	return i == len(toks)
 }
 
 // isGatewaySetStmt 判断是否是改 variables / 会话设置的 SET（无 USE name 前缀时由网关执行）。
@@ -115,11 +161,12 @@ func matchKeywordPrefix(toks []token, words []string) bool {
 }
 
 // query 按是否有 USE 决定执行方：
-//  1. alwaysGatewayForms（CREATE/DROP DATABASE、全部 SHOW）任何情况下由网关处理；
-//     即使带 USE name 前缀也忽略 name（SHOW 的目标库用会话 USE）；
+//  1. alwaysGatewayForms（CREATE/DROP DATABASE、全部 SHOW）与 SELECT DATABASE()/SCHEMA()
+//     任何情况下由网关处理；CREATE/DROP DATABASE、SELECT DATABASE()/SCHEMA() 忽略 USE name 前缀；
+//     SHOW 仍由网关执行，但 USE name SHOW … 用 name 作为目标库（按后端类型转调 TABLES/INDEX 等）；
 //  2. 语句自带 USE name <语句>：优先，一次性转发给 name（不改会话当前库）；
 //     任意 USE name SET …（含变量形态与 redis SET k v）均走此路径；
-//  3. 否则若会话已 USE：数据语句按后端类型通通 forward（含无 FROM 的 SELECT、redis SET k v）；
+//  3. 否则若会话已 USE：数据语句按后端类型通通 forward（含无 FROM 的其它 SELECT、redis SET k v）；
 //     变量形态 SET 等网关元数据语句仍留在网关；
 //  4. 否则（无 USE）：变量形态 SET / 其它网关语句由网关执行；redis SET k v 等鉴权后返回错误。
 //
@@ -144,10 +191,11 @@ func (c *conn) query(ctx context.Context, text string) error {
 				restSpans = restSpans[:len(restSpans)-1]
 			}
 			if len(rest) > 0 {
-				// 始终网关：忽略 USE name。其余（含任意 SET）转发 name
+				// 始终网关：SHOW 用 name 作目标库；CREATE/DROP DATABASE、SELECT DATABASE 忽略 name。
+				// 其余（含任意 SET）转发 name。
 				if isAlwaysGatewayStmt(rest) {
 					if matchKeywordPrefix(rest, []string{"SHOW"}) {
-						return c.gatewayShow(ctx, restText, rest, restSpans, c.db)
+						return c.gatewayShow(ctx, restText, rest, restSpans, useIdentName(ident))
 					}
 					return c.gatewayQuery(ctx, restText, rest, restSpans)
 				}
@@ -170,7 +218,8 @@ func (c *conn) query(ctx context.Context, text string) error {
 			return c.gatewayQuery(ctx, text, toks, spans)
 		}
 		if c.db != "" {
-			// 有会话 USE：无 FROM 的 SELECT 也转发；其余网关元数据语句仍本地执行
+			// 有会话 USE：无 FROM 的 SELECT 也转发（SELECT DATABASE()/SCHEMA() 已在 always 路径留下）；
+			// 其余网关元数据语句仍本地执行
 			if isGatewayStmt(toks) && !isSelectWithoutFrom(toks) {
 				return c.gatewayQuery(ctx, text, toks, spans)
 			}
@@ -193,7 +242,8 @@ func (c *conn) query(ctx context.Context, text string) error {
 	return err
 }
 
-// isSelectWithoutFrom 判断是否是不带 FROM 的 SELECT（有 USE 时应转发给后端，不再留在网关）。
+// isSelectWithoutFrom 判断是否是不带 FROM 的 SELECT（有 USE 时应转发给后端；
+// SELECT DATABASE()/SCHEMA() 由 isAlwaysGatewayStmt 先行截获，不会走到这里）。
 func isSelectWithoutFrom(toks []token) bool {
 	if len(toks) == 0 || toks[0].kind != 'w' || !strings.EqualFold(toks[0].text, "SELECT") {
 		return false
@@ -250,7 +300,9 @@ func isGatewayStmt(toks []token) bool {
 	return false
 }
 
-// gatewayShow 处理始终由网关入口接管的 SHOW：defaultDB 为会话当前库（USE name 前缀不参与选库）。
+// gatewayShow 处理始终由网关入口接管的 SHOW。
+// defaultDB 是目标逻辑库：会话 SHOW 用 c.db；USE name SHOW … 用 name（不改会话库）。
+// 元数据类 SHOW 不依赖 defaultDB；TABLES/INDEX/COLUMNS 等按该库后端类型由网关转调。
 func (c *conn) gatewayShow(ctx context.Context, text string, toks []token, spans []tokenSpan, defaultDB string) error {
 	p := &parser{toks: toks, src: text, spans: spans}
 	if !p.kw("SHOW") {

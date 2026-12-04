@@ -8,7 +8,7 @@ alwaysApply: true
 写或跑**需要连真实后端**的功能测试 / 联调时：
 
 1. **只从** `.cursor/local-test-databases.md`（已 gitignore）读取完整连接与 `CREATE DATABASE` 参数；那是本机 `~/docker` 中间件的统一账号来源。
-2. 逻辑库名仅用：`db`（mysql）、`rw`（type=`risingwave`）、`sredis`（type=`redis`）、`credis`（type=`redis_cluster`）、`es`（type=`elasticsearch`）、`mg`（type=`mongo`）。需要分片/TiDB 时用文件中的可选名（如 `mgs` type=`mongo_shared`、`tidb`），不要另造账号。
+2. 逻辑库名仅用：`db`（mysql）、`rw`（type=`risingwave`）、`sredis`（type=`redis`）、`credis`（type=`redis_cluster`）、`es`（type=`elasticsearch`）、`mg`（type=`mongo`）。需要分片/TiDB/Doris/ClickHouse/Kafka/RabbitMQ/S3(MinIO) 时用文件中的可选名（如 `mgs` type=`mongo_shared`、`tidb`、`doris` type=`doris`、`ch` type=`clickhouse`、`kafka` type=`kafka`、`rmq` type=`rabbitmq`、`s3` type=`s3`），不要另造账号。
 3. **禁止**把真实连接信息写入任何会进 git 的内容：host / IP、port、user、password、database 实名、`host_from` / `host_to`、replica_set 实值、完整 `CREATE DATABASE` 语句、临时脚本、测试源码、规则、文档、日志样例、提交说明等。
 4. 测完删除本次写入的测试数据/临时对象；临时文件若含连接信息也不得 `git add`。
 5. 本地文件缺失时先问用户；不要把真实连接细节写进已跟踪的 `.cursor/rules` 或其它可提交文件。

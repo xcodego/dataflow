@@ -337,7 +337,7 @@ func runPhase(ctx context.Context, opt phaseOpts, cases []Case) (*PhaseReport, e
 		}
 		rep.TotalMS += res.DurationMS
 
-		// 一次性模式：每条后确认会话仍停在非目标库（USE name <stmt> 不应改会话库）
+		// 一次性模式：每条后确认会话仍停在非目标库（USE name <stmt> 不应改会话库；DATABASE() 走网关）
 		if opt.UseOnce {
 			if cur, err := currentDatabase(ctx, conn); err != nil {
 				return nil, fmt.Errorf("%s after %s DATABASE(): %w", opt.Name, c.ID, err)

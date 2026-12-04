@@ -184,6 +184,14 @@ func TestIsAlwaysGatewayStmt(t *testing.T) {
 		{"SHOW CREATE TABLE t", true},
 		{"SHOW COLUMNS FROM t", true},
 		{"SHOW COLLECTIONS", true},
+		{"SELECT DATABASE()", true},
+		{"SELECT SCHEMA()", true},
+		{"SELECT DATABASE() AS db", true},
+		{"SELECT SCHEMA() s", true},
+		{"SELECT DATABASE() LIMIT 1", true},
+		{"SELECT 1", false},
+		{"SELECT DATABASE() FROM t", false},
+		{"SELECT USER(), DATABASE()", false},
 		{"SET NAMES utf8mb4", false}, // SET 不进 always 名单，按形态在 isGatewayStmt 判断
 		{"SET k v", false},
 		{"CREATE USER u", false},
@@ -1247,21 +1255,24 @@ func TestStatementFlow(t *testing.T) {
 		{"use mysql", "USE fm SELECT id, name FROM users LIMIT 10", 'r', 0},
 		{"use redis", "USE fr GET k", 'r', 0},
 		{"use unknown", "USE nope SELECT 1 FROM t LIMIT 1", 0xff, 1049},
-		// 始终网关语句：带 USE name 前缀也由网关执行（忽略 name，不转发）
+		// 始终网关：CREATE/DROP DATABASE 忽略 name；SHOW 用 name 作目标库（仍网关执行）
 		{"use create database", "USE fm CREATE DATABASE x WITH (type='mysql')", 0xff, 1105}, // 缺必填选项
 		{"use show create database", "USE fm SHOW CREATE DATABASE fm", 'r', 0},
+		{"use show tables", "USE fr SHOW TABLES", 'r', 0}, // 网关按 redis 类型返回空表列表
 		{"use drop if exists missing", "USE fr DROP DATABASE IF EXISTS nope_ag", 0, 0},
 		{"use database still there", "USE fm SELECT id, name FROM users LIMIT 10", 'r', 0},
 		// 会话库不存在：设置时不校验，转发时报错
 		{"session unknown", "USE nope", 0, 0},
 		{"sql with unknown session", "SELECT id FROM users LIMIT 1", 0xff, 1049},
-		// 有会话库：数据语句通通转发（含无 FROM 的 SELECT）；元数据语句仍留网关
+		// 有会话库：数据语句通通转发（含无 FROM 的 SELECT）；元数据与 SELECT DATABASE() 仍留网关
 		{"session mysql", "USE fm", 0, 0},
 		{"sql with session", "SELECT id, name FROM users LIMIT 10", 'r', 0},
 		{"select expr with session", "SELECT 1", 'r', 0},
+		{"select database with session", "SELECT DATABASE()", 'r', 0},
 		{"gateway meta with session", "SHOW DATABASES", 'r', 0},
 		{"session redis", "USE fr", 0, 0},
 		{"redis with session", "GET k", 'r', 0},
+		{"select database on redis session", "SELECT DATABASE()", 'r', 0},    // 逻辑名，不转发 redis
 		{"sql to redis session", "SELECT id FROM users LIMIT 1", 0xff, 1064}, // arity
 		{"redis select db", "SELECT 1", 'r', 0},
 		{"set names still gateway", "SET NAMES utf8mb4", 0, 0},
@@ -1270,6 +1281,9 @@ func TestStatementFlow(t *testing.T) {
 		{"use once set names to mysql", "USE fm SET NAMES utf8mb4", 0xff, 1064},
 		{"use once set redis", "USE fr SET k v", 'r', 0},
 		{"session still redis after use once set", "GET k", 'r', 0},
+		// USE name SELECT DATABASE()：忽略 name，仍返回会话逻辑库
+		{"use once select database", "USE fm SELECT DATABASE()", 'r', 0},
+		{"session still redis after select database", "GET k", 'r', 0},
 		// USE name <语句> 不改变会话库，且优先于会话 USE
 		{"use other once", "USE fm SELECT id, name FROM users LIMIT 10", 'r', 0},
 		{"session unchanged", "GET k", 'r', 0},
@@ -1293,13 +1307,19 @@ func TestStatementFlow(t *testing.T) {
 	}
 }
 
-// TestMySQLTransaction mysql 显式事务：钉住后端连接，状态带 IN_TRANS；rw 仍拒绝事务语句。
+// TestMySQLTransaction mysql / doris 显式事务：钉住后端连接，状态带 IN_TRANS；rw 仍拒绝事务语句。
 func TestMySQLTransaction(t *testing.T) {
 	c, buf := newTestConn(t)
 	mysqlPort := itoa(startFakeMySQL(t))
 	pgPort := itoa(startFakePostgres(t))
 	if got := run(t, c, buf, "CREATE DATABASE txm WITH (type='mysql', host='127.0.0.1', port="+mysqlPort+", user='u', password='p', database='shop')"); got.kind != 0 {
 		t.Fatalf("create mysql: %+v", got)
+	}
+	if got := run(t, c, buf, "CREATE DATABASE txdr WITH (type='doris', host='127.0.0.1', port="+mysqlPort+", user='u', password='p', database='shop')"); got.kind != 0 {
+		t.Fatalf("create doris: %+v", got)
+	}
+	if db := app.GetDatabase("txdr"); db == nil || db.Type != "doris" || db.SQL == nil {
+		t.Fatalf("doris db not registered: %+v", db)
 	}
 	if got := run(t, c, buf, "CREATE DATABASE txr WITH (type='risingwave', host='127.0.0.1', port="+pgPort+", user='u', password='p', database='dev')"); got.kind != 0 {
 		t.Fatalf("create rw: %+v", got)
@@ -1359,6 +1379,19 @@ func TestMySQLTransaction(t *testing.T) {
 	}
 	if c.inTrans || c.sqlConn != nil {
 		t.Fatalf("after rollback: inTrans=%v conn=%v", c.inTrans, c.sqlConn != nil)
+	}
+
+	if got := run(t, c, buf, "USE txdr"); got.kind != 0 {
+		t.Fatalf("use doris: %+v", got)
+	}
+	if got := run(t, c, buf, "BEGIN"); got.kind != 0 {
+		t.Fatalf("doris begin: %+v", got)
+	}
+	if !c.inTrans || c.sqlConn == nil || c.sqlConnDB != "txdr" {
+		t.Fatalf("after doris begin: inTrans=%v conn=%v db=%q", c.inTrans, c.sqlConn != nil, c.sqlConnDB)
+	}
+	if got := run(t, c, buf, "COMMIT"); got.kind != 0 {
+		t.Fatalf("doris commit: %+v", got)
 	}
 
 	if got := run(t, c, buf, "USE txr"); got.kind != 0 {

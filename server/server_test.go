@@ -179,8 +179,8 @@ func TestVariables(t *testing.T) {
 		{"select unknown", "SELECT @@nope", 0xff, 1193, nil, nil},
 		{"select user", "SELECT USER(), DATABASE()", 'r', 0, []string{"USER()", "DATABASE()"}, [][]string{{"root@127.0.0.1", "NULL"}}},
 		{"use session", "USE demo", 0, 0, nil, nil},
-		// 有会话 USE 时 SELECT 通通转发；demo 不存在 → 1049
-		{"select after use missing db", "SELECT DATABASE()", 0xff, 1049, nil, nil},
+		// SELECT DATABASE() 一律网关：返回会话逻辑库名，不因库不存在而 1049
+		{"select after use missing db", "SELECT DATABASE()", 'r', 0, []string{"DATABASE()"}, [][]string{{"demo"}}},
 		{"unuse session", "UNUSE", 0, 0, nil, nil},
 		{"database after unuse", "SELECT DATABASE()", 'r', 0, []string{"DATABASE()"}, [][]string{{"NULL"}}},
 		{"set session", "SET autocommit = OFF, @@sql_mode = 'ANSI'", 0, 0, nil, nil},

@@ -1,10 +1,10 @@
 {
   "name": "dataflow_once",
-  "started_at": "2026-12-04T11:17:56.890314+08:00",
-  "ended_at": "2026-12-04T11:17:58.061065+08:00",
+  "started_at": "2026-12-04T13:20:15.307045+08:00",
+  "ended_at": "2026-12-04T13:20:16.556491+08:00",
   "success": 104,
   "failed": 8,
-  "total_ms": 877.473,
+  "total_ms": 922.8079999999995,
   "results": [
     {
       "id": "ddl-01",
@@ -15,7 +15,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 27.203
+      "duration_ms": 21.457
     },
     {
       "id": "ddl-02",
@@ -26,7 +26,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 25.5
+      "duration_ms": 21.595
     },
     {
       "id": "ddl-03",
@@ -37,7 +37,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 31.743
+      "duration_ms": 22.171
     },
     {
       "id": "ddl-04",
@@ -48,7 +48,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 1.351
+      "duration_ms": 0.803
     },
     {
       "id": "ddl-05",
@@ -59,7 +59,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 88.653
+      "duration_ms": 69.92
     },
     {
       "id": "ddl-06",
@@ -70,7 +70,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 76.768
+      "duration_ms": 76.757
     },
     {
       "id": "ddl-07",
@@ -81,7 +81,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 55.298
+      "duration_ms": 51.649
     },
     {
       "id": "ddl-08",
@@ -92,7 +92,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 33.505
+      "duration_ms": 31.367
     },
     {
       "id": "ddl-09",
@@ -103,7 +103,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 80.05
+      "duration_ms": 77.19
     },
     {
       "id": "ddl-10",
@@ -114,7 +114,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 55.273
+      "duration_ms": 81.726
     },
     {
       "id": "ddl-11",
@@ -125,7 +125,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 20.9
+      "duration_ms": 38.025
     },
     {
       "id": "ddl-12",
@@ -136,7 +136,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 22.356
+      "duration_ms": 31.397
     },
     {
       "id": "dml-01",
@@ -147,7 +147,7 @@
       "ok": true,
       "rows_affected": 3,
       "last_insert_id": 1,
-      "duration_ms": 3.604
+      "duration_ms": 8.522
     },
     {
       "id": "dml-02",
@@ -158,7 +158,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 4,
-      "duration_ms": 1.896
+      "duration_ms": 3.502
     },
     {
       "id": "dml-03",
@@ -169,7 +169,7 @@
       "ok": true,
       "rows_affected": 5,
       "last_insert_id": 1,
-      "duration_ms": 4.184
+      "duration_ms": 6.971
     },
     {
       "id": "dml-04",
@@ -180,7 +180,7 @@
       "ok": true,
       "rows_affected": 3,
       "last_insert_id": 0,
-      "duration_ms": 2.392
+      "duration_ms": 3.959
     },
     {
       "id": "dml-05",
@@ -191,7 +191,7 @@
       "ok": true,
       "rows_affected": 4,
       "last_insert_id": 0,
-      "duration_ms": 2.421
+      "duration_ms": 4.03
     },
     {
       "id": "dml-06",
@@ -202,7 +202,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 3.431
+      "duration_ms": 4.258
     },
     {
       "id": "dml-07",
@@ -213,7 +213,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 1.616
+      "duration_ms": 3.158
     },
     {
       "id": "dml-08",
@@ -224,7 +224,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 2.48
+      "duration_ms": 4.272
     },
     {
       "id": "dml-09",
@@ -235,7 +235,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 2.351
+      "duration_ms": 3.902
     },
     {
       "id": "dml-10",
@@ -246,7 +246,7 @@
       "ok": true,
       "rows_affected": 2,
       "last_insert_id": 2,
-      "duration_ms": 2.273
+      "duration_ms": 3.353
     },
     {
       "id": "dml-11",
@@ -257,7 +257,7 @@
       "ok": true,
       "rows_affected": 2,
       "last_insert_id": 3,
-      "duration_ms": 2.559
+      "duration_ms": 3.497
     },
     {
       "id": "dml-12",
@@ -268,7 +268,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 2.12
+      "duration_ms": 2.829
     },
     {
       "id": "dml-13",
@@ -279,7 +279,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 2.418
+      "duration_ms": 3.071
     },
     {
       "id": "dml-14",
@@ -290,7 +290,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 6,
-      "duration_ms": 2.622
+      "duration_ms": 3.324
     },
     {
       "id": "dml-15",
@@ -301,7 +301,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 2.307
+      "duration_ms": 3.581
     },
     {
       "id": "dml-16",
@@ -312,7 +312,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 3.315
+      "duration_ms": 3.608
     },
     {
       "id": "sel-01",
@@ -375,7 +375,7 @@
           "0.0000"
         ]
       ],
-      "duration_ms": 1.453
+      "duration_ms": 1.959
     },
     {
       "id": "sel-02",
@@ -410,7 +410,7 @@
           "dave"
         ]
       ],
-      "duration_ms": 1.654
+      "duration_ms": 1.659
     },
     {
       "id": "sel-03",
@@ -440,7 +440,7 @@
           "shipped"
         ]
       ],
-      "duration_ms": 1.725
+      "duration_ms": 2.871
     },
     {
       "id": "sel-04",
@@ -479,7 +479,7 @@
           "5.00"
         ]
       ],
-      "duration_ms": 1.622
+      "duration_ms": 1.647
     },
     {
       "id": "sel-05",
@@ -510,7 +510,7 @@
           "alice"
         ]
       ],
-      "duration_ms": 1.639
+      "duration_ms": 1.916
     },
     {
       "id": "sel-06",
@@ -558,7 +558,7 @@
           "NULL"
         ]
       ],
-      "duration_ms": 1.297
+      "duration_ms": 1.364
     },
     {
       "id": "sel-07",
@@ -593,7 +593,7 @@
           "carol"
         ]
       ],
-      "duration_ms": 1.567
+      "duration_ms": 1.667
     },
     {
       "id": "sel-08",
@@ -632,7 +632,7 @@
           "dave"
         ]
       ],
-      "duration_ms": 1.674
+      "duration_ms": 1.295
     },
     {
       "id": "sel-09",
@@ -675,7 +675,7 @@
           "dave"
         ]
       ],
-      "duration_ms": 1.538
+      "duration_ms": 1.395
     },
     {
       "id": "sel-10",
@@ -720,7 +720,7 @@
           "1.23"
         ]
       ],
-      "duration_ms": 0.57
+      "duration_ms": 0.734
     },
     {
       "id": "sel-11",
@@ -744,7 +744,7 @@
           "4"
         ]
       ],
-      "duration_ms": 1.679
+      "duration_ms": 1.562
     },
     {
       "id": "sel-12",
@@ -779,7 +779,7 @@
           "carol"
         ]
       ],
-      "duration_ms": 1.323
+      "duration_ms": 1.582
     },
     {
       "id": "sel-13",
@@ -862,7 +862,7 @@
           "NULL"
         ]
       ],
-      "duration_ms": 1.52
+      "duration_ms": 1.688
     },
     {
       "id": "sel-14",
@@ -942,7 +942,7 @@
           "NULL"
         ]
       ],
-      "duration_ms": 1.603
+      "duration_ms": 1.905
     },
     {
       "id": "sel-15",
@@ -973,7 +973,7 @@
           "5"
         ]
       ],
-      "duration_ms": 2.275
+      "duration_ms": 2.232
     },
     {
       "id": "sel-16",
@@ -1011,7 +1011,7 @@
           "new"
         ]
       ],
-      "duration_ms": 1.367
+      "duration_ms": 1.298
     },
     {
       "id": "sel-17",
@@ -1050,7 +1050,7 @@
           "2"
         ]
       ],
-      "duration_ms": 1.347
+      "duration_ms": 1.348
     },
     {
       "id": "agg-01",
@@ -1102,7 +1102,7 @@
           "40"
         ]
       ],
-      "duration_ms": 1.804
+      "duration_ms": 1.792
     },
     {
       "id": "agg-02",
@@ -1150,7 +1150,7 @@
           "0.01"
         ]
       ],
-      "duration_ms": 1.484
+      "duration_ms": 1.848
     },
     {
       "id": "agg-03",
@@ -1181,7 +1181,7 @@
           "3"
         ]
       ],
-      "duration_ms": 1.699
+      "duration_ms": 1.531
     },
     {
       "id": "agg-04",
@@ -1220,7 +1220,7 @@
           "5.00"
         ]
       ],
-      "duration_ms": 1.299
+      "duration_ms": 1.479
     },
     {
       "id": "join-01",
@@ -1289,7 +1289,7 @@
           "0.01"
         ]
       ],
-      "duration_ms": 1.39
+      "duration_ms": 1.75
     },
     {
       "id": "join-02",
@@ -1352,7 +1352,7 @@
           "5"
         ]
       ],
-      "duration_ms": 1.468
+      "duration_ms": 1.286
     },
     {
       "id": "join-03",
@@ -1415,7 +1415,7 @@
           "dave"
         ]
       ],
-      "duration_ms": 1.341
+      "duration_ms": 1.358
     },
     {
       "id": "join-04",
@@ -1450,7 +1450,7 @@
           "bob"
         ]
       ],
-      "duration_ms": 2.057
+      "duration_ms": 1.471
     },
     {
       "id": "join-05",
@@ -1503,7 +1503,7 @@
           "1"
         ]
       ],
-      "duration_ms": 1.717
+      "duration_ms": 1.258
     },
     {
       "id": "join-06",
@@ -1551,7 +1551,7 @@
           "bob"
         ]
       ],
-      "duration_ms": 1.562
+      "duration_ms": 1.54
     },
     {
       "id": "type-01",
@@ -1644,7 +1644,7 @@
           "NULL"
         ]
       ],
-      "duration_ms": 1.497
+      "duration_ms": 1.158
     },
     {
       "id": "type-02",
@@ -1710,7 +1710,7 @@
           "NULL"
         ]
       ],
-      "duration_ms": 1.736
+      "duration_ms": 1.089
     },
     {
       "id": "type-03",
@@ -1794,7 +1794,7 @@
           "NULL"
         ]
       ],
-      "duration_ms": 1.269
+      "duration_ms": 1.348
     },
     {
       "id": "type-04",
@@ -1829,7 +1829,7 @@
           "\"guest\""
         ]
       ],
-      "duration_ms": 1.638
+      "duration_ms": 1.207
     },
     {
       "id": "type-05",
@@ -1860,7 +1860,7 @@
           "110.5000"
         ]
       ],
-      "duration_ms": 1.199
+      "duration_ms": 0.944
     },
     {
       "id": "type-06",
@@ -1895,7 +1895,7 @@
           "carol"
         ]
       ],
-      "duration_ms": 1.228
+      "duration_ms": 1.182
     },
     {
       "id": "type-07",
@@ -1933,7 +1933,7 @@
           "NULL"
         ]
       ],
-      "duration_ms": 0.582,
+      "duration_ms": 0.586,
       "note": "无 FROM：由 Dataflow 网关本地求值"
     },
     {
@@ -1972,7 +1972,7 @@
           "NULL"
         ]
       ],
-      "duration_ms": 1.122,
+      "duration_ms": 1.117,
       "note": "有 FROM：转发 TiDB"
     },
     {
@@ -1984,7 +1984,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.851
+      "duration_ms": 0.62
     },
     {
       "id": "tx-02",
@@ -1995,7 +1995,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 1.228
+      "duration_ms": 1.493
     },
     {
       "id": "tx-03",
@@ -2019,7 +2019,7 @@
           "111.5000"
         ]
       ],
-      "duration_ms": 0.45
+      "duration_ms": 0.588
     },
     {
       "id": "tx-04",
@@ -2030,7 +2030,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 1.831
+      "duration_ms": 1.221
     },
     {
       "id": "tx-05",
@@ -2054,7 +2054,7 @@
           "110.5000"
         ]
       ],
-      "duration_ms": 1.169
+      "duration_ms": 0.703
     },
     {
       "id": "tx-06",
@@ -2065,7 +2065,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.64
+      "duration_ms": 0.603
     },
     {
       "id": "tx-07",
@@ -2076,7 +2076,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 1.278
+      "duration_ms": 1.214
     },
     {
       "id": "tx-08",
@@ -2087,7 +2087,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 1.845
+      "duration_ms": 1.572
     },
     {
       "id": "tx-09",
@@ -2118,7 +2118,7 @@
           "41"
         ]
       ],
-      "duration_ms": 1.052
+      "duration_ms": 0.881
     },
     {
       "id": "tx-10",
@@ -2129,7 +2129,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.675
+      "duration_ms": 0.943
     },
     {
       "id": "tx-11",
@@ -2140,7 +2140,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 1.02
+      "duration_ms": 0.906
     },
     {
       "id": "tx-12",
@@ -2151,7 +2151,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 1.859
+      "duration_ms": 1.096
     },
     {
       "id": "tx-13",
@@ -2175,7 +2175,7 @@
           "0"
         ]
       ],
-      "duration_ms": 1.297
+      "duration_ms": 1.328
     },
     {
       "id": "prep-01",
@@ -2206,7 +2206,7 @@
           "alice"
         ]
       ],
-      "duration_ms": 0.987
+      "duration_ms": 1.001
     },
     {
       "id": "prep-02",
@@ -2244,7 +2244,7 @@
           "20"
         ]
       ],
-      "duration_ms": 1.661
+      "duration_ms": 1.545
     },
     {
       "id": "prep-03",
@@ -2255,7 +2255,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 2.627
+      "duration_ms": 1.842
     },
     {
       "id": "prep-04",
@@ -2279,7 +2279,7 @@
           "prepared"
         ]
       ],
-      "duration_ms": 0.984
+      "duration_ms": 1.114
     },
     {
       "id": "prep-05",
@@ -2290,7 +2290,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 2.114
+      "duration_ms": 1.515
     },
     {
       "id": "err-01",
@@ -2304,7 +2304,7 @@
       "error_message": "Duplicate entry 'alice-20' for key 'compat_users.uk_users_name_age'",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 1.275,
+      "duration_ms": 1.224,
       "note": "unique key (name,age) conflict"
     },
     {
@@ -2319,7 +2319,7 @@
       "error_message": "Table 'test.compat_no_such_table' doesn't exist",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.687
+      "duration_ms": 0.56
     },
     {
       "id": "err-03",
@@ -2333,7 +2333,7 @@
       "error_message": "Unknown column 'no_such_col' in 'field list'",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.804
+      "duration_ms": 1.052
     },
     {
       "id": "err-04",
@@ -2347,7 +2347,7 @@
       "error_message": "You have an error in your SQL syntax near 'SELEC'",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.084
+      "duration_ms": 0.073
     },
     {
       "id": "err-05",
@@ -2361,7 +2361,7 @@
       "error_message": "Incorrect decimal value: 'not-a-decimal' for column 'c_dec' at row 1",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.894
+      "duration_ms": 1.221
     },
     {
       "id": "err-06",
@@ -2372,7 +2372,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 1.066,
+      "duration_ms": 1.121,
       "note": "0 rows affected ok"
     },
     {
@@ -2392,7 +2392,7 @@
           "length": 0
         }
       ],
-      "duration_ms": 0.84
+      "duration_ms": 0.668
     },
     {
       "id": "err-08",
@@ -2406,7 +2406,7 @@
       "error_message": "Column 'name' cannot be null",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 2.643,
+      "duration_ms": 0.947,
       "note": "NOT NULL violation"
     },
     {
@@ -2421,7 +2421,7 @@
       "error_message": "Duplicate column name 'name'",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 2.416,
+      "duration_ms": 1.577,
       "note": "duplicate column"
     },
     {
@@ -2436,7 +2436,7 @@
       "error_message": "Unknown table 'test.compat_no_such_table'",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 2.247
+      "duration_ms": 1.327
     },
     {
       "id": "err-11",
@@ -2469,7 +2469,7 @@
           "4"
         ]
       ],
-      "duration_ms": 2.365,
+      "duration_ms": 1.78,
       "note": "LIMIT=max_query_limit 边界成功"
     },
     {
@@ -2481,7 +2481,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 2.088,
+      "duration_ms": 1.943,
       "note": "带 WHERE 的幂等 UPDATE"
     },
     {
@@ -2493,7 +2493,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 2.033,
+      "duration_ms": 2.423,
       "note": "带 WHERE 的 0 行 DELETE"
     },
     {
@@ -2518,7 +2518,7 @@
           "1"
         ]
       ],
-      "duration_ms": 2.288,
+      "duration_ms": 1.987,
       "note": "LIMIT/OFFSET 在允许范围内"
     },
     {
@@ -2530,7 +2530,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 57.583
+      "duration_ms": 66.935
     },
     {
       "id": "ddl-14",
@@ -2541,7 +2541,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 57.611
+      "duration_ms": 64.857
     },
     {
       "id": "ddl-15",
@@ -2577,7 +2577,7 @@
           "compat_users"
         ]
       ],
-      "duration_ms": 0.715
+      "duration_ms": 0.891
     },
     {
       "id": "ddl-16",
@@ -2708,7 +2708,7 @@
           ""
         ]
       ],
-      "duration_ms": 0.513
+      "duration_ms": 0.54
     },
     {
       "id": "ddl-17",
@@ -2901,7 +2901,7 @@
           "NO"
         ]
       ],
-      "duration_ms": 0.547
+      "duration_ms": 0.626
     },
     {
       "id": "ddl-18",
@@ -2912,7 +2912,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 26.265
+      "duration_ms": 29.918
     },
     {
       "id": "ddl-19",
@@ -2923,7 +2923,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 23.046
+      "duration_ms": 22.297
     },
     {
       "id": "ddl-20",
@@ -2934,7 +2934,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 45.809
+      "duration_ms": 47.517
     },
     {
       "id": "ddl-21",
@@ -2953,7 +2953,7 @@
           "length": 0
         }
       ],
-      "duration_ms": 0.905
+      "duration_ms": 0.831
     },
     {
       "id": "fn-01",
@@ -2991,7 +2991,7 @@
           "prepared"
         ]
       ],
-      "duration_ms": 0.909
+      "duration_ms": 1.011
     },
     {
       "id": "fn-02",
@@ -3034,7 +3034,7 @@
           "senior"
         ]
       ],
-      "duration_ms": 0.96
+      "duration_ms": 1.206
     },
     {
       "id": "fn-03",
@@ -3065,7 +3065,7 @@
           "a-b"
         ]
       ],
-      "duration_ms": 0.544,
+      "duration_ms": 0.668,
       "note": "无 FROM：网关本地求值"
     },
     {
@@ -3090,7 +3090,7 @@
           "{\"a\": 1, \"b\": \"x\"}"
         ]
       ],
-      "duration_ms": 0.546,
+      "duration_ms": 0.729,
       "note": "无 FROM：网关本地求值"
     },
     {
@@ -3122,7 +3122,7 @@
           "a-b"
         ]
       ],
-      "duration_ms": 0.934,
+      "duration_ms": 1.539,
       "note": "有 FROM：转发 TiDB"
     },
     {
@@ -3147,7 +3147,7 @@
           "{\"a\": 1, \"b\": \"x\"}"
         ]
       ],
-      "duration_ms": 1.113,
+      "duration_ms": 1.214,
       "note": "有 FROM：转发 TiDB"
     },
     {
@@ -3179,7 +3179,7 @@
           "1.5"
         ]
       ],
-      "duration_ms": 0.493,
+      "duration_ms": 0.658,
       "note": "无 FROM：裸 CAST"
     },
     {
@@ -3211,7 +3211,7 @@
           "1.5"
         ]
       ],
-      "duration_ms": 1.148,
+      "duration_ms": 1.323,
       "note": "有 FROM：转发 TiDB"
     }
   ]

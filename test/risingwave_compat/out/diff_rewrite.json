@@ -1,0 +1,728 @@
+[
+  {
+    "id": "tx-01",
+    "category": "TX",
+    "sql": "BEGIN",
+    "note": "risingwave 经 Dataflow 设计返回 1064",
+    "risingwave": {
+      "id": "tx-01",
+      "category": "TX",
+      "sql": "BEGIN",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.433,
+      "note": "risingwave 经 Dataflow 设计返回 1064"
+    },
+    "dataflow_session": {
+      "id": "tx-01",
+      "category": "TX",
+      "sql": "BEGIN",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1064,
+      "error_sql_state": "42000",
+      "error_message": "You have an error in your SQL syntax near 'BEGIN'",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.076,
+      "note": "risingwave 经 Dataflow 设计返回 1064"
+    },
+    "dataflow_once": {
+      "id": "tx-01",
+      "category": "TX",
+      "sql": "USE `rw` BEGIN",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1064,
+      "error_sql_state": "42000",
+      "error_message": "You have an error in your SQL syntax near 'BEGIN'",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.117,
+      "note": "risingwave 经 Dataflow 设计返回 1064"
+    }
+  },
+  {
+    "id": "tx-02",
+    "category": "TX",
+    "sql": "UPDATE compat_users SET balance = balance + 1 WHERE id = 1",
+    "risingwave": {
+      "id": "tx-02",
+      "category": "TX",
+      "sql": "UPDATE compat_users SET balance = balance + 1 WHERE id = 1",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 1,
+      "last_insert_id": 0,
+      "duration_ms": 3.337
+    },
+    "dataflow_session": {
+      "id": "tx-02",
+      "category": "TX",
+      "sql": "UPDATE compat_users SET balance = balance + 1 WHERE id = 1",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 1,
+      "last_insert_id": 0,
+      "duration_ms": 4.014
+    },
+    "dataflow_once": {
+      "id": "tx-02",
+      "category": "TX",
+      "sql": "USE `rw` UPDATE compat_users SET balance = balance + 1 WHERE id = 1",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 1,
+      "last_insert_id": 0,
+      "duration_ms": 6.357
+    }
+  },
+  {
+    "id": "tx-03",
+    "category": "TX",
+    "sql": "SELECT balance FROM compat_users WHERE id = 1 LIMIT 1",
+    "risingwave": {
+      "id": "tx-03",
+      "category": "TX",
+      "sql": "SELECT balance FROM compat_users WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "balance",
+          "database_type": "NUMERIC",
+          "nullable": "unknown",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "101.5"
+        ]
+      ],
+      "duration_ms": 16.622
+    },
+    "dataflow_session": {
+      "id": "tx-03",
+      "category": "TX",
+      "sql": "SELECT balance FROM compat_users WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "balance",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "101.5"
+        ]
+      ],
+      "duration_ms": 28.992
+    },
+    "dataflow_once": {
+      "id": "tx-03",
+      "category": "TX",
+      "sql": "USE `rw` SELECT balance FROM compat_users WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "balance",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "101.5"
+        ]
+      ],
+      "duration_ms": 13.293
+    }
+  },
+  {
+    "id": "tx-04",
+    "category": "TX",
+    "sql": "ROLLBACK",
+    "risingwave": {
+      "id": "tx-04",
+      "category": "TX",
+      "sql": "ROLLBACK",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.278
+    },
+    "dataflow_session": {
+      "id": "tx-04",
+      "category": "TX",
+      "sql": "ROLLBACK",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1064,
+      "error_sql_state": "42000",
+      "error_message": "You have an error in your SQL syntax near 'ROLLBACK'",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.102
+    },
+    "dataflow_once": {
+      "id": "tx-04",
+      "category": "TX",
+      "sql": "USE `rw` ROLLBACK",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1064,
+      "error_sql_state": "42000",
+      "error_message": "You have an error in your SQL syntax near 'ROLLBACK'",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.06
+    }
+  },
+  {
+    "id": "tx-05",
+    "category": "TX",
+    "sql": "SELECT balance FROM compat_users WHERE id = 1 LIMIT 1",
+    "risingwave": {
+      "id": "tx-05",
+      "category": "TX",
+      "sql": "SELECT balance FROM compat_users WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "balance",
+          "database_type": "NUMERIC",
+          "nullable": "unknown",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "101.5"
+        ]
+      ],
+      "duration_ms": 0.892
+    },
+    "dataflow_session": {
+      "id": "tx-05",
+      "category": "TX",
+      "sql": "SELECT balance FROM compat_users WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "balance",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "101.5"
+        ]
+      ],
+      "duration_ms": 1.851
+    },
+    "dataflow_once": {
+      "id": "tx-05",
+      "category": "TX",
+      "sql": "USE `rw` SELECT balance FROM compat_users WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "balance",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "101.5"
+        ]
+      ],
+      "duration_ms": 0.936
+    }
+  },
+  {
+    "id": "tx-06",
+    "category": "TX",
+    "sql": "COMMIT",
+    "note": "无匹配 BEGIN 时直连也可能失败",
+    "risingwave": {
+      "id": "tx-06",
+      "category": "TX",
+      "sql": "COMMIT",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.21,
+      "note": "无匹配 BEGIN 时直连也可能失败"
+    },
+    "dataflow_session": {
+      "id": "tx-06",
+      "category": "TX",
+      "sql": "COMMIT",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1064,
+      "error_sql_state": "42000",
+      "error_message": "You have an error in your SQL syntax near 'COMMIT'",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.072,
+      "note": "无匹配 BEGIN 时直连也可能失败"
+    },
+    "dataflow_once": {
+      "id": "tx-06",
+      "category": "TX",
+      "sql": "USE `rw` COMMIT",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1064,
+      "error_sql_state": "42000",
+      "error_message": "You have an error in your SQL syntax near 'COMMIT'",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.1,
+      "note": "无匹配 BEGIN 时直连也可能失败"
+    }
+  },
+  {
+    "id": "ddl-11",
+    "category": "DDL",
+    "sql": "SHOW TABLES",
+    "note": "直连列名 Name；Dataflow 网关为 Tables_in_rw（设计差异）",
+    "risingwave": {
+      "id": "ddl-11",
+      "category": "DDL",
+      "sql": "SHOW TABLES",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "Name",
+          "database_type": "VARCHAR",
+          "nullable": "unknown",
+          "length": 9223372036854775807
+        }
+      ],
+      "rows": [
+        [
+          "compat_empty"
+        ],
+        [
+          "compat_orders"
+        ],
+        [
+          "compat_users"
+        ],
+        [
+          "compat_types"
+        ],
+        [
+          "compat_child"
+        ]
+      ],
+      "duration_ms": 9.742,
+      "note": "直连列名 Name；Dataflow 网关为 Tables_in_rw（设计差异）"
+    },
+    "dataflow_session": {
+      "id": "ddl-11",
+      "category": "DDL",
+      "sql": "SHOW TABLES",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "Tables_in_rw",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "compat_child"
+        ],
+        [
+          "compat_empty"
+        ],
+        [
+          "compat_orders"
+        ],
+        [
+          "compat_types"
+        ],
+        [
+          "compat_users"
+        ],
+        [
+          "idx_users_name"
+        ]
+      ],
+      "duration_ms": 39.64,
+      "note": "直连列名 Name；Dataflow 网关为 Tables_in_rw（设计差异）"
+    },
+    "dataflow_once": {
+      "id": "ddl-11",
+      "category": "DDL",
+      "sql": "USE `rw` SHOW TABLES",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "Tables_in_rw",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "compat_child"
+        ],
+        [
+          "compat_empty"
+        ],
+        [
+          "compat_orders"
+        ],
+        [
+          "compat_types"
+        ],
+        [
+          "compat_users"
+        ],
+        [
+          "idx_users_name"
+        ]
+      ],
+      "duration_ms": 22.412,
+      "note": "直连列名 Name；Dataflow 网关为 Tables_in_rw（设计差异）"
+    }
+  },
+  {
+    "id": "ddl-15",
+    "category": "DDL",
+    "sql": "SHOW TABLES",
+    "note": "DROP 后列表；列名设计差异见 ddl-11",
+    "risingwave": {
+      "id": "ddl-15",
+      "category": "DDL",
+      "sql": "SHOW TABLES",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "Name",
+          "database_type": "VARCHAR",
+          "nullable": "unknown",
+          "length": 9223372036854775807
+        }
+      ],
+      "rows": [
+        [
+          "compat_empty"
+        ],
+        [
+          "compat_orders"
+        ],
+        [
+          "compat_users"
+        ],
+        [
+          "compat_types"
+        ],
+        [
+          "compat_child"
+        ]
+      ],
+      "duration_ms": 9.338,
+      "note": "DROP 后列表；列名设计差异见 ddl-11"
+    },
+    "dataflow_session": {
+      "id": "ddl-15",
+      "category": "DDL",
+      "sql": "SHOW TABLES",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "Tables_in_rw",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "compat_child"
+        ],
+        [
+          "compat_empty"
+        ],
+        [
+          "compat_orders"
+        ],
+        [
+          "compat_types"
+        ],
+        [
+          "compat_users"
+        ],
+        [
+          "idx_users_name"
+        ]
+      ],
+      "duration_ms": 40.701,
+      "note": "DROP 后列表；列名设计差异见 ddl-11"
+    },
+    "dataflow_once": {
+      "id": "ddl-15",
+      "category": "DDL",
+      "sql": "USE `rw` SHOW TABLES",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "Tables_in_rw",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "compat_child"
+        ],
+        [
+          "compat_empty"
+        ],
+        [
+          "compat_orders"
+        ],
+        [
+          "compat_types"
+        ],
+        [
+          "compat_users"
+        ],
+        [
+          "idx_users_name"
+        ]
+      ],
+      "duration_ms": 36.675,
+      "note": "DROP 后列表；列名设计差异见 ddl-11"
+    }
+  },
+  {
+    "id": "rw-01",
+    "category": "REWRITE",
+    "sql": "SELECT id, name FROM `rw`.`compat_users` WHERE id = 1 LIMIT 1",
+    "note": "非 USE name \u003cstmt\u003e 带库名限定：设计上不允许，记现象不计入缺陷",
+    "risingwave": {
+      "id": "rw-01",
+      "category": "REWRITE",
+      "sql": "SELECT id, name FROM `rw`.`compat_users` WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": false,
+      "error_sql_state": "XX000",
+      "error_message": "Failed to prepare the statement\n\nCaused by:\n  sql parser error: expected identifier, found: `\nLINE 1: SELECT id, name FROM `rw`.`compat_users` WHERE id = 1 LIMIT 1\n                             ^\n",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.404,
+      "note": "非 USE name \u003cstmt\u003e 带库名限定：设计上不允许，记现象不计入缺陷"
+    },
+    "dataflow_session": {
+      "id": "rw-01",
+      "category": "REWRITE",
+      "sql": "SELECT id, name FROM `rw`.`compat_users` WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "XX000",
+      "error_message": "Failed to run the query\n\nCaused by:\n  sql parser error: expected identifier, found: `\nLINE 1: SELECT id, name FROM \"dev\".`compat_users` WHERE id = 1 LIMIT 1\n                                   ^\n",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 1.232,
+      "note": "非 USE name \u003cstmt\u003e 带库名限定：设计上不允许，记现象不计入缺陷"
+    },
+    "dataflow_once": {
+      "id": "rw-01",
+      "category": "REWRITE",
+      "sql": "USE `rw` SELECT id, name FROM `rw`.`compat_users` WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "XX000",
+      "error_message": "Failed to run the query\n\nCaused by:\n  sql parser error: expected identifier, found: `\nLINE 1: SELECT id, name FROM `rw`.`compat_users` WHERE id = 1 LIMIT 1\n                             ^\n",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.546,
+      "note": "非 USE name \u003cstmt\u003e 带库名限定：设计上不允许，记现象不计入缺陷"
+    }
+  },
+  {
+    "id": "rw-02",
+    "category": "REWRITE",
+    "sql": "SELECT id FROM `mysql`.`compat_users` WHERE id = 1 LIMIT 1",
+    "note": "跨逻辑库名限定：设计上不允许/应拒绝，记现象不计入缺陷",
+    "risingwave": {
+      "id": "rw-02",
+      "category": "REWRITE",
+      "sql": "SELECT id FROM `mysql`.`compat_users` WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": false,
+      "error_sql_state": "XX000",
+      "error_message": "Failed to prepare the statement\n\nCaused by:\n  sql parser error: expected identifier, found: `\nLINE 1: SELECT id FROM `mysql`.`compat_users` WHERE id = 1 LIMIT 1\n                       ^\n",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.331,
+      "note": "跨逻辑库名限定：设计上不允许/应拒绝，记现象不计入缺陷"
+    },
+    "dataflow_session": {
+      "id": "rw-02",
+      "category": "REWRITE",
+      "sql": "SELECT id FROM `mysql`.`compat_users` WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "cross-database statement is not supported: 'mysql' is not the current database 'rw'",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.134,
+      "note": "跨逻辑库名限定：设计上不允许/应拒绝，记现象不计入缺陷"
+    },
+    "dataflow_once": {
+      "id": "rw-02",
+      "category": "REWRITE",
+      "sql": "USE `rw` SELECT id FROM `mysql`.`compat_users` WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "XX000",
+      "error_message": "Failed to run the query\n\nCaused by:\n  sql parser error: expected identifier, found: `\nLINE 1: SELECT id FROM `mysql`.`compat_users` WHERE id = 1 LIMIT 1\n                       ^\n",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.375,
+      "note": "跨逻辑库名限定：设计上不允许/应拒绝，记现象不计入缺陷"
+    }
+  },
+  {
+    "id": "flush-01",
+    "category": "FLUSH",
+    "sql": "FLUSH",
+    "note": "Dataflow 设计上 1064；直连 RisingWave 成功",
+    "risingwave": {
+      "id": "flush-01",
+      "category": "FLUSH",
+      "sql": "FLUSH",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 17.959,
+      "note": "Dataflow 设计上 1064；直连 RisingWave 成功"
+    },
+    "dataflow_session": {
+      "id": "flush-01",
+      "category": "FLUSH",
+      "sql": "FLUSH",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1064,
+      "error_sql_state": "42000",
+      "error_message": "You have an error in your SQL syntax near 'FLUSH'",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.106,
+      "note": "Dataflow 设计上 1064；直连 RisingWave 成功"
+    },
+    "dataflow_once": {
+      "id": "flush-01",
+      "category": "FLUSH",
+      "sql": "USE `rw` FLUSH",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1064,
+      "error_sql_state": "42000",
+      "error_message": "You have an error in your SQL syntax near 'FLUSH'",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.064,
+      "note": "Dataflow 设计上 1064；直连 RisingWave 成功"
+    }
+  }
+]

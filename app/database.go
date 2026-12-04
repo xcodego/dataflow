@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -51,22 +52,58 @@ type DBIntOption struct{ Default, Min, Max int }
 
 // DBIntOptions 按类型列出数值型可选项，时间单位为秒。未指定时使用默认值，取值范围由服务端校验。
 // 默认值取一般线上配置：超时避免请求长时间挂起，连接池足够常规并发使用，空闲连接及时回收以免被中间的负载均衡器断开。
+// mysqlIntOptions 供 mysql / doris（MySQL 协议）共用。
+var mysqlIntOptions = map[string]DBIntOption{
+	"connect_timeout":    {5, 1, 300},
+	"read_timeout":       {30, 1, 3600},
+	"write_timeout":      {30, 1, 3600},
+	"max_open_conns":     {100, 1, 1000},
+	"max_idle_conns":     {50, 0, 1000},
+	"conn_max_lifetime":  {1800, 0, 86400},
+	"conn_max_idle_time": {300, 0, 86400},
+}
+
+// pgIntOptions 供 risingwave（PostgreSQL 协议）使用。
+var pgIntOptions = map[string]DBIntOption{
+	"connect_timeout":    {5, 1, 300},
+	"max_open_conns":     {100, 1, 1000},
+	"max_idle_conns":     {50, 0, 1000},
+	"conn_max_lifetime":  {1800, 0, 86400},
+	"conn_max_idle_time": {300, 0, 86400},
+}
+
+// clickhouseIntOptions：原生协议有 DialTimeout / ReadTimeout；写超时由转发 context 控制。
+var clickhouseIntOptions = map[string]DBIntOption{
+	"connect_timeout":    {5, 1, 300},
+	"read_timeout":       {30, 1, 3600},
+	"max_open_conns":     {100, 1, 1000},
+	"max_idle_conns":     {50, 0, 1000},
+	"conn_max_lifetime":  {1800, 0, 86400},
+	"conn_max_idle_time": {300, 0, 86400},
+}
+
 var DBIntOptions = map[string]map[string]DBIntOption{
-	"mysql": {
+	"mysql":      mysqlIntOptions,
+	"doris":      mysqlIntOptions,
+	"clickhouse": clickhouseIntOptions,
+	// risingwave 走 PostgreSQL 协议：连接池参数与 mysql 相同；单次查询超时由转发 context 控制，没有独立的读写超时选项。
+	"risingwave": pgIntOptions,
+	// kafka 按需拨号；connect_timeout 用于建连与 ping，conn_max_idle_time 是 Transport 空闲断开时间。
+	"kafka": {
 		"connect_timeout":    {5, 1, 300},
-		"read_timeout":       {30, 1, 3600},
-		"write_timeout":      {30, 1, 3600},
-		"max_open_conns":     {100, 1, 1000},
-		"max_idle_conns":     {50, 0, 1000},
-		"conn_max_lifetime":  {1800, 0, 86400},
 		"conn_max_idle_time": {300, 0, 86400},
 	},
-	// risingwave 走 PostgreSQL 协议：连接池参数与 mysql 相同；单次查询超时由转发 context 控制，没有独立的读写超时选项。
-	"risingwave": {
+	// rabbitmq：AMQP 建连；management_port 供 QUEUES / SHOW TABLES 走 Management HTTP API。
+	"rabbitmq": {
 		"connect_timeout":    {5, 1, 300},
-		"max_open_conns":     {100, 1, 1000},
-		"max_idle_conns":     {50, 0, 1000},
-		"conn_max_lifetime":  {1800, 0, 86400},
+		"conn_max_idle_time": {300, 0, 86400},
+		"management_port":    {15672, 1, 65535},
+	},
+	// s3：AWS S3 / S3 兼容（MinIO 等）；read_timeout 为单个 HTTP 请求总超时。
+	"s3": {
+		"connect_timeout":    {5, 1, 300},
+		"read_timeout":       {30, 1, 3600},
+		"max_idle_conns":     {50, 1, 1000},
 		"conn_max_idle_time": {300, 0, 86400},
 	},
 	"redis": {
@@ -191,16 +228,17 @@ func decryptPassword(name, enc string) (string, error) {
 
 // createSQL 生成去敏的 CREATE DATABASE 语句，密码固定显示为空字符串。
 // user、database 为空（如 redis）时省略；类型专属选项按名称排序附在最后。
+// s3 连 AWS 默认端点时可不填 host，此时省略 host / port。
 func (c DBConfig) createSQL() string {
 	quote := func(s string) string {
 		return "'" + strings.NewReplacer(`\`, `\\`, `'`, `''`).Replace(s) + "'"
 	}
-	opts := []string{
-		"type = " + quote(c.Type),
-		"host = " + quote(c.Host),
+	opts := []string{"type = " + quote(c.Type)}
+	if !(c.Type == "s3" && c.Host == "") {
+		opts = append(opts, "host = "+quote(c.Host))
 	}
-	// mongo 的端口写在 host 里，不单独输出 port
-	if c.Type != "mongo" && c.Type != "mongo_shared" {
+	// mongo 的端口写在 host 里；s3 无自定义 host 时也不输出 port
+	if c.Type != "mongo" && c.Type != "mongo_shared" && !(c.Type == "s3" && c.Host == "") {
 		opts = append(opts, "port = "+strconv.Itoa(c.Port))
 	}
 	if c.User != "" {
@@ -262,10 +300,14 @@ func (e *ESClient) do(ctx context.Context, method, path, contentType string, bod
 
 // Database 是一个已建立的外部数据库连接。按 Type 判断该用哪个客户端字段，其余字段为 nil：
 //
-//	mysql, risingwave              -> SQL（risingwave 为 PostgreSQL 协议，*sql.DB 经 pgx/stdlib）
+//	mysql, doris, clickhouse, risingwave -> SQL
+//	（doris 为 MySQL 协议；clickhouse 为原生协议经 clickhouse-go；risingwave 为 PostgreSQL 协议经 pgx/stdlib）
 //	redis, redis_cluster           -> Redis（redis 实际是 *redis.Client，redis_cluster 是 *redis.ClusterClient）
 //	elasticsearch                  -> ES（Elasticsearch 的 HTTP 客户端）
 //	mongo, mongo_shared            -> Mongo（mongo 连副本集，mongo_shared 连分片集群的 mongos，都是 *mongo.Client）
+//	kafka                          -> Kafka（*KafkaClient，segmentio/kafka-go）
+//	rabbitmq                       -> Rabbit（*RabbitClient，amqp091-go + Management HTTP）
+//	s3                             -> S3（*S3Client，aws-sdk-go-v2；含 MinIO 等兼容端点）
 type Database struct {
 	Name string
 	Type string
@@ -275,6 +317,9 @@ type Database struct {
 	Redis  redis.UniversalClient
 	ES     *ESClient
 	Mongo  *mongo.Client
+	Kafka  *KafkaClient
+	Rabbit *RabbitClient
+	S3     *S3Client
 	// cmds 缓存 redis 服务端的 COMMAND 表，首次成功读取后不再变化。
 	cmds atomic.Pointer[map[string]*redis.CommandInfo]
 }
@@ -315,6 +360,15 @@ func (d *Database) Close() error {
 		defer cancel()
 		return d.Mongo.Disconnect(ctx)
 	}
+	if d.Kafka != nil {
+		d.Kafka.Close()
+	}
+	if d.Rabbit != nil {
+		d.Rabbit.Close()
+	}
+	if d.S3 != nil {
+		d.S3.Close()
+	}
 	return nil
 }
 
@@ -345,6 +399,15 @@ func (d *Database) Ping(ctx context.Context) error {
 	if d.Mongo != nil {
 		return d.Mongo.Ping(ctx, nil)
 	}
+	if d.Kafka != nil {
+		return d.Kafka.Ping(ctx)
+	}
+	if d.Rabbit != nil {
+		return d.Rabbit.Ping(ctx)
+	}
+	if d.S3 != nil {
+		return d.S3.Ping(ctx)
+	}
 	return fmt.Errorf("database %s has no client", d.Name)
 }
 
@@ -357,7 +420,8 @@ func openDatabase(c DBConfig) (*Database, error) {
 		return nil, err
 	}
 	switch c.Type {
-	case "mysql":
+	case "mysql", "doris":
+		// doris 走 MySQL 协议，驱动与连接参数同 mysql。
 		cfg := mysql.NewConfig()
 		cfg.User = c.User
 		cfg.Passwd = c.Password
@@ -378,8 +442,26 @@ func openDatabase(c DBConfig) (*Database, error) {
 		d.SQL.SetConnMaxLifetime(c.durOpt("conn_max_lifetime"))
 		d.SQL.SetConnMaxIdleTime(c.durOpt("conn_max_idle_time"))
 		return d, nil
+	case "clickhouse":
+		// ClickHouse 原生协议（默认端口 9000）；tls=on 时启用 TLS。
+		d.SQL = clickhouse.OpenDB(&clickhouse.Options{
+			Addr: []string{addr},
+			Auth: clickhouse.Auth{
+				Database: c.Database,
+				Username: c.User,
+				Password: c.Password,
+			},
+			TLS:         tlsCfg,
+			DialTimeout: c.durOpt("connect_timeout"),
+			ReadTimeout: c.durOpt("read_timeout"),
+		})
+		d.SQL.SetMaxOpenConns(c.intOpt("max_open_conns"))
+		d.SQL.SetMaxIdleConns(c.intOpt("max_idle_conns"))
+		d.SQL.SetConnMaxLifetime(c.durOpt("conn_max_lifetime"))
+		d.SQL.SetConnMaxIdleTime(c.durOpt("conn_max_idle_time"))
+		return d, nil
 	case "risingwave":
-		// RisingWave 兼容 PostgreSQL 协议；默认 sslmode=disable，tls=on 时启用 TLS。
+		// RisingWave（PostgreSQL 协议）；默认 sslmode=disable，tls=on 时启用 TLS。
 		sslmode := "disable"
 		if tlsCfg != nil {
 			if tlsCfg.InsecureSkipVerify {
@@ -405,6 +487,24 @@ func openDatabase(c DBConfig) (*Database, error) {
 		d.SQL.SetMaxIdleConns(c.intOpt("max_idle_conns"))
 		d.SQL.SetConnMaxLifetime(c.durOpt("conn_max_lifetime"))
 		d.SQL.SetConnMaxIdleTime(c.durOpt("conn_max_idle_time"))
+		return d, nil
+	case "kafka":
+		d.Kafka, err = openKafka(c, tlsCfg)
+		if err != nil {
+			return nil, err
+		}
+		return d, nil
+	case "rabbitmq":
+		d.Rabbit, err = openRabbit(c, tlsCfg)
+		if err != nil {
+			return nil, err
+		}
+		return d, nil
+	case "s3":
+		d.S3, err = openS3(c, tlsCfg)
+		if err != nil {
+			return nil, err
+		}
 		return d, nil
 	case "redis":
 		index := 0

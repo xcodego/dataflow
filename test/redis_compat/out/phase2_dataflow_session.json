@@ -1,10 +1,10 @@
 {
   "name": "dataflow_session",
-  "started_at": "2026-12-04T12:24:58.041664+08:00",
-  "ended_at": "2026-12-04T12:24:58.084508+08:00",
+  "started_at": "2026-12-04T13:13:36.975431+08:00",
+  "ended_at": "2026-12-04T13:13:37.036818+08:00",
   "success": 95,
   "failed": 12,
-  "total_ms": 40.32499999999999,
+  "total_ms": 56.705000000000005,
   "results": [
     {
       "id": "str-01",
@@ -24,7 +24,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.411
+      "duration_ms": 0.42
     },
     {
       "id": "str-02",
@@ -44,7 +44,7 @@
           "hello"
         ]
       ],
-      "duration_ms": 0.378
+      "duration_ms": 0.387
     },
     {
       "id": "str-03",
@@ -64,7 +64,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.368,
+      "duration_ms": 0.37,
       "note": "双引号含空格"
     },
     {
@@ -85,7 +85,7 @@
           "v v"
         ]
       ],
-      "duration_ms": 0.403
+      "duration_ms": 0.28
     },
     {
       "id": "str-05",
@@ -105,7 +105,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.321,
+      "duration_ms": 0.446,
       "note": "单引号含空格"
     },
     {
@@ -126,7 +126,7 @@
           "v v"
         ]
       ],
-      "duration_ms": 0.337
+      "duration_ms": 0.545
     },
     {
       "id": "str-07",
@@ -146,7 +146,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.344,
+      "duration_ms": 0.531,
       "note": "参数含 #，redis 路径不得当注释剥掉"
     },
     {
@@ -167,7 +167,7 @@
           "value#1"
         ]
       ],
-      "duration_ms": 0.331
+      "duration_ms": 0.485
     },
     {
       "id": "str-09",
@@ -187,7 +187,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.397
+      "duration_ms": 0.616
     },
     {
       "id": "str-10",
@@ -218,7 +218,7 @@
           "two"
         ]
       ],
-      "duration_ms": 0.291,
+      "duration_ms": 0.527,
       "note": "部分缺失，value=NULL 行应省略"
     },
     {
@@ -239,7 +239,7 @@
           "11"
         ]
       ],
-      "duration_ms": 0.331
+      "duration_ms": 0.623
     },
     {
       "id": "str-12",
@@ -259,7 +259,7 @@
           "11"
         ]
       ],
-      "duration_ms": 0.323
+      "duration_ms": 0.471
     },
     {
       "id": "str-13",
@@ -279,7 +279,7 @@
           "hello_world"
         ]
       ],
-      "duration_ms": 0.255
+      "duration_ms": 0.472
     },
     {
       "id": "str-14",
@@ -299,7 +299,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.306
+      "duration_ms": 0.607
     },
     {
       "id": "str-15",
@@ -319,7 +319,7 @@
           "11"
         ]
       ],
-      "duration_ms": 0.485
+      "duration_ms": 0.545
     },
     {
       "id": "str-16",
@@ -339,7 +339,7 @@
           "10"
         ]
       ],
-      "duration_ms": 0.329
+      "duration_ms": 0.98
     },
     {
       "id": "str-17",
@@ -359,7 +359,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.289
+      "duration_ms": 0.618
     },
     {
       "id": "str-18",
@@ -379,7 +379,7 @@
           "0"
         ]
       ],
-      "duration_ms": 0.295
+      "duration_ms": 0.474
     },
     {
       "id": "str-19",
@@ -399,7 +399,7 @@
           "first"
         ]
       ],
-      "duration_ms": 0.379
+      "duration_ms": 0.46
     },
     {
       "id": "str-20",
@@ -419,7 +419,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.371
+      "duration_ms": 0.501
     },
     {
       "id": "str-21",
@@ -439,7 +439,7 @@
           "bye"
         ]
       ],
-      "duration_ms": 0.555
+      "duration_ms": 0.587
     },
     {
       "id": "str-22",
@@ -454,7 +454,7 @@
           "length": 0
         }
       ],
-      "duration_ms": 0.777,
+      "duration_ms": 0.565,
       "note": "已删除 → 零行"
     },
     {
@@ -470,7 +470,7 @@
           "length": 0
         }
       ],
-      "duration_ms": 0.374,
+      "duration_ms": 0.639,
       "note": "不存在 → 零行"
     },
     {
@@ -491,7 +491,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.352
+      "duration_ms": 0.424
     },
     {
       "id": "hash-02",
@@ -511,7 +511,7 @@
           "v2"
         ]
       ],
-      "duration_ms": 0.394
+      "duration_ms": 0.313
     },
     {
       "id": "hash-03",
@@ -542,7 +542,7 @@
           "v3"
         ]
       ],
-      "duration_ms": 0.271,
+      "duration_ms": 0.368,
       "note": "缺失 field 省略"
     },
     {
@@ -578,7 +578,7 @@
           "v3"
         ]
       ],
-      "duration_ms": 0.48
+      "duration_ms": 0.58
     },
     {
       "id": "hash-05",
@@ -598,7 +598,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.299
+      "duration_ms": 0.37
     },
     {
       "id": "hash-06",
@@ -618,7 +618,7 @@
           "0"
         ]
       ],
-      "duration_ms": 0.279
+      "duration_ms": 0.6
     },
     {
       "id": "hash-07",
@@ -638,7 +638,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.293
+      "duration_ms": 0.498
     },
     {
       "id": "hash-08",
@@ -658,7 +658,7 @@
           "5"
         ]
       ],
-      "duration_ms": 0.36
+      "duration_ms": 0.453
     },
     {
       "id": "hash-09",
@@ -678,7 +678,7 @@
           "8"
         ]
       ],
-      "duration_ms": 0.292
+      "duration_ms": 0.44
     },
     {
       "id": "hash-10",
@@ -698,7 +698,7 @@
           "8"
         ]
       ],
-      "duration_ms": 0.314
+      "duration_ms": 0.331
     },
     {
       "id": "hash-11",
@@ -718,7 +718,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.34
+      "duration_ms": 0.453
     },
     {
       "id": "hash-12",
@@ -753,7 +753,7 @@
           "v3"
         ]
       ],
-      "duration_ms": 0.468
+      "duration_ms": 0.739
     },
     {
       "id": "hash-13",
@@ -768,7 +768,7 @@
           "length": 0
         }
       ],
-      "duration_ms": 0.362,
+      "duration_ms": 0.437,
       "note": "已删 field → 零行"
     },
     {
@@ -789,7 +789,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.47
+      "duration_ms": 0.372
     },
     {
       "id": "list-02",
@@ -809,7 +809,7 @@
           "5"
         ]
       ],
-      "duration_ms": 0.319
+      "duration_ms": 0.334
     },
     {
       "id": "list-03",
@@ -841,7 +841,7 @@
           "e"
         ]
       ],
-      "duration_ms": 0.478
+      "duration_ms": 0.536
     },
     {
       "id": "list-04",
@@ -861,7 +861,7 @@
           "5"
         ]
       ],
-      "duration_ms": 0.298
+      "duration_ms": 0.292
     },
     {
       "id": "list-05",
@@ -881,7 +881,7 @@
           "a"
         ]
       ],
-      "duration_ms": 0.494
+      "duration_ms": 0.314
     },
     {
       "id": "list-06",
@@ -901,7 +901,7 @@
           "c"
         ]
       ],
-      "duration_ms": 0.425
+      "duration_ms": 0.295
     },
     {
       "id": "list-07",
@@ -921,7 +921,7 @@
           "a"
         ]
       ],
-      "duration_ms": 0.338
+      "duration_ms": 0.558
     },
     {
       "id": "list-08",
@@ -941,7 +941,7 @@
           "e"
         ]
       ],
-      "duration_ms": 0.284
+      "duration_ms": 0.652
     },
     {
       "id": "list-09",
@@ -967,7 +967,7 @@
           "d"
         ]
       ],
-      "duration_ms": 0.444
+      "duration_ms": 1.011
     },
     {
       "id": "list-10",
@@ -990,7 +990,7 @@
           "c"
         ]
       ],
-      "duration_ms": 0.318,
+      "duration_ms": 2.659,
       "note": "上限内小范围"
     },
     {
@@ -1011,7 +1011,7 @@
           "4"
         ]
       ],
-      "duration_ms": 0.635
+      "duration_ms": 0.86
     },
     {
       "id": "set-02",
@@ -1031,7 +1031,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.453
+      "duration_ms": 0.696
     },
     {
       "id": "set-03",
@@ -1060,7 +1060,7 @@
           "d"
         ]
       ],
-      "duration_ms": 0.479
+      "duration_ms": 0.91
     },
     {
       "id": "set-04",
@@ -1080,7 +1080,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.298
+      "duration_ms": 0.684
     },
     {
       "id": "set-05",
@@ -1100,7 +1100,7 @@
           "0"
         ]
       ],
-      "duration_ms": 0.287
+      "duration_ms": 0.497
     },
     {
       "id": "set-06",
@@ -1135,7 +1135,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.269,
+      "duration_ms": 0.495,
       "note": "不存在成员仍返回 value=0"
     },
     {
@@ -1156,7 +1156,7 @@
           "4"
         ]
       ],
-      "duration_ms": 0.283
+      "duration_ms": 0.552
     },
     {
       "id": "set-08",
@@ -1179,7 +1179,7 @@
           "d"
         ]
       ],
-      "duration_ms": 0.311
+      "duration_ms": 0.567
     },
     {
       "id": "set-09",
@@ -1199,7 +1199,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.288
+      "duration_ms": 0.444
     },
     {
       "id": "set-10",
@@ -1225,7 +1225,7 @@
           "d"
         ]
       ],
-      "duration_ms": 0.485
+      "duration_ms": 0.727
     },
     {
       "id": "zset-01",
@@ -1245,7 +1245,7 @@
           "5"
         ]
       ],
-      "duration_ms": 0.363
+      "duration_ms": 0.418
     },
     {
       "id": "zset-02",
@@ -1265,7 +1265,7 @@
           "5"
         ]
       ],
-      "duration_ms": 0.283
+      "duration_ms": 0.355
     },
     {
       "id": "zset-03",
@@ -1285,7 +1285,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.263
+      "duration_ms": 0.359
     },
     {
       "id": "zset-04",
@@ -1305,7 +1305,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.322
+      "duration_ms": 0.339
     },
     {
       "id": "zset-05",
@@ -1337,7 +1337,7 @@
           "e"
         ]
       ],
-      "duration_ms": 0.577
+      "duration_ms": 0.783
     },
     {
       "id": "zset-06",
@@ -1380,7 +1380,7 @@
           "5"
         ]
       ],
-      "duration_ms": 0.645
+      "duration_ms": 0.728
     },
     {
       "id": "zset-07",
@@ -1406,7 +1406,7 @@
           "c"
         ]
       ],
-      "duration_ms": 0.421
+      "duration_ms": 0.32
     },
     {
       "id": "zset-08",
@@ -1432,7 +1432,7 @@
           "d"
         ]
       ],
-      "duration_ms": 0.567
+      "duration_ms": 0.464
     },
     {
       "id": "zset-09",
@@ -1455,7 +1455,7 @@
           "c"
         ]
       ],
-      "duration_ms": 0.336
+      "duration_ms": 0.293
     },
     {
       "id": "zset-10",
@@ -1490,7 +1490,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.409
+      "duration_ms": 0.403
     },
     {
       "id": "zset-11",
@@ -1510,7 +1510,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.403
+      "duration_ms": 0.714
     },
     {
       "id": "zset-12",
@@ -1549,7 +1549,7 @@
           "5"
         ]
       ],
-      "duration_ms": 0.583
+      "duration_ms": 0.825
     },
     {
       "id": "key-01",
@@ -1569,7 +1569,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.275
+      "duration_ms": 0.373
     },
     {
       "id": "key-02",
@@ -1589,7 +1589,7 @@
           "string"
         ]
       ],
-      "duration_ms": 0.305
+      "duration_ms": 0.326
     },
     {
       "id": "key-03",
@@ -1609,7 +1609,7 @@
           "hash"
         ]
       ],
-      "duration_ms": 0.375
+      "duration_ms": 0.441
     },
     {
       "id": "key-04",
@@ -1629,7 +1629,7 @@
           "list"
         ]
       ],
-      "duration_ms": 0.713
+      "duration_ms": 0.475
     },
     {
       "id": "key-05",
@@ -1649,7 +1649,7 @@
           "set"
         ]
       ],
-      "duration_ms": 0.324
+      "duration_ms": 0.463
     },
     {
       "id": "key-06",
@@ -1669,7 +1669,7 @@
           "zset"
         ]
       ],
-      "duration_ms": 0.279
+      "duration_ms": 0.5
     },
     {
       "id": "key-07",
@@ -1689,7 +1689,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.338
+      "duration_ms": 0.48
     },
     {
       "id": "key-08",
@@ -1709,7 +1709,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.335
+      "duration_ms": 0.362
     },
     {
       "id": "key-09",
@@ -1729,7 +1729,7 @@
           "60"
         ]
       ],
-      "duration_ms": 0.263,
+      "duration_ms": 0.596,
       "note": "TTL 为动态值，对比时放宽为同号段"
     },
     {
@@ -1750,7 +1750,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.609
+      "duration_ms": 0.426
     },
     {
       "id": "key-11",
@@ -1770,7 +1770,7 @@
           "0"
         ]
       ],
-      "duration_ms": 0.474
+      "duration_ms": 0.382
     },
     {
       "id": "scan-01",
@@ -1790,7 +1790,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.363
+      "duration_ms": 0.438
     },
     {
       "id": "scan-02",
@@ -1810,7 +1810,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.307
+      "duration_ms": 0.48
     },
     {
       "id": "scan-03",
@@ -1830,7 +1830,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.317
+      "duration_ms": 0.378
     },
     {
       "id": "scan-04",
@@ -1861,7 +1861,7 @@
           "compat:scan:k2"
         ]
       ],
-      "duration_ms": 0.412
+      "duration_ms": 0.383
     },
     {
       "id": "scan-05",
@@ -1881,7 +1881,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.32
+      "duration_ms": 0.679
     },
     {
       "id": "scan-06",
@@ -1925,7 +1925,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.275
+      "duration_ms": 0.591
     },
     {
       "id": "scan-07",
@@ -1945,7 +1945,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.382
+      "duration_ms": 0.454
     },
     {
       "id": "scan-08",
@@ -1980,7 +1980,7 @@
           "m3"
         ]
       ],
-      "duration_ms": 0.445
+      "duration_ms": 0.408
     },
     {
       "id": "scan-09",
@@ -2000,7 +2000,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.375
+      "duration_ms": 0.507
     },
     {
       "id": "scan-10",
@@ -2044,7 +2044,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.288
+      "duration_ms": 0.456
     },
     {
       "id": "limit-ok-01",
@@ -2079,7 +2079,7 @@
           "v3"
         ]
       ],
-      "duration_ms": 0.508,
+      "duration_ms": 1.015,
       "note": "字段数远小于 max_redis_count"
     },
     {
@@ -2106,7 +2106,7 @@
           "d"
         ]
       ],
-      "duration_ms": 0.334
+      "duration_ms": 0.333
     },
     {
       "id": "limit-ok-03",
@@ -2135,7 +2135,7 @@
           "e"
         ]
       ],
-      "duration_ms": 0.257
+      "duration_ms": 0.488
     },
     {
       "id": "limit-ok-04",
@@ -2162,7 +2162,7 @@
           "compat:scan:other"
         ]
       ],
-      "duration_ms": 0.252
+      "duration_ms": 0.457
     },
     {
       "id": "err-01",
@@ -2172,7 +2172,7 @@
       "error_number": 1064,
       "error_sql_state": "42000",
       "error_message": "wrong number of arguments for 'GET' command",
-      "duration_ms": 0.061,
+      "duration_ms": 0.077,
       "note": "arity 不足"
     },
     {
@@ -2183,7 +2183,7 @@
       "error_number": 1064,
       "error_sql_state": "42000",
       "error_message": "wrong number of arguments for 'SET' command",
-      "duration_ms": 0.043,
+      "duration_ms": 0.074,
       "note": "arity 不足"
     },
     {
@@ -2194,7 +2194,7 @@
       "error_number": 1064,
       "error_sql_state": "42000",
       "error_message": "unknown redis command 'NOTACOMMAND'",
-      "duration_ms": 0.085,
+      "duration_ms": 0.111,
       "note": "未知命令"
     },
     {
@@ -2205,7 +2205,7 @@
       "error_number": 1105,
       "error_sql_state": "HY000",
       "error_message": "WRONGTYPE Operation against a key holding the wrong kind of value",
-      "duration_ms": 0.283,
+      "duration_ms": 0.319,
       "note": "WRONGTYPE：对 string 做 hash 操作"
     },
     {
@@ -2216,7 +2216,7 @@
       "error_number": 1105,
       "error_sql_state": "HY000",
       "error_message": "WRONGTYPE Operation against a key holding the wrong kind of value",
-      "duration_ms": 0.252,
+      "duration_ms": 0.33,
       "note": "WRONGTYPE"
     },
     {
@@ -2227,7 +2227,7 @@
       "error_number": 1105,
       "error_sql_state": "HY000",
       "error_message": "WRONGTYPE Operation against a key holding the wrong kind of value",
-      "duration_ms": 0.229,
+      "duration_ms": 0.417,
       "note": "WRONGTYPE"
     },
     {
@@ -2238,7 +2238,7 @@
       "error_number": 1105,
       "error_sql_state": "HY000",
       "error_message": "WRONGTYPE Operation against a key holding the wrong kind of value",
-      "duration_ms": 0.305,
+      "duration_ms": 0.581,
       "note": "WRONGTYPE"
     },
     {
@@ -2259,7 +2259,7 @@
           "1001"
         ]
       ],
-      "duration_ms": 1.248,
+      "duration_ms": 2.418,
       "note": "写入 1001 字段供超限 HGETALL",
       "guard": true
     },
@@ -2271,7 +2271,7 @@
       "error_number": 1105,
       "error_sql_state": "HY000",
       "error_message": "HGETALL requests 1001 elements, exceeds the maximum allowed 1000 (max_redis_count)",
-      "duration_ms": 0.321,
+      "duration_ms": 0.57,
       "note": "超 max_redis_count → 1105 且未读出",
       "guard": true
     },
@@ -2293,7 +2293,7 @@
           "1001"
         ]
       ],
-      "duration_ms": 0.985,
+      "duration_ms": 0.659,
       "note": "写入 1001 成员供超限 SMEMBERS",
       "guard": true
     },
@@ -2305,7 +2305,7 @@
       "error_number": 1105,
       "error_sql_state": "HY000",
       "error_message": "SMEMBERS requests 1001 elements, exceeds the maximum allowed 1000 (max_redis_count)",
-      "duration_ms": 0.348,
+      "duration_ms": 0.303,
       "note": "超 max_redis_count",
       "guard": true
     },
@@ -2317,7 +2317,7 @@
       "error_number": 1105,
       "error_sql_state": "HY000",
       "error_message": "LRANGE requests 1001 elements, exceeds the maximum allowed 1000 (max_redis_count)",
-      "duration_ms": 0.159,
+      "duration_ms": 0.077,
       "note": "请求范围 1001 \u003e max_redis_count",
       "guard": true
     },
@@ -2329,7 +2329,7 @@
       "error_number": 1105,
       "error_sql_state": "HY000",
       "error_message": "MGET requests 1001 elements, exceeds the maximum allowed 1000 (max_redis_count)",
-      "duration_ms": 0.803,
+      "duration_ms": 1.177,
       "note": "MGET 1001 keys",
       "guard": true
     },
@@ -2341,7 +2341,7 @@
       "error_number": 1105,
       "error_sql_state": "HY000",
       "error_message": "SCAN requests 1001 elements, exceeds the maximum allowed 1000 (max_redis_count)",
-      "duration_ms": 0.096,
+      "duration_ms": 0.09,
       "note": "COUNT 超限",
       "guard": true
     }

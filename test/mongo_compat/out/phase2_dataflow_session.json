@@ -1,0 +1,1163 @@
+{
+  "name": "dataflow_session",
+  "started_at": "2026-12-04T14:00:34.518633+08:00",
+  "ended_at": "2026-12-04T14:00:34.594646+08:00",
+  "success": 40,
+  "failed": 11,
+  "skipped": 0,
+  "total_ms": 74.049,
+  "results": [
+    {
+      "id": "ddl-01",
+      "category": "DDL",
+      "sql": "DROP TABLE IF EXISTS compat_mongo_users",
+      "ok": true,
+      "duration_ms": 1.852
+    },
+    {
+      "id": "ddl-02",
+      "category": "DDL",
+      "sql": "DROP TABLE IF EXISTS compat_mongo_logs",
+      "ok": true,
+      "duration_ms": 2.802
+    },
+    {
+      "id": "ddl-03",
+      "category": "DDL",
+      "sql": "DROP TABLE IF EXISTS compat_mongo_tmp",
+      "ok": true,
+      "duration_ms": 0.631
+    },
+    {
+      "id": "ins-01",
+      "category": "INSERT",
+      "sql": "INSERT INTO compat_mongo_users (name, age, active, score, created_at, `user.id`, `user.city`, level) VALUES\n('Alice', 30, TRUE, 9.5, '2024-01-02 03:04:05', 7, 'Tokyo', 'info'),\n('Bob', 25, FALSE, 8.0, '2024-02-03 04:05:06', 8, 'Osaka', 'warn')",
+      "ok": true,
+      "duration_ms": 7.169
+    },
+    {
+      "id": "ins-02",
+      "category": "INSERT",
+      "sql": "INSERT INTO compat_mongo_users (_id, name, age, active, score, created_at, `user.id`, `user.city`, level) VALUES\n('carol', 'Carol', 40, TRUE, 7.5, '2024-03-04 05:06:07', 9, 'Kyoto', 'info')",
+      "ok": true,
+      "duration_ms": 3.365
+    },
+    {
+      "id": "ins-03",
+      "category": "INSERT",
+      "sql": "INSERT INTO compat_mongo_logs (level, msg, n) VALUES\n('info', 'hello world', 1),\n('warn', 'bye world', 2),\n('info', 'hello there', 3)",
+      "ok": true,
+      "duration_ms": 11.577
+    },
+    {
+      "id": "ins-04",
+      "category": "INSERT",
+      "sql": "INSERT INTO compat_mongo_users (_id, name, age) VALUES ('carol', 'Dup', 1)",
+      "ok": false,
+      "error_number": 1062,
+      "error_sql_state": "23000",
+      "error_message": "Duplicate entry on database 'mongo': bulk write exception: write errors: [E11000 duplicate key error collection: kgame.compat_mongo_users index: _id_ dup key: { _id: \"carol\" }]",
+      "duration_ms": 1.449,
+      "note": "重复 _id → 1062"
+    },
+    {
+      "id": "ddl-04",
+      "category": "DDL",
+      "sql": "SHOW TABLES LIKE 'compat_mongo_%'",
+      "ok": true,
+      "columns": [
+        {
+          "name": "Tables_in_mongo (compat_mongo_%)",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "compat_mongo_logs"
+        ],
+        [
+          "compat_mongo_users"
+        ]
+      ],
+      "duration_ms": 0.957
+    },
+    {
+      "id": "ddl-05",
+      "category": "DDL",
+      "sql": "SHOW COLUMNS FROM compat_mongo_users",
+      "ok": true,
+      "columns": [
+        {
+          "name": "Field",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "Type",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "Null",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "Key",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "Default",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "Extra",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "_id",
+          "json",
+          "NO",
+          "PRI",
+          "NULL",
+          ""
+        ],
+        [
+          "active",
+          "tinyint(1)",
+          "YES",
+          "",
+          "NULL",
+          ""
+        ],
+        [
+          "age",
+          "bigint",
+          "YES",
+          "",
+          "NULL",
+          ""
+        ],
+        [
+          "created_at",
+          "text",
+          "YES",
+          "",
+          "NULL",
+          ""
+        ],
+        [
+          "level",
+          "text",
+          "YES",
+          "",
+          "NULL",
+          ""
+        ],
+        [
+          "name",
+          "text",
+          "YES",
+          "",
+          "NULL",
+          ""
+        ],
+        [
+          "score",
+          "double",
+          "YES",
+          "",
+          "NULL",
+          ""
+        ],
+        [
+          "user.city",
+          "text",
+          "YES",
+          "",
+          "NULL",
+          ""
+        ],
+        [
+          "user.id",
+          "bigint",
+          "YES",
+          "",
+          "NULL",
+          ""
+        ]
+      ],
+      "duration_ms": 1.436,
+      "note": "采样列形态；直连只做会话/一次性"
+    },
+    {
+      "id": "ddl-06",
+      "category": "DDL",
+      "sql": "SHOW CREATE TABLE compat_mongo_users",
+      "ok": true,
+      "columns": [
+        {
+          "name": "Table",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "Create Table",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "compat_mongo_users",
+          "CREATE TABLE `compat_mongo_users` (\n  `_id` json NOT NULL COMMENT 'bson type: mixed',\n  `active` tinyint(1) DEFAULT NULL COMMENT 'bson type: bool',\n  `age` bigint DEFAULT NULL COMMENT 'bson type: long',\n  `created_at` text DEFAULT NULL COMMENT 'bson type: string',\n  `level` text DEFAULT NULL COMMENT 'bson type: string',\n  `name` text DEFAULT NULL COMMENT 'bson type: string',\n  `score` double DEFAULT NULL COMMENT 'bson type: double',\n  `user.city` text DEFAULT NULL COMMENT 'bson type: string',\n  `user.id` bigint DEFAULT NULL COMMENT 'bson type: long',\n  PRIMARY KEY (`_id`)\n) ENGINE=MongoDB DEFAULT CHARSET=utf8mb4"
+        ]
+      ],
+      "duration_ms": 1.102,
+      "note": "CREATE 文本采样依赖；直连跳过"
+    },
+    {
+      "id": "ddl-07",
+      "category": "DDL",
+      "sql": "INSERT INTO compat_mongo_tmp (_id, k, v) VALUES ('t1', 'x', 1)",
+      "ok": true,
+      "duration_ms": 10.827
+    },
+    {
+      "id": "ddl-08",
+      "category": "DDL",
+      "sql": "DROP TABLE compat_mongo_tmp",
+      "ok": true,
+      "duration_ms": 2.839
+    },
+    {
+      "id": "ddl-09",
+      "category": "DDL",
+      "sql": "DROP TABLE IF EXISTS compat_mongo_tmp",
+      "ok": true,
+      "duration_ms": 0.616
+    },
+    {
+      "id": "sel-01",
+      "category": "SELECT",
+      "sql": "SELECT name, age, active, score, `user.city`, level FROM compat_mongo_users ORDER BY name ASC LIMIT 10",
+      "ok": true,
+      "columns": [
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "age",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "active",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "score",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "user.city",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "level",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "Alice",
+          "30",
+          "1",
+          "9.5",
+          "Tokyo",
+          "info"
+        ],
+        [
+          "Bob",
+          "25",
+          "0",
+          "8",
+          "Osaka",
+          "warn"
+        ],
+        [
+          "Carol",
+          "40",
+          "1",
+          "7.5",
+          "Kyoto",
+          "info"
+        ]
+      ],
+      "duration_ms": 0.887
+    },
+    {
+      "id": "sel-02",
+      "category": "SELECT",
+      "sql": "SELECT name, age FROM compat_mongo_users WHERE age \u003e= 30 ORDER BY age DESC LIMIT 10",
+      "ok": true,
+      "columns": [
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "age",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "Carol",
+          "40"
+        ],
+        [
+          "Alice",
+          "30"
+        ]
+      ],
+      "duration_ms": 1.153
+    },
+    {
+      "id": "sel-03",
+      "category": "SELECT",
+      "sql": "SELECT name FROM compat_mongo_users WHERE name = 'Alice' LIMIT 5",
+      "ok": true,
+      "columns": [
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "Alice"
+        ]
+      ],
+      "duration_ms": 0.778
+    },
+    {
+      "id": "sel-04",
+      "category": "SELECT",
+      "sql": "SELECT name, age FROM compat_mongo_users WHERE age BETWEEN 26 AND 35 LIMIT 10",
+      "ok": true,
+      "columns": [
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "age",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "Alice",
+          "30"
+        ]
+      ],
+      "duration_ms": 0.805
+    },
+    {
+      "id": "sel-05",
+      "category": "SELECT",
+      "sql": "SELECT name FROM compat_mongo_users WHERE `user.city` IN ('Tokyo', 'Kyoto') ORDER BY name LIMIT 10",
+      "ok": true,
+      "columns": [
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "Alice"
+        ],
+        [
+          "Carol"
+        ]
+      ],
+      "duration_ms": 1.121
+    },
+    {
+      "id": "sel-06",
+      "category": "SELECT",
+      "sql": "SELECT name FROM compat_mongo_users WHERE name LIKE 'A%' LIMIT 10",
+      "ok": true,
+      "columns": [
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "Alice"
+        ]
+      ],
+      "duration_ms": 0.605
+    },
+    {
+      "id": "sel-07",
+      "category": "SELECT",
+      "sql": "SELECT level, msg FROM compat_mongo_logs WHERE msg MATCH 'hello' ORDER BY n ASC LIMIT 10",
+      "ok": true,
+      "columns": [
+        {
+          "name": "level",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "msg",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "info",
+          "hello world"
+        ],
+        [
+          "info",
+          "hello there"
+        ]
+      ],
+      "duration_ms": 0.744
+    },
+    {
+      "id": "sel-08",
+      "category": "SELECT",
+      "sql": "SELECT name, age FROM compat_mongo_users WHERE active = TRUE ORDER BY name LIMIT 10",
+      "ok": true,
+      "columns": [
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "age",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "Alice",
+          "30"
+        ],
+        [
+          "Carol",
+          "40"
+        ]
+      ],
+      "duration_ms": 0.654
+    },
+    {
+      "id": "sel-09",
+      "category": "SELECT",
+      "sql": "SELECT name FROM compat_mongo_users WHERE name = 'no_such' LIMIT 5",
+      "ok": true,
+      "columns": [
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "duration_ms": 0.993,
+      "note": "空结果"
+    },
+    {
+      "id": "sel-10",
+      "category": "SELECT",
+      "sql": "SELECT name, age FROM compat_mongo_users ORDER BY age ASC LIMIT 1 OFFSET 1",
+      "ok": true,
+      "columns": [
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "age",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "Alice",
+          "30"
+        ]
+      ],
+      "duration_ms": 1.419
+    },
+    {
+      "id": "sel-11",
+      "category": "SELECT",
+      "sql": "SELECT name, age + 1 AS age1, UPPER(level) AS lv FROM compat_mongo_users WHERE name = 'Alice' LIMIT 5",
+      "ok": true,
+      "columns": [
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "age1",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "lv",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "Alice",
+          "31",
+          "INFO"
+        ]
+      ],
+      "duration_ms": 0.672,
+      "note": "网关表达式列"
+    },
+    {
+      "id": "sel-12",
+      "category": "SELECT",
+      "sql": "SELECT _id, name FROM compat_mongo_users WHERE _id = 'carol' LIMIT 5",
+      "ok": true,
+      "columns": [
+        {
+          "name": "_id",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "carol",
+          "Carol"
+        ]
+      ],
+      "duration_ms": 0.541,
+      "note": "mongo 可用 _id"
+    },
+    {
+      "id": "sel-13",
+      "category": "SELECT",
+      "sql": "SELECT level, msg FROM compat_mongo_logs WHERE msg LIKE '%hello%' ORDER BY n ASC LIMIT 10",
+      "ok": true,
+      "columns": [
+        {
+          "name": "level",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "msg",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "info",
+          "hello world"
+        ],
+        [
+          "info",
+          "hello there"
+        ]
+      ],
+      "duration_ms": 0.65,
+      "note": "mongo LIKE→正则"
+    },
+    {
+      "id": "agg-01",
+      "category": "AGG",
+      "sql": "SELECT COUNT(*) FROM compat_mongo_users",
+      "ok": true,
+      "columns": [
+        {
+          "name": "COUNT(*)",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "3"
+        ]
+      ],
+      "duration_ms": 0.814
+    },
+    {
+      "id": "agg-02",
+      "category": "AGG",
+      "sql": "SELECT COUNT(*) FROM compat_mongo_users WHERE active = TRUE",
+      "ok": true,
+      "columns": [
+        {
+          "name": "COUNT(*)",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "2"
+        ]
+      ],
+      "duration_ms": 0.788
+    },
+    {
+      "id": "agg-03",
+      "category": "AGG",
+      "sql": "SELECT AVG(score), MAX(age), MIN(age), SUM(age) FROM compat_mongo_users",
+      "ok": true,
+      "columns": [
+        {
+          "name": "AVG(score)",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "MAX(age)",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "MIN(age)",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "SUM(age)",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "8.333333333333334",
+          "40",
+          "25",
+          "95"
+        ]
+      ],
+      "duration_ms": 0.621
+    },
+    {
+      "id": "agg-04",
+      "category": "AGG",
+      "sql": "SELECT COUNT(*) FROM compat_mongo_logs WHERE level = 'info'",
+      "ok": true,
+      "columns": [
+        {
+          "name": "COUNT(*)",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "2"
+        ]
+      ],
+      "duration_ms": 0.655
+    },
+    {
+      "id": "upd-01",
+      "category": "UPDATE",
+      "sql": "UPDATE compat_mongo_users SET age = 31, `user.city` = 'Nara' WHERE name = 'Alice'",
+      "ok": true,
+      "duration_ms": 2.321
+    },
+    {
+      "id": "upd-02",
+      "category": "UPDATE",
+      "sql": "SELECT name, age, `user.city` FROM compat_mongo_users WHERE name = 'Alice' LIMIT 5",
+      "ok": true,
+      "columns": [
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "age",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "user.city",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "Alice",
+          "31",
+          "Nara"
+        ]
+      ],
+      "duration_ms": 0.882
+    },
+    {
+      "id": "del-01",
+      "category": "DELETE",
+      "sql": "DELETE FROM compat_mongo_users WHERE name = 'Bob'",
+      "ok": true,
+      "duration_ms": 2.395
+    },
+    {
+      "id": "del-02",
+      "category": "DELETE",
+      "sql": "SELECT name FROM compat_mongo_users ORDER BY name LIMIT 10",
+      "ok": true,
+      "columns": [
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "Alice"
+        ],
+        [
+          "Carol"
+        ]
+      ],
+      "duration_ms": 0.686
+    },
+    {
+      "id": "sh-01",
+      "category": "SHELL",
+      "sql": "db.runCommand({ ping: 1 })",
+      "ok": true,
+      "columns": [
+        {
+          "name": "ok",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "$clusterTime",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "operationTime",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "{\"clusterTime\":\"2026-12-04 06:00:34\",\"signature\":{\"hash\":\"��K�\\u003c�������\\u0013\\u0012�D��--\",\"keyId\":7715047318558343174}}",
+          "2026-12-04 06:00:34"
+        ]
+      ],
+      "duration_ms": 0.37,
+      "note": "应答列形态以 Dataflow 双路径为准"
+    },
+    {
+      "id": "sh-02",
+      "category": "SHELL",
+      "sql": "db.compat_mongo_logs.countDocuments({ level: 'info' })",
+      "ok": true,
+      "columns": [
+        {
+          "name": "n",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "2"
+        ]
+      ],
+      "duration_ms": 0.83
+    },
+    {
+      "id": "sh-03",
+      "category": "SHELL",
+      "sql": "db.compat_mongo_users.find({ name: 'Carol' }).limit(5)",
+      "ok": true,
+      "columns": [
+        {
+          "name": "_id",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "active",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "score",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "created_at",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "user",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "level",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "age",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "carol",
+          "1",
+          "7.5",
+          "2024-03-04 05:06:07",
+          "{\"city\":\"Kyoto\",\"id\":9}",
+          "info",
+          "Carol",
+          "40"
+        ]
+      ],
+      "duration_ms": 0.821,
+      "note": "shell find 列展开；双路径对比"
+    },
+    {
+      "id": "sh-04",
+      "category": "SHELL",
+      "sql": "db.compat_mongo_users.updateOne({ name: 'Carol' }, { $set: { score: 7.75 } })",
+      "ok": true,
+      "columns": [
+        {
+          "name": "acknowledged",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "modifiedCount",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "matchedCount",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "upsertedCount",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "true",
+          "1",
+          "1",
+          "0"
+        ]
+      ],
+      "duration_ms": 1.663,
+      "note": "shell 结果列形态；副作用由 sh-05 校验（双路径）"
+    },
+    {
+      "id": "sh-05",
+      "category": "SHELL",
+      "sql": "SELECT name, score FROM compat_mongo_users WHERE name = 'Carol' LIMIT 5",
+      "ok": true,
+      "columns": [
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "score",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "Carol",
+          "7.75"
+        ]
+      ],
+      "duration_ms": 0.675,
+      "note": "依赖 sh-04；直连跳过，只比会话/一次性"
+    },
+    {
+      "id": "err-01",
+      "category": "ERROR",
+      "sql": "SHOW COLUMNS FROM compat_mongo_no_such",
+      "ok": false,
+      "error_number": 1146,
+      "error_sql_state": "42S02",
+      "error_message": "Table 'mongo.compat_mongo_no_such' doesn't exist",
+      "duration_ms": 0.552,
+      "note": "未知集合 SHOW COLUMNS → 1146"
+    },
+    {
+      "id": "err-02",
+      "category": "ERROR",
+      "sql": "SELECT name FROM compat_mongo_no_such LIMIT 5",
+      "ok": true,
+      "columns": [
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "duration_ms": 0.487,
+      "note": "未知集合 SELECT → 空结果"
+    },
+    {
+      "id": "err-03",
+      "category": "ERROR",
+      "sql": "DROP TABLE compat_mongo_no_such",
+      "ok": false,
+      "error_number": 1146,
+      "error_sql_state": "42S02",
+      "error_message": "Table 'mongo.compat_mongo_no_such' doesn't exist",
+      "duration_ms": 0.39,
+      "note": "未知集合 DROP → 1146"
+    },
+    {
+      "id": "err-04",
+      "category": "ERROR",
+      "sql": "CREATE TABLE compat_mongo_x (a INT)",
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "forwarding statements to mongodb database 'mongo' is not supported yet",
+      "duration_ms": 0.061,
+      "note": "CREATE TABLE 不支持"
+    },
+    {
+      "id": "err-05",
+      "category": "ERROR",
+      "sql": "SELECT name, age FROM compat_mongo_users GROUP BY name LIMIT 10",
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "GROUP is not supported on mongodb",
+      "duration_ms": 0.177,
+      "note": "GROUP BY 不支持"
+    },
+    {
+      "id": "err-06",
+      "category": "ERROR",
+      "sql": "SELEC name FROM compat_mongo_users LIMIT 1",
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "forwarding statements to mongodb database 'mongo' is not supported yet",
+      "duration_ms": 0.058,
+      "note": "语法错误"
+    },
+    {
+      "id": "grd-01",
+      "category": "GUARD",
+      "sql": "SELECT name, age FROM compat_mongo_users",
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "SELECT must have a LIMIT clause, limit is at most 10000",
+      "duration_ms": 0.082,
+      "note": "无 LIMIT → 1105",
+      "guard": true
+    },
+    {
+      "id": "grd-02",
+      "category": "GUARD",
+      "sql": "SELECT name FROM compat_mongo_users LIMIT 10001",
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "LIMIT 10001 exceeds the maximum allowed 10000",
+      "duration_ms": 0.075,
+      "note": "超大 LIMIT → 1105",
+      "guard": true
+    },
+    {
+      "id": "grd-03",
+      "category": "GUARD",
+      "sql": "SELECT name FROM compat_mongo_users LIMIT 1 OFFSET 100000",
+      "ok": true,
+      "columns": [
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "duration_ms": 0.639,
+      "note": "超大 OFFSET → 1105",
+      "guard": true
+    },
+    {
+      "id": "grd-04",
+      "category": "GUARD",
+      "sql": "UPDATE compat_mongo_users SET age = 1",
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "UPDATE must have a WHERE clause",
+      "duration_ms": 0.113,
+      "note": "无 WHERE UPDATE → 1105",
+      "guard": true
+    },
+    {
+      "id": "grd-05",
+      "category": "GUARD",
+      "sql": "DELETE FROM compat_mongo_users",
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "DELETE must have a WHERE clause",
+      "duration_ms": 0.113,
+      "note": "无 WHERE DELETE → 1105",
+      "guard": true
+    },
+    {
+      "id": "grd-06",
+      "category": "GUARD",
+      "sql": "SELECT a.name FROM compat_mongo_users a JOIN compat_mongo_logs b ON a.name = b.level LIMIT 10",
+      "ok": false,
+      "error_number": 1064,
+      "error_sql_state": "42000",
+      "error_message": "You have an error in your SQL syntax near 'a'",
+      "duration_ms": 0.137,
+      "note": "JOIN 不支持",
+      "guard": true
+    }
+  ]
+}

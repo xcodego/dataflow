@@ -65,7 +65,7 @@ func TestCreateDropDatabase(t *testing.T) {
 		{"create if not exists", "CREATE DATABASE IF NOT EXISTS db WITH (" + good + ")", 0, 0},
 		{"wrong password", create("bad", "type='mysql', host='127.0.0.1', port="+itoa(port)+", user='root', password='x', database='shop'"), 0xff, 1105},
 		{"unreachable", create("dead", "type='mysql', host='127.0.0.1', port=1, user='root', database='shop'"), 0xff, 1105},
-		{"bad type", create("pg", "type='postgres', host='h', user='u', database='d'"), 0xff, 1105},
+		{"bad type", create("pg", "type='oracle', host='h', user='u', database='d'"), 0xff, 1105},
 		{"missing type", create("x", "host='h', user='u', database='d'"), 0xff, 1105},
 		{"missing host", create("x", "type='mysql', user='u', database='d'"), 0xff, 1105},
 		{"bad port", create("x", "type='mysql', host='h', port=70000, user='u', database='d'"), 0xff, 1105},
@@ -383,7 +383,7 @@ func TestShowTablesES(t *testing.T) {
 	}
 
 	got := run(t, c, buf, "SHOW TABLES FROM e")
-	if want := [][]string{{"app"}, {"logs-1"}, {"logs-2"}, {"old"}}; got.kind != 'r' || !reflect.DeepEqual(got.cols, []string{"Tables_in_e"}) || !reflect.DeepEqual(got.rows, want) {
+	if want := [][]string{{"app"}, {"logs-1"}, {"logs-2"}, {"old"}}; got.kind != 'r' || !reflect.DeepEqual(got.cols, []string{"Tables"}) || !reflect.DeepEqual(got.rows, want) {
 		t.Errorf("show tables: %+v", got)
 	}
 	if path != "/_cat/indices" {
@@ -392,7 +392,7 @@ func TestShowTablesES(t *testing.T) {
 	run(t, c, buf, "USE e")
 	got = run(t, c, buf, "SHOW FULL TABLES LIKE 'logs-_'")
 	if want := [][]string{{"logs-1", "BASE TABLE"}, {"logs-2", "BASE TABLE"}}; got.kind != 'r' ||
-		!reflect.DeepEqual(got.cols, []string{"Tables_in_e (logs-_)", "Table_type"}) || !reflect.DeepEqual(got.rows, want) {
+		!reflect.DeepEqual(got.cols, []string{"Tables", "Table_type"}) || !reflect.DeepEqual(got.rows, want) {
 		t.Errorf("show full tables like: %+v", got)
 	}
 	if got = run(t, c, buf, "SHOW TABLES LIKE 'x'"); got.kind != 'r' || len(got.rows) != 0 {
@@ -476,17 +476,18 @@ func TestShowCreateTableES(t *testing.T) {
 		"  `user.geo` json DEFAULT NULL COMMENT 'es type: geo_point',\n" +
 		"  `user.id` bigint unsigned DEFAULT NULL COMMENT 'es type: unsigned_long'\n" +
 		") ENGINE=Elasticsearch DEFAULT CHARSET=utf8mb4"
-	// 无会话 USE 时：SHOW 虽走网关，但无目标库；USE name 前缀也会被忽略
+	// 无会话 USE 时：裸 SHOW 无目标库 → 1105；USE name SHOW 用 name 作目标库
 	if got := run(t, c, buf, "SHOW CREATE TABLE e.logs"); got.kind != 0xff || got.code != 1105 {
 		t.Errorf("unsupported without session: %+v", got)
 	}
-	if got := run(t, c, buf, "USE e SHOW CREATE TABLE logs"); got.kind != 0xff || got.code != 1105 {
-		t.Errorf("USE name SHOW ignores name without session: %+v", got)
+	if got := run(t, c, buf, "USE e SHOW CREATE TABLE logs"); got.kind != 'r' || len(got.rows) != 1 ||
+		got.rows[0][0] != "logs" || got.rows[0][1] != want {
+		t.Errorf("USE name SHOW targets name without session: %+v", got)
 	}
 	run(t, c, buf, "USE e")
 	for _, sql := range []string{
 		"SHOW CREATE TABLE logs", "SHOW CREATE TABLE e.logs", "show create table `e`.`logs`;",
-		"USE other SHOW CREATE TABLE logs", // 前缀 name 忽略，仍用会话库 e
+		"USE e SHOW CREATE TABLE logs", // 前缀 name 选库，网关按后端类型执行
 	} {
 		got := run(t, c, buf, sql)
 		if got.kind != 'r' || !reflect.DeepEqual(got.cols, []string{"Table", "Create Table"}) || len(got.rows) != 1 ||
@@ -494,13 +495,16 @@ func TestShowCreateTableES(t *testing.T) {
 			t.Errorf("%q: %+v\nwant %q", sql, got, want)
 		}
 	}
+	if got := run(t, c, buf, "USE other SHOW CREATE TABLE logs"); got.kind != 0xff || got.code != 1049 {
+		t.Errorf("USE unknown SHOW: %+v", got)
+	}
 	if got := run(t, c, buf, "SHOW CREATE TABLE empty"); got.kind != 'r' ||
 		got.rows[0][1] != "CREATE TABLE `empty` (\n) ENGINE=Elasticsearch DEFAULT CHARSET=utf8mb4" {
 		t.Errorf("empty mapping: %+v", got)
 	}
 
 	// SHOW COLUMNS：与 SHOW CREATE TABLE 同一份 mapping，列顺序一致
-	for _, sql := range []string{"SHOW COLUMNS FROM logs", "show fields in e.logs;", "SHOW COLUMNS FROM `logs` FROM E", "USE x SHOW COLUMNS FROM logs"} {
+	for _, sql := range []string{"SHOW COLUMNS FROM logs", "show fields in e.logs;", "SHOW COLUMNS FROM `logs` FROM E", "USE e SHOW COLUMNS FROM logs"} {
 		got := run(t, c, buf, sql)
 		if got.kind != 'r' || !reflect.DeepEqual(got.cols, []string{"Field", "Type", "Null", "Key", "Default", "Extra"}) || len(got.rows) != 10 ||
 			!reflect.DeepEqual(got.rows[0], []string{"it's", "int", "YES", "", "NULL", ""}) ||
@@ -508,6 +512,9 @@ func TestShowCreateTableES(t *testing.T) {
 			!reflect.DeepEqual(got.rows[9], []string{"user.id", "bigint unsigned", "YES", "", "NULL", ""}) {
 			t.Errorf("%q: %+v", sql, got)
 		}
+	}
+	if got := run(t, c, buf, "USE x SHOW COLUMNS FROM logs"); got.kind != 0xff || got.code != 1049 {
+		t.Errorf("USE unknown SHOW COLUMNS: %+v", got)
 	}
 	got := run(t, c, buf, "SHOW FULL COLUMNS FROM logs LIKE 'user.%'")
 	wantFull := [][]string{
@@ -526,11 +533,14 @@ func TestShowCreateTableES(t *testing.T) {
 	}
 
 	// SHOW INDEX：空结果集，不检查 index 是否存在
-	for _, sql := range []string{"SHOW INDEX FROM logs", "show keys in e.logs;", "SHOW INDEXES FROM nope FROM e", "USE x SHOW INDEX FROM logs"} {
+	for _, sql := range []string{"SHOW INDEX FROM logs", "show keys in e.logs;", "SHOW INDEXES FROM nope FROM e", "USE e SHOW INDEX FROM logs"} {
 		got := run(t, c, buf, sql)
 		if got.kind != 'r' || !reflect.DeepEqual(got.cols, showIndexCols) || len(got.rows) != 0 {
 			t.Errorf("%q: %+v", sql, got)
 		}
+	}
+	if got := run(t, c, buf, "USE x SHOW INDEX FROM logs"); got.kind != 0xff || got.code != 1049 {
+		t.Errorf("USE unknown SHOW INDEX: %+v", got)
 	}
 
 	tests := []struct {
@@ -826,6 +836,11 @@ func TestCreateDatabaseOptions(t *testing.T) {
 		{"mysql max_open_conns too big", "type='mysql', host='h', user='u', database='d', max_open_conns=1001"},
 		{"mysql read_timeout not number", "type='mysql', host='h', user='u', database='d', read_timeout='abc'"},
 		{"mysql pool_size", "type='mysql', host='h', user='u', database='d', pool_size=10"},
+		{"doris pool_size", "type='doris', host='h', user='u', database='d', pool_size=10"},
+		{"doris missing user", "type='doris', host='h', database='d'"},
+		{"clickhouse pool_size", "type='clickhouse', host='h', user='u', database='d', pool_size=10"},
+		{"clickhouse write_timeout", "type='clickhouse', host='h', user='u', database='d', write_timeout=10"},
+		{"clickhouse missing user", "type='clickhouse', host='h', database='d'"},
 		{"redis conn_max_idle_time zero", "type='redis', host='h', conn_max_idle_time=0"},
 		{"redis max_retries too big", "type='redis_cluster', host='h', max_retries=11"},
 		{"redis max_open_conns", "type='redis', host='h', max_open_conns=1"},
@@ -835,6 +850,27 @@ func TestCreateDatabaseOptions(t *testing.T) {
 		{"es password without user", "type='elasticsearch', host='h', password='p'"},
 		{"es max_idle_conns zero", "type='elasticsearch', host='h', max_idle_conns=0"},
 		{"es max_open_conns", "type='elasticsearch', host='h', max_open_conns=1"},
+		{"kafka missing host", "type='kafka', port=9092"},
+		{"kafka database", "type='kafka', host='h', database='d'"},
+		{"kafka password without user", "type='kafka', host='h', password='p'"},
+		{"kafka pool_size", "type='kafka', host='h', pool_size=10"},
+		{"kafka read_timeout", "type='kafka', host='h', read_timeout=10"},
+		{"kafka connect_timeout zero", "type='kafka', host='h', connect_timeout=0"},
+		{"kafka bad port", "type='kafka', host='h', port=0"},
+		{"rabbitmq missing host", "type='rabbitmq', user='u'"},
+		{"rabbitmq missing user", "type='rabbitmq', host='h'"},
+		{"rabbitmq pool_size", "type='rabbitmq', host='h', user='u', pool_size=10"},
+		{"rabbitmq read_timeout", "type='rabbitmq', host='h', user='u', read_timeout=10"},
+		{"rabbitmq connect_timeout zero", "type='rabbitmq', host='h', user='u', connect_timeout=0"},
+		{"rabbitmq management_port zero", "type='rabbitmq', host='h', user='u', management_port=0"},
+		{"rabbitmq bad port", "type='rabbitmq', host='h', user='u', port=0"},
+		{"s3 missing region", "type='s3', user='u', password='p'"},
+		{"s3 missing user", "type='s3', password='p', region='us-east-1'"},
+		{"s3 port without host", "type='s3', user='u', password='p', region='us-east-1', port=9100"},
+		{"s3 bad path_style", "type='s3', user='u', password='p', region='us-east-1', path_style='maybe'"},
+		{"s3 pool_size", "type='s3', user='u', password='p', region='us-east-1', pool_size=10"},
+		{"s3 max_idle_conns zero", "type='s3', user='u', password='p', region='us-east-1', max_idle_conns=0"},
+		{"s3 connect_timeout zero", "type='s3', user='u', password='p', region='us-east-1', connect_timeout=0"},
 		{"scheme unknown", "type='mysql', host='h', user='u', database='d', scheme='http'"},
 		{"tls bad value", "type='mysql', host='h', user='u', database='d', tls='maybe'"},
 		{"tls_ca without tls", "type='mysql', host='h', user='u', database='d', tls_ca='/ca.pem'"},

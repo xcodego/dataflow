@@ -382,7 +382,8 @@ func mongoProjTruthy(v any) bool {
 	return false
 }
 
-// mongoShellDocs 把 BSON 文档列表转为 MySQL 结果集：列名为各文档顶层字段的并集（_id 优先，其余按首次出现顺序），
+// mongoShellDocs 把 BSON 文档列表转为 MySQL 结果集：列名为各文档顶层字段的并集
+//（_id 优先，其余按名字排序，避免 BSON 字段序/更新后字段序漂移导致列序不稳定），
 // 标量按文本输出，对象与数组直接为 JSON 字符串（与 esCell 一致）。docs 必须非空（空结果见 mongoShellEmptyCols）。
 func mongoShellDocs(docs []bson.D) (cols []string, rows [][]sql.NullString) {
 	if len(docs) == 0 {
@@ -391,14 +392,20 @@ func mongoShellDocs(docs []bson.D) (cols []string, rows [][]sql.NullString) {
 	seen := map[string]bool{}
 	for _, d := range docs {
 		for _, e := range d {
-			if !seen[e.Key] {
-				seen[e.Key] = true
-				cols = append(cols, e.Key)
-			}
+			seen[e.Key] = true
 		}
 	}
-	if i := slices.Index(cols, "_id"); i > 0 {
-		cols = append([]string{"_id"}, append(cols[:i], cols[i+1:]...)...)
+	names := make([]string, 0, len(seen))
+	for k := range seen {
+		if k != "_id" {
+			names = append(names, k)
+		}
+	}
+	slices.Sort(names)
+	if seen["_id"] {
+		cols = append([]string{"_id"}, names...)
+	} else {
+		cols = names
 	}
 	rows = make([][]sql.NullString, 0, len(docs))
 	for _, d := range docs {

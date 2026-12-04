@@ -1,10 +1,10 @@
 {
   "name": "dataflow_session",
-  "started_at": "2026-12-04T11:51:46.084142+08:00",
-  "ended_at": "2026-12-04T11:51:46.272929+08:00",
+  "started_at": "2026-12-04T13:20:19.831122+08:00",
+  "ended_at": "2026-12-04T13:20:19.976956+08:00",
   "success": 108,
   "failed": 14,
-  "total_ms": 156.8070000000001,
+  "total_ms": 124.42300000000007,
   "results": [
     {
       "id": "ddl-01",
@@ -15,7 +15,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 5.411
+      "duration_ms": 5.385
     },
     {
       "id": "ddl-02",
@@ -26,7 +26,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 5.293
+      "duration_ms": 5.251
     },
     {
       "id": "ddl-03",
@@ -37,7 +37,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 6.098
+      "duration_ms": 4.463
     },
     {
       "id": "ddl-04",
@@ -48,7 +48,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 1.007
+      "duration_ms": 1.199
     },
     {
       "id": "ddl-05",
@@ -59,7 +59,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 3.601
+      "duration_ms": 3.996
     },
     {
       "id": "ddl-06",
@@ -70,7 +70,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 3.983
+      "duration_ms": 3.408
     },
     {
       "id": "ddl-07",
@@ -81,7 +81,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 11.997
+      "duration_ms": 8.518
     },
     {
       "id": "ddl-08",
@@ -92,7 +92,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 13.612
+      "duration_ms": 10.075
     },
     {
       "id": "ddl-09",
@@ -103,7 +103,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 4.409
+      "duration_ms": 3.448
     },
     {
       "id": "ddl-10",
@@ -114,7 +114,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 2.662
+      "duration_ms": 3.306
     },
     {
       "id": "ddl-11",
@@ -125,7 +125,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 4.628
+      "duration_ms": 3.947
     },
     {
       "id": "ddl-12",
@@ -136,7 +136,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 4.996
+      "duration_ms": 3.883
     },
     {
       "id": "dml-01",
@@ -147,7 +147,7 @@
       "ok": true,
       "rows_affected": 3,
       "last_insert_id": 1,
-      "duration_ms": 1.574
+      "duration_ms": 1.178
     },
     {
       "id": "dml-02",
@@ -158,7 +158,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 4,
-      "duration_ms": 0.863
+      "duration_ms": 0.84
     },
     {
       "id": "dml-03",
@@ -169,7 +169,7 @@
       "ok": true,
       "rows_affected": 5,
       "last_insert_id": 1,
-      "duration_ms": 1.059
+      "duration_ms": 0.906
     },
     {
       "id": "dml-04",
@@ -180,7 +180,7 @@
       "ok": true,
       "rows_affected": 3,
       "last_insert_id": 0,
-      "duration_ms": 1.104
+      "duration_ms": 0.87
     },
     {
       "id": "dml-05",
@@ -191,7 +191,7 @@
       "ok": true,
       "rows_affected": 4,
       "last_insert_id": 0,
-      "duration_ms": 1.773
+      "duration_ms": 0.76
     },
     {
       "id": "dml-06",
@@ -202,7 +202,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 1.439
+      "duration_ms": 0.597
     },
     {
       "id": "dml-07",
@@ -213,7 +213,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 0.702
+      "duration_ms": 0.684
     },
     {
       "id": "dml-08",
@@ -224,7 +224,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 0.712
+      "duration_ms": 0.879
     },
     {
       "id": "dml-09",
@@ -235,7 +235,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 0.828
+      "duration_ms": 0.69
     },
     {
       "id": "dml-10",
@@ -246,7 +246,7 @@
       "ok": true,
       "rows_affected": 2,
       "last_insert_id": 2,
-      "duration_ms": 0.749
+      "duration_ms": 0.856
     },
     {
       "id": "dml-11",
@@ -257,7 +257,7 @@
       "ok": true,
       "rows_affected": 2,
       "last_insert_id": 3,
-      "duration_ms": 0.75
+      "duration_ms": 0.811
     },
     {
       "id": "dml-12",
@@ -268,7 +268,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 0.977
+      "duration_ms": 0.778
     },
     {
       "id": "dml-13",
@@ -279,7 +279,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 0.932
+      "duration_ms": 0.567
     },
     {
       "id": "dml-14",
@@ -290,7 +290,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 6,
-      "duration_ms": 1.087
+      "duration_ms": 0.593
     },
     {
       "id": "dml-15",
@@ -301,7 +301,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 0.924
+      "duration_ms": 0.562
     },
     {
       "id": "dml-16",
@@ -312,7 +312,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 1.024
+      "duration_ms": 0.578
     },
     {
       "id": "sel-01",
@@ -375,7 +375,7 @@
           "0.0000"
         ]
       ],
-      "duration_ms": 0.627
+      "duration_ms": 0.333
     },
     {
       "id": "sel-02",
@@ -410,7 +410,7 @@
           "dave"
         ]
       ],
-      "duration_ms": 0.626
+      "duration_ms": 0.322
     },
     {
       "id": "sel-03",
@@ -440,7 +440,7 @@
           "shipped"
         ]
       ],
-      "duration_ms": 0.425
+      "duration_ms": 0.349
     },
     {
       "id": "sel-04",
@@ -479,7 +479,7 @@
           "5.00"
         ]
       ],
-      "duration_ms": 0.635
+      "duration_ms": 0.34
     },
     {
       "id": "sel-05",
@@ -510,7 +510,7 @@
           "alice"
         ]
       ],
-      "duration_ms": 0.519
+      "duration_ms": 0.39
     },
     {
       "id": "sel-06",
@@ -558,7 +558,7 @@
           "NULL"
         ]
       ],
-      "duration_ms": 0.437
+      "duration_ms": 0.342
     },
     {
       "id": "sel-07",
@@ -593,7 +593,7 @@
           "carol"
         ]
       ],
-      "duration_ms": 0.289
+      "duration_ms": 0.395
     },
     {
       "id": "sel-08",
@@ -632,7 +632,7 @@
           "dave"
         ]
       ],
-      "duration_ms": 0.286
+      "duration_ms": 0.351
     },
     {
       "id": "sel-09",
@@ -675,7 +675,7 @@
           "dave"
         ]
       ],
-      "duration_ms": 0.306
+      "duration_ms": 0.299
     },
     {
       "id": "sel-10",
@@ -690,13 +690,13 @@
         {
           "name": "a",
           "database_type": "BIGINT",
-          "nullable": "yes",
+          "nullable": "no",
           "length": 0
         },
         {
           "name": "b",
           "database_type": "VARCHAR",
-          "nullable": "yes",
+          "nullable": "no",
           "length": 0
         },
         {
@@ -708,7 +708,7 @@
         {
           "name": "d",
           "database_type": "DECIMAL",
-          "nullable": "yes",
+          "nullable": "no",
           "length": 0
         }
       ],
@@ -720,7 +720,7 @@
           "1.23"
         ]
       ],
-      "duration_ms": 0.102
+      "duration_ms": 0.325
     },
     {
       "id": "sel-11",
@@ -744,7 +744,7 @@
           "4"
         ]
       ],
-      "duration_ms": 0.279
+      "duration_ms": 0.287
     },
     {
       "id": "sel-12",
@@ -779,7 +779,7 @@
           "carol"
         ]
       ],
-      "duration_ms": 0.334
+      "duration_ms": 0.276
     },
     {
       "id": "sel-13",
@@ -862,7 +862,7 @@
           "NULL"
         ]
       ],
-      "duration_ms": 0.43
+      "duration_ms": 0.369
     },
     {
       "id": "sel-14",
@@ -942,7 +942,7 @@
           "NULL"
         ]
       ],
-      "duration_ms": 0.394
+      "duration_ms": 0.299
     },
     {
       "id": "sel-15",
@@ -973,7 +973,7 @@
           "5"
         ]
       ],
-      "duration_ms": 0.513
+      "duration_ms": 0.295
     },
     {
       "id": "sel-16",
@@ -1011,7 +1011,7 @@
           "new"
         ]
       ],
-      "duration_ms": 0.526
+      "duration_ms": 0.631
     },
     {
       "id": "sel-17",
@@ -1050,7 +1050,7 @@
           "2"
         ]
       ],
-      "duration_ms": 0.377
+      "duration_ms": 0.34
     },
     {
       "id": "sel-18",
@@ -1093,7 +1093,7 @@
           "40"
         ]
       ],
-      "duration_ms": 0.448,
+      "duration_ms": 0.348,
       "note": "无 ORDER BY：多重集合比较"
     },
     {
@@ -1130,7 +1130,7 @@
           "new"
         ]
       ],
-      "duration_ms": 0.474,
+      "duration_ms": 0.368,
       "note": "无 ORDER BY：多重集合比较"
     },
     {
@@ -1183,7 +1183,7 @@
           "40"
         ]
       ],
-      "duration_ms": 0.593
+      "duration_ms": 0.744
     },
     {
       "id": "agg-02",
@@ -1231,7 +1231,7 @@
           "0.01"
         ]
       ],
-      "duration_ms": 0.593
+      "duration_ms": 0.556
     },
     {
       "id": "agg-03",
@@ -1262,7 +1262,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.871
+      "duration_ms": 0.449
     },
     {
       "id": "agg-04",
@@ -1301,7 +1301,7 @@
           "5.00"
         ]
       ],
-      "duration_ms": 1.058
+      "duration_ms": 0.39
     },
     {
       "id": "join-01",
@@ -1370,7 +1370,7 @@
           "0.01"
         ]
       ],
-      "duration_ms": 0.649
+      "duration_ms": 0.481
     },
     {
       "id": "join-02",
@@ -1433,7 +1433,7 @@
           "5"
         ]
       ],
-      "duration_ms": 0.516
+      "duration_ms": 0.363
     },
     {
       "id": "join-03",
@@ -1496,7 +1496,7 @@
           "dave"
         ]
       ],
-      "duration_ms": 0.332
+      "duration_ms": 0.335
     },
     {
       "id": "join-04",
@@ -1531,7 +1531,7 @@
           "bob"
         ]
       ],
-      "duration_ms": 0.476
+      "duration_ms": 0.499
     },
     {
       "id": "join-05",
@@ -1584,7 +1584,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.403
+      "duration_ms": 0.341
     },
     {
       "id": "join-06",
@@ -1632,7 +1632,7 @@
           "bob"
         ]
       ],
-      "duration_ms": 0.62
+      "duration_ms": 0.381
     },
     {
       "id": "type-01",
@@ -1725,7 +1725,7 @@
           "NULL"
         ]
       ],
-      "duration_ms": 0.67
+      "duration_ms": 0.325
     },
     {
       "id": "type-02",
@@ -1791,7 +1791,7 @@
           "NULL"
         ]
       ],
-      "duration_ms": 0.62
+      "duration_ms": 0.294
     },
     {
       "id": "type-03",
@@ -1875,7 +1875,7 @@
           "NULL"
         ]
       ],
-      "duration_ms": 0.531
+      "duration_ms": 0.329
     },
     {
       "id": "type-04",
@@ -1910,7 +1910,7 @@
           "\"guest\""
         ]
       ],
-      "duration_ms": 0.471
+      "duration_ms": 0.31
     },
     {
       "id": "type-05",
@@ -1941,7 +1941,7 @@
           "110.5000"
         ]
       ],
-      "duration_ms": 0.44
+      "duration_ms": 0.295
     },
     {
       "id": "type-06",
@@ -1976,7 +1976,7 @@
           "carol"
         ]
       ],
-      "duration_ms": 0.545
+      "duration_ms": 0.295
     },
     {
       "id": "type-07",
@@ -1997,7 +1997,7 @@
         {
           "name": "d",
           "database_type": "DECIMAL",
-          "nullable": "yes",
+          "nullable": "no",
           "length": 0
         },
         {
@@ -2014,7 +2014,7 @@
           "NULL"
         ]
       ],
-      "duration_ms": 0.157,
+      "duration_ms": 0.337,
       "note": "无 FROM：由 Dataflow 网关本地求值"
     },
     {
@@ -2053,7 +2053,7 @@
           "NULL"
         ]
       ],
-      "duration_ms": 0.518,
+      "duration_ms": 0.299,
       "note": "有 FROM：转发 MySQL"
     },
     {
@@ -2065,7 +2065,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.375
+      "duration_ms": 0.258
     },
     {
       "id": "tx-02",
@@ -2076,7 +2076,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 0.612
+      "duration_ms": 0.337
     },
     {
       "id": "tx-03",
@@ -2100,7 +2100,7 @@
           "111.5000"
         ]
       ],
-      "duration_ms": 0.48
+      "duration_ms": 0.287
     },
     {
       "id": "tx-04",
@@ -2111,7 +2111,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 1.041
+      "duration_ms": 0.509
     },
     {
       "id": "tx-05",
@@ -2135,7 +2135,7 @@
           "110.5000"
         ]
       ],
-      "duration_ms": 0.605
+      "duration_ms": 0.659
     },
     {
       "id": "tx-06",
@@ -2146,7 +2146,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.376
+      "duration_ms": 0.478
     },
     {
       "id": "tx-07",
@@ -2157,7 +2157,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 0.87
+      "duration_ms": 0.386
     },
     {
       "id": "tx-08",
@@ -2168,7 +2168,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 1.277
+      "duration_ms": 0.613
     },
     {
       "id": "tx-09",
@@ -2199,7 +2199,7 @@
           "41"
         ]
       ],
-      "duration_ms": 0.558
+      "duration_ms": 0.547
     },
     {
       "id": "tx-10",
@@ -2210,7 +2210,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.329
+      "duration_ms": 0.507
     },
     {
       "id": "tx-11",
@@ -2221,7 +2221,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 0.415
+      "duration_ms": 0.38
     },
     {
       "id": "tx-12",
@@ -2232,7 +2232,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.593
+      "duration_ms": 0.648
     },
     {
       "id": "tx-13",
@@ -2256,7 +2256,7 @@
           "0"
         ]
       ],
-      "duration_ms": 0.443
+      "duration_ms": 0.388
     },
     {
       "id": "prep-01",
@@ -2287,7 +2287,7 @@
           "alice"
         ]
       ],
-      "duration_ms": 0.521
+      "duration_ms": 0.38
     },
     {
       "id": "prep-02",
@@ -2325,7 +2325,7 @@
           "20"
         ]
       ],
-      "duration_ms": 0.68
+      "duration_ms": 0.46
     },
     {
       "id": "prep-03",
@@ -2336,7 +2336,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 1.292
+      "duration_ms": 0.709
     },
     {
       "id": "prep-04",
@@ -2360,7 +2360,7 @@
           "prepared"
         ]
       ],
-      "duration_ms": 0.821
+      "duration_ms": 0.319
     },
     {
       "id": "prep-05",
@@ -2371,7 +2371,7 @@
       "ok": true,
       "rows_affected": 1,
       "last_insert_id": 0,
-      "duration_ms": 1.686
+      "duration_ms": 0.614
     },
     {
       "id": "prep-06",
@@ -2402,7 +2402,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.472,
+      "duration_ms": 0.319,
       "note": "Prepare + DATE_FORMAT 绑定"
     },
     {
@@ -2417,7 +2417,7 @@
       "error_message": "Duplicate entry 'alice-20' for key 'compat_users.uk_users_name_age'",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.511,
+      "duration_ms": 0.442,
       "note": "unique key (name,age) conflict"
     },
     {
@@ -2432,7 +2432,7 @@
       "error_message": "Table 'test.compat_no_such_table' doesn't exist",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.421
+      "duration_ms": 0.391
     },
     {
       "id": "err-03",
@@ -2446,7 +2446,7 @@
       "error_message": "Unknown column 'no_such_col' in 'field list'",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.299
+      "duration_ms": 0.254
     },
     {
       "id": "err-04",
@@ -2460,7 +2460,7 @@
       "error_message": "You have an error in your SQL syntax near 'SELEC'",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.167
+      "duration_ms": 0.033
     },
     {
       "id": "err-05",
@@ -2474,7 +2474,7 @@
       "error_message": "Incorrect decimal value: 'not-a-decimal' for column 'c_dec' at row 1",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.444
+      "duration_ms": 0.263
     },
     {
       "id": "err-06",
@@ -2485,7 +2485,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.335,
+      "duration_ms": 0.274,
       "note": "0 rows affected ok"
     },
     {
@@ -2505,7 +2505,7 @@
           "length": 0
         }
       ],
-      "duration_ms": 0.326
+      "duration_ms": 0.276
     },
     {
       "id": "err-08",
@@ -2519,7 +2519,7 @@
       "error_message": "Column 'name' cannot be null",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.283,
+      "duration_ms": 0.254,
       "note": "NOT NULL violation"
     },
     {
@@ -2534,7 +2534,7 @@
       "error_message": "Duplicate column name 'name'",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.428,
+      "duration_ms": 0.413,
       "note": "duplicate column"
     },
     {
@@ -2549,7 +2549,7 @@
       "error_message": "Unknown table 'test.compat_no_such_table'",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.471
+      "duration_ms": 0.64
     },
     {
       "id": "err-11",
@@ -2582,7 +2582,7 @@
           "4"
         ]
       ],
-      "duration_ms": 0.345,
+      "duration_ms": 0.636,
       "note": "LIMIT=max_query_limit 边界成功"
     },
     {
@@ -2594,7 +2594,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.339,
+      "duration_ms": 0.414,
       "note": "带 WHERE 的幂等 UPDATE"
     },
     {
@@ -2606,7 +2606,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.373,
+      "duration_ms": 0.578,
       "note": "带 WHERE 的 0 行 DELETE"
     },
     {
@@ -2631,7 +2631,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.567,
+      "duration_ms": 0.597,
       "note": "LIMIT/OFFSET 在允许范围内"
     },
     {
@@ -2643,7 +2643,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 2.949
+      "duration_ms": 3.515
     },
     {
       "id": "ddl-14",
@@ -2654,7 +2654,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 3.517
+      "duration_ms": 2.658
     },
     {
       "id": "ddl-15",
@@ -2690,7 +2690,7 @@
           "compat_users"
         ]
       ],
-      "duration_ms": 0.992
+      "duration_ms": 0.926
     },
     {
       "id": "ddl-16",
@@ -2821,7 +2821,7 @@
           ""
         ]
       ],
-      "duration_ms": 0.957
+      "duration_ms": 1.409
     },
     {
       "id": "ddl-17",
@@ -2994,7 +2994,7 @@
           "NULL"
         ]
       ],
-      "duration_ms": 2.221
+      "duration_ms": 2.607
     },
     {
       "id": "ddl-18",
@@ -3005,7 +3005,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 9.098
+      "duration_ms": 5.211
     },
     {
       "id": "ddl-19",
@@ -3016,7 +3016,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 5.812
+      "duration_ms": 4.111
     },
     {
       "id": "ddl-20",
@@ -3027,7 +3027,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 3.723
+      "duration_ms": 2.438
     },
     {
       "id": "ddl-21",
@@ -3046,7 +3046,7 @@
           "length": 0
         }
       ],
-      "duration_ms": 1.014
+      "duration_ms": 0.924
     },
     {
       "id": "fn-01",
@@ -3084,7 +3084,7 @@
           "prepared"
         ]
       ],
-      "duration_ms": 0.732
+      "duration_ms": 0.468
     },
     {
       "id": "fn-02",
@@ -3127,7 +3127,7 @@
           "senior"
         ]
       ],
-      "duration_ms": 0.874
+      "duration_ms": 0.366
     },
     {
       "id": "fn-03",
@@ -3158,7 +3158,7 @@
           "a-b"
         ]
       ],
-      "duration_ms": 0.179,
+      "duration_ms": 0.334,
       "note": "无 FROM：网关本地求值"
     },
     {
@@ -3173,7 +3173,7 @@
       "columns": [
         {
           "name": "j",
-          "database_type": "VARCHAR",
+          "database_type": "LONGTEXT",
           "nullable": "yes",
           "length": 0
         }
@@ -3183,7 +3183,7 @@
           "{\"a\": 1, \"b\": \"x\"}"
         ]
       ],
-      "duration_ms": 0.116,
+      "duration_ms": 0.277,
       "note": "无 FROM：网关本地求值"
     },
     {
@@ -3215,7 +3215,7 @@
           "a-b"
         ]
       ],
-      "duration_ms": 0.584,
+      "duration_ms": 0.523,
       "note": "有 FROM：转发 MySQL"
     },
     {
@@ -3240,7 +3240,7 @@
           "{\"a\": 1, \"b\": \"x\"}"
         ]
       ],
-      "duration_ms": 0.62,
+      "duration_ms": 0.305,
       "note": "有 FROM：转发 MySQL"
     },
     {
@@ -3256,13 +3256,13 @@
         {
           "name": "i",
           "database_type": "BIGINT",
-          "nullable": "yes",
+          "nullable": "no",
           "length": 0
         },
         {
           "name": "d",
           "database_type": "DECIMAL",
-          "nullable": "yes",
+          "nullable": "no",
           "length": 0
         }
       ],
@@ -3272,7 +3272,7 @@
           "1.5"
         ]
       ],
-      "duration_ms": 0.135,
+      "duration_ms": 0.284,
       "note": "无 FROM：裸 CAST"
     },
     {
@@ -3304,7 +3304,7 @@
           "1.5"
         ]
       ],
-      "duration_ms": 0.861,
+      "duration_ms": 0.275,
       "note": "有 FROM：转发 MySQL"
     },
     {
@@ -3336,7 +3336,7 @@
           "alice"
         ]
       ],
-      "duration_ms": 0.782,
+      "duration_ms": 0.441,
       "note": "非 USE name \u003cstmt\u003e 带库名限定：设计上不允许，记现象不计入缺陷"
     },
     {
@@ -3351,7 +3351,7 @@
       "error_message": "cross-database statement is not supported: 'tidb' is not the current database 'mysql'",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.064,
+      "duration_ms": 0.056,
       "note": "跨逻辑库名限定：设计上不允许/应拒绝，记现象不计入缺陷"
     },
     {
@@ -3366,7 +3366,7 @@
       "error_message": "SELECT must have a LIMIT clause, limit is at most 10000",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.121,
+      "duration_ms": 0.06,
       "note": "无 LIMIT 的 SELECT"
     },
     {
@@ -3381,7 +3381,7 @@
       "error_message": "LIMIT 10001 exceeds the maximum allowed 10000",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.149,
+      "duration_ms": 0.066,
       "note": "LIMIT 超过 max_query_limit"
     },
     {
@@ -3396,7 +3396,7 @@
       "error_message": "OFFSET 1000001 exceeds the maximum allowed 1000000",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.1,
+      "duration_ms": 0.081,
       "note": "OFFSET 超过 max_query_offset"
     },
     {
@@ -3411,7 +3411,7 @@
       "error_message": "UPDATE must have a WHERE clause",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.096,
+      "duration_ms": 0.057,
       "note": "无 WHERE 的 UPDATE"
     },
     {
@@ -3426,7 +3426,7 @@
       "error_message": "DELETE must have a WHERE clause",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.072,
+      "duration_ms": 0.058,
       "note": "无 WHERE 的 DELETE"
     }
   ],
@@ -3440,7 +3440,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.511
+      "duration_ms": 0.317
     },
     {
       "id": "probe-use-same",
@@ -3451,7 +3451,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.057
+      "duration_ms": 0.091
     },
     {
       "id": "probe-use-rollback1",
@@ -3462,7 +3462,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.411
+      "duration_ms": 0.517
     },
     {
       "id": "probe-use-begin2",
@@ -3473,7 +3473,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.34
+      "duration_ms": 0.216
     },
     {
       "id": "probe-use-cross",
@@ -3487,7 +3487,7 @@
       "error_message": "Cannot change database while a transaction is active on 'mysql'",
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.054
+      "duration_ms": 0.04
     },
     {
       "id": "probe-use-rollback2",
@@ -3498,7 +3498,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.338
+      "duration_ms": 0.228
     },
     {
       "id": "probe-use-begin3",
@@ -3509,7 +3509,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.275
+      "duration_ms": 0.272
     },
     {
       "id": "probe-use-same-stmt",
@@ -3520,7 +3520,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.376
+      "duration_ms": 0.266
     },
     {
       "id": "probe-use-rollback3",
@@ -3531,7 +3531,7 @@
       "ok": true,
       "rows_affected": 0,
       "last_insert_id": 0,
-      "duration_ms": 0.25
+      "duration_ms": 0.292
     }
   ]
 }

@@ -1,10 +1,10 @@
 {
   "name": "redis",
-  "started_at": "2026-12-04T12:24:57.953018+08:00",
-  "ended_at": "2026-12-04T12:24:57.982468+08:00",
+  "started_at": "2026-12-04T13:13:36.885266+08:00",
+  "ended_at": "2026-12-04T13:13:36.919327+08:00",
   "success": 100,
   "failed": 7,
-  "total_ms": 27.575999999999993,
+  "total_ms": 31.262000000000008,
   "results": [
     {
       "id": "str-01",
@@ -24,7 +24,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.338
+      "duration_ms": 0.345
     },
     {
       "id": "str-02",
@@ -44,7 +44,7 @@
           "hello"
         ]
       ],
-      "duration_ms": 0.35
+      "duration_ms": 0.248
     },
     {
       "id": "str-03",
@@ -64,7 +64,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.43,
+      "duration_ms": 0.29,
       "note": "双引号含空格"
     },
     {
@@ -85,7 +85,7 @@
           "v v"
         ]
       ],
-      "duration_ms": 0.21
+      "duration_ms": 0.228
     },
     {
       "id": "str-05",
@@ -105,7 +105,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.203,
+      "duration_ms": 0.278,
       "note": "单引号含空格"
     },
     {
@@ -126,7 +126,7 @@
           "v v"
         ]
       ],
-      "duration_ms": 0.219
+      "duration_ms": 0.198
     },
     {
       "id": "str-07",
@@ -146,7 +146,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.268,
+      "duration_ms": 0.27,
       "note": "参数含 #，redis 路径不得当注释剥掉"
     },
     {
@@ -167,7 +167,7 @@
           "value#1"
         ]
       ],
-      "duration_ms": 0.322
+      "duration_ms": 0.214
     },
     {
       "id": "str-09",
@@ -187,7 +187,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.276
+      "duration_ms": 2.177
     },
     {
       "id": "str-10",
@@ -218,7 +218,7 @@
           "two"
         ]
       ],
-      "duration_ms": 0.222,
+      "duration_ms": 0.288,
       "note": "部分缺失，value=NULL 行应省略"
     },
     {
@@ -239,7 +239,7 @@
           "11"
         ]
       ],
-      "duration_ms": 0.27
+      "duration_ms": 0.276
     },
     {
       "id": "str-12",
@@ -259,7 +259,7 @@
           "11"
         ]
       ],
-      "duration_ms": 0.209
+      "duration_ms": 0.177
     },
     {
       "id": "str-13",
@@ -279,7 +279,7 @@
           "hello_world"
         ]
       ],
-      "duration_ms": 0.186
+      "duration_ms": 0.191
     },
     {
       "id": "str-14",
@@ -299,7 +299,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.239
+      "duration_ms": 0.224
     },
     {
       "id": "str-15",
@@ -319,7 +319,7 @@
           "11"
         ]
       ],
-      "duration_ms": 0.253
+      "duration_ms": 0.236
     },
     {
       "id": "str-16",
@@ -339,7 +339,7 @@
           "10"
         ]
       ],
-      "duration_ms": 0.239
+      "duration_ms": 0.381
     },
     {
       "id": "str-17",
@@ -359,7 +359,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.215
+      "duration_ms": 0.256
     },
     {
       "id": "str-18",
@@ -379,7 +379,7 @@
           "0"
         ]
       ],
-      "duration_ms": 0.212
+      "duration_ms": 0.18
     },
     {
       "id": "str-19",
@@ -399,7 +399,7 @@
           "first"
         ]
       ],
-      "duration_ms": 0.206
+      "duration_ms": 0.209
     },
     {
       "id": "str-20",
@@ -419,7 +419,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.303
+      "duration_ms": 3.654
     },
     {
       "id": "str-21",
@@ -439,7 +439,7 @@
           "bye"
         ]
       ],
-      "duration_ms": 0.349
+      "duration_ms": 0.242
     },
     {
       "id": "str-22",
@@ -454,7 +454,7 @@
           "length": 0
         }
       ],
-      "duration_ms": 0.243,
+      "duration_ms": 0.233,
       "note": "已删除 → 零行"
     },
     {
@@ -470,7 +470,7 @@
           "length": 0
         }
       ],
-      "duration_ms": 0.256,
+      "duration_ms": 0.196,
       "note": "不存在 → 零行"
     },
     {
@@ -491,7 +491,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.235
+      "duration_ms": 0.23
     },
     {
       "id": "hash-02",
@@ -511,7 +511,7 @@
           "v2"
         ]
       ],
-      "duration_ms": 0.186
+      "duration_ms": 0.188
     },
     {
       "id": "hash-03",
@@ -542,7 +542,7 @@
           "v3"
         ]
       ],
-      "duration_ms": 0.183,
+      "duration_ms": 0.171,
       "note": "缺失 field 省略"
     },
     {
@@ -578,7 +578,7 @@
           "v3"
         ]
       ],
-      "duration_ms": 0.274
+      "duration_ms": 0.214
     },
     {
       "id": "hash-05",
@@ -598,7 +598,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.212
+      "duration_ms": 0.21
     },
     {
       "id": "hash-06",
@@ -638,7 +638,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.205
+      "duration_ms": 0.416
     },
     {
       "id": "hash-08",
@@ -658,7 +658,7 @@
           "5"
         ]
       ],
-      "duration_ms": 0.233
+      "duration_ms": 0.219
     },
     {
       "id": "hash-09",
@@ -678,7 +678,7 @@
           "8"
         ]
       ],
-      "duration_ms": 0.286
+      "duration_ms": 0.205
     },
     {
       "id": "hash-10",
@@ -698,7 +698,7 @@
           "8"
         ]
       ],
-      "duration_ms": 0.211
+      "duration_ms": 0.206
     },
     {
       "id": "hash-11",
@@ -718,7 +718,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.235
+      "duration_ms": 0.212
     },
     {
       "id": "hash-12",
@@ -753,7 +753,7 @@
           "v3"
         ]
       ],
-      "duration_ms": 0.204
+      "duration_ms": 0.209
     },
     {
       "id": "hash-13",
@@ -768,7 +768,7 @@
           "length": 0
         }
       ],
-      "duration_ms": 0.225,
+      "duration_ms": 0.182,
       "note": "已删 field → 零行"
     },
     {
@@ -789,7 +789,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.218
+      "duration_ms": 0.248
     },
     {
       "id": "list-02",
@@ -809,7 +809,7 @@
           "5"
         ]
       ],
-      "duration_ms": 0.218
+      "duration_ms": 0.263
     },
     {
       "id": "list-03",
@@ -841,7 +841,7 @@
           "e"
         ]
       ],
-      "duration_ms": 0.201
+      "duration_ms": 0.215
     },
     {
       "id": "list-04",
@@ -861,7 +861,7 @@
           "5"
         ]
       ],
-      "duration_ms": 0.244
+      "duration_ms": 0.178
     },
     {
       "id": "list-05",
@@ -881,7 +881,7 @@
           "a"
         ]
       ],
-      "duration_ms": 0.242
+      "duration_ms": 0.181
     },
     {
       "id": "list-06",
@@ -901,7 +901,7 @@
           "c"
         ]
       ],
-      "duration_ms": 0.208
+      "duration_ms": 0.227
     },
     {
       "id": "list-07",
@@ -921,7 +921,7 @@
           "a"
         ]
       ],
-      "duration_ms": 0.237
+      "duration_ms": 0.245
     },
     {
       "id": "list-08",
@@ -941,7 +941,7 @@
           "e"
         ]
       ],
-      "duration_ms": 0.24
+      "duration_ms": 0.228
     },
     {
       "id": "list-09",
@@ -967,7 +967,7 @@
           "d"
         ]
       ],
-      "duration_ms": 0.226
+      "duration_ms": 0.175
     },
     {
       "id": "list-10",
@@ -990,7 +990,7 @@
           "c"
         ]
       ],
-      "duration_ms": 0.197,
+      "duration_ms": 0.184,
       "note": "上限内小范围"
     },
     {
@@ -1011,7 +1011,7 @@
           "4"
         ]
       ],
-      "duration_ms": 0.325
+      "duration_ms": 0.218
     },
     {
       "id": "set-02",
@@ -1031,7 +1031,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.26
+      "duration_ms": 0.255
     },
     {
       "id": "set-03",
@@ -1060,7 +1060,7 @@
           "d"
         ]
       ],
-      "duration_ms": 0.21
+      "duration_ms": 0.382
     },
     {
       "id": "set-04",
@@ -1080,7 +1080,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.181
+      "duration_ms": 0.244
     },
     {
       "id": "set-05",
@@ -1100,7 +1100,7 @@
           "0"
         ]
       ],
-      "duration_ms": 0.207
+      "duration_ms": 0.197
     },
     {
       "id": "set-06",
@@ -1135,7 +1135,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.243,
+      "duration_ms": 0.225,
       "note": "不存在成员仍返回 value=0"
     },
     {
@@ -1156,7 +1156,7 @@
           "4"
         ]
       ],
-      "duration_ms": 0.298
+      "duration_ms": 0.175
     },
     {
       "id": "set-08",
@@ -1179,7 +1179,7 @@
           "d"
         ]
       ],
-      "duration_ms": 0.313
+      "duration_ms": 0.2
     },
     {
       "id": "set-09",
@@ -1199,7 +1199,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.25
+      "duration_ms": 0.221
     },
     {
       "id": "set-10",
@@ -1225,7 +1225,7 @@
           "d"
         ]
       ],
-      "duration_ms": 0.296
+      "duration_ms": 0.204
     },
     {
       "id": "zset-01",
@@ -1245,7 +1245,7 @@
           "5"
         ]
       ],
-      "duration_ms": 0.312
+      "duration_ms": 0.247
     },
     {
       "id": "zset-02",
@@ -1265,7 +1265,7 @@
           "5"
         ]
       ],
-      "duration_ms": 0.468
+      "duration_ms": 0.248
     },
     {
       "id": "zset-03",
@@ -1285,7 +1285,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.363
+      "duration_ms": 0.362
     },
     {
       "id": "zset-04",
@@ -1305,7 +1305,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.371
+      "duration_ms": 0.276
     },
     {
       "id": "zset-05",
@@ -1337,7 +1337,7 @@
           "e"
         ]
       ],
-      "duration_ms": 0.295
+      "duration_ms": 0.432
     },
     {
       "id": "zset-06",
@@ -1380,7 +1380,7 @@
           "5"
         ]
       ],
-      "duration_ms": 0.277
+      "duration_ms": 0.271
     },
     {
       "id": "zset-07",
@@ -1406,7 +1406,7 @@
           "c"
         ]
       ],
-      "duration_ms": 0.21
+      "duration_ms": 0.309
     },
     {
       "id": "zset-08",
@@ -1432,7 +1432,7 @@
           "d"
         ]
       ],
-      "duration_ms": 0.208
+      "duration_ms": 0.222
     },
     {
       "id": "zset-09",
@@ -1455,7 +1455,7 @@
           "c"
         ]
       ],
-      "duration_ms": 0.201
+      "duration_ms": 0.198
     },
     {
       "id": "zset-10",
@@ -1490,7 +1490,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.282
+      "duration_ms": 0.28
     },
     {
       "id": "zset-11",
@@ -1510,7 +1510,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.246
+      "duration_ms": 0.227
     },
     {
       "id": "zset-12",
@@ -1549,7 +1549,7 @@
           "5"
         ]
       ],
-      "duration_ms": 0.184
+      "duration_ms": 0.195
     },
     {
       "id": "key-01",
@@ -1569,7 +1569,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.216
+      "duration_ms": 0.202
     },
     {
       "id": "key-02",
@@ -1589,7 +1589,7 @@
           "string"
         ]
       ],
-      "duration_ms": 0.237
+      "duration_ms": 0.251
     },
     {
       "id": "key-03",
@@ -1609,7 +1609,7 @@
           "hash"
         ]
       ],
-      "duration_ms": 0.215
+      "duration_ms": 0.351
     },
     {
       "id": "key-04",
@@ -1629,7 +1629,7 @@
           "list"
         ]
       ],
-      "duration_ms": 0.195
+      "duration_ms": 0.371
     },
     {
       "id": "key-05",
@@ -1649,7 +1649,7 @@
           "set"
         ]
       ],
-      "duration_ms": 0.243
+      "duration_ms": 0.185
     },
     {
       "id": "key-06",
@@ -1669,7 +1669,7 @@
           "zset"
         ]
       ],
-      "duration_ms": 0.193
+      "duration_ms": 0.222
     },
     {
       "id": "key-07",
@@ -1689,7 +1689,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.289
+      "duration_ms": 0.233
     },
     {
       "id": "key-08",
@@ -1709,7 +1709,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.234
+      "duration_ms": 0.202
     },
     {
       "id": "key-09",
@@ -1729,7 +1729,7 @@
           "60"
         ]
       ],
-      "duration_ms": 0.188,
+      "duration_ms": 0.183,
       "note": "TTL 为动态值，对比时放宽为同号段"
     },
     {
@@ -1750,7 +1750,7 @@
           "1"
         ]
       ],
-      "duration_ms": 0.253
+      "duration_ms": 0.229
     },
     {
       "id": "key-11",
@@ -1770,7 +1770,7 @@
           "0"
         ]
       ],
-      "duration_ms": 0.209
+      "duration_ms": 0.195
     },
     {
       "id": "scan-01",
@@ -1790,7 +1790,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.208
+      "duration_ms": 0.191
     },
     {
       "id": "scan-02",
@@ -1810,7 +1810,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.248
+      "duration_ms": 0.204
     },
     {
       "id": "scan-03",
@@ -1830,7 +1830,7 @@
           "OK"
         ]
       ],
-      "duration_ms": 0.259
+      "duration_ms": 0.194
     },
     {
       "id": "scan-04",
@@ -1861,7 +1861,7 @@
           "compat:scan:k2"
         ]
       ],
-      "duration_ms": 0.224
+      "duration_ms": 0.165
     },
     {
       "id": "scan-05",
@@ -1881,7 +1881,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.22
+      "duration_ms": 0.229
     },
     {
       "id": "scan-06",
@@ -1925,7 +1925,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.203
+      "duration_ms": 0.171
     },
     {
       "id": "scan-07",
@@ -1945,7 +1945,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.217
+      "duration_ms": 0.22
     },
     {
       "id": "scan-08",
@@ -1980,7 +1980,7 @@
           "m3"
         ]
       ],
-      "duration_ms": 0.22
+      "duration_ms": 0.17
     },
     {
       "id": "scan-09",
@@ -2000,7 +2000,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.296
+      "duration_ms": 0.208
     },
     {
       "id": "scan-10",
@@ -2044,7 +2044,7 @@
           "3"
         ]
       ],
-      "duration_ms": 0.247
+      "duration_ms": 0.22
     },
     {
       "id": "limit-ok-01",
@@ -2079,7 +2079,7 @@
           "v3"
         ]
       ],
-      "duration_ms": 0.266,
+      "duration_ms": 0.173,
       "note": "字段数远小于 max_redis_count"
     },
     {
@@ -2106,7 +2106,7 @@
           "d"
         ]
       ],
-      "duration_ms": 0.304
+      "duration_ms": 0.177
     },
     {
       "id": "limit-ok-03",
@@ -2135,7 +2135,7 @@
           "e"
         ]
       ],
-      "duration_ms": 0.217
+      "duration_ms": 0.233
     },
     {
       "id": "limit-ok-04",
@@ -2162,7 +2162,7 @@
           "compat:scan:other"
         ]
       ],
-      "duration_ms": 0.227
+      "duration_ms": 0.178
     },
     {
       "id": "err-01",
@@ -2172,7 +2172,7 @@
       "error_number": 1064,
       "error_sql_state": "42000",
       "error_message": "ERR wrong number of arguments for 'get' command",
-      "duration_ms": 0.213,
+      "duration_ms": 0.225,
       "note": "arity 不足"
     },
     {
@@ -2183,7 +2183,7 @@
       "error_number": 1064,
       "error_sql_state": "42000",
       "error_message": "ERR wrong number of arguments for 'set' command",
-      "duration_ms": 0.208,
+      "duration_ms": 0.193,
       "note": "arity 不足"
     },
     {
@@ -2194,7 +2194,7 @@
       "error_number": 1064,
       "error_sql_state": "42000",
       "error_message": "ERR unknown command 'NOTACOMMAND', with args beginning with: 'compat:x' ",
-      "duration_ms": 0.221,
+      "duration_ms": 0.176,
       "note": "未知命令"
     },
     {
@@ -2205,7 +2205,7 @@
       "error_number": 1105,
       "error_sql_state": "HY000",
       "error_message": "WRONGTYPE Operation against a key holding the wrong kind of value",
-      "duration_ms": 0.207,
+      "duration_ms": 0.19,
       "note": "WRONGTYPE：对 string 做 hash 操作"
     },
     {
@@ -2216,7 +2216,7 @@
       "error_number": 1105,
       "error_sql_state": "HY000",
       "error_message": "WRONGTYPE Operation against a key holding the wrong kind of value",
-      "duration_ms": 0.196,
+      "duration_ms": 0.198,
       "note": "WRONGTYPE"
     },
     {
@@ -2227,7 +2227,7 @@
       "error_number": 1105,
       "error_sql_state": "HY000",
       "error_message": "WRONGTYPE Operation against a key holding the wrong kind of value",
-      "duration_ms": 0.204,
+      "duration_ms": 0.181,
       "note": "WRONGTYPE"
     },
     {
@@ -2238,7 +2238,7 @@
       "error_number": 1105,
       "error_sql_state": "HY000",
       "error_message": "WRONGTYPE Operation against a key holding the wrong kind of value",
-      "duration_ms": 0.286,
+      "duration_ms": 0.181,
       "note": "WRONGTYPE"
     },
     {
@@ -2259,7 +2259,7 @@
           "1001"
         ]
       ],
-      "duration_ms": 0.898,
+      "duration_ms": 0.652,
       "note": "写入 1001 字段供超限 HGETALL",
       "guard": true
     },
@@ -6288,7 +6288,7 @@
           "v999"
         ]
       ],
-      "duration_ms": 0.5,
+      "duration_ms": 0.548,
       "note": "超 max_redis_count → 1105 且未读出",
       "guard": true
     },
@@ -6310,7 +6310,7 @@
           "1001"
         ]
       ],
-      "duration_ms": 0.489,
+      "duration_ms": 0.486,
       "note": "写入 1001 成员供超限 SMEMBERS",
       "guard": true
     },
@@ -9332,7 +9332,7 @@
           "m976"
         ]
       ],
-      "duration_ms": 0.281,
+      "duration_ms": 0.293,
       "note": "超 max_redis_count",
       "guard": true
     },
@@ -9360,7 +9360,7 @@
           "d"
         ]
       ],
-      "duration_ms": 0.212,
+      "duration_ms": 0.199,
       "note": "请求范围 1001 \u003e max_redis_count",
       "guard": true
     },
@@ -9383,7 +9383,7 @@
           "length": 0
         }
       ],
-      "duration_ms": 0.465,
+      "duration_ms": 0.526,
       "note": "MGET 1001 keys",
       "guard": true
     },
@@ -9496,7 +9496,7 @@
           "compat:guard:big_s"
         ]
       ],
-      "duration_ms": 0.195,
+      "duration_ms": 0.237,
       "note": "COUNT 超限",
       "guard": true
     }

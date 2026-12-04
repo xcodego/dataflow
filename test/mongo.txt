@@ -1,0 +1,129 @@
+# mongo 与 Dataflow SQL / shell 覆盖回归测试
+
+请直接执行一套完整的 mongo 兼容性覆盖测试，比较「直连 MongoDB」与「经 Dataflow 转发到 mongo」的行为差异，并产出报告。
+
+**本任务只负责测试与报告，不要修改 Dataflow / mongo 产品代码。** 发现的不一致记入报告即可；修复由后续单独任务处理。
+
+可新建脚手架：`test/mongo_compat/`（建议 `cases.go` + `main.go`，风格对齐 `test/elasticsearch_compat/`）。允许扩展用例与对比逻辑；Dataflow 两轮必须使用完全相同的语句集。
+
+本轮测逻辑库 **`mongo`**（`type='mongo'`，与文件名一致）。不要与 `mongo_shared` / 其它逻辑库混在同一对比里。
+
+## 连接（均关闭 TLS）
+
+连接账号只从本机未跟踪文件 `.cursor/local-test-databases.md` 读取（统一密码、mongo 后端的 CREATE DATABASE 参数；本轮 Dataflow 逻辑库名用全称 `mongo`）；**不要**把真实 password / host 实值写进会进 git 的源码常量、用例或报告样例。用 flag / 环境变量 / 本地未跟踪配置传入。
+
+| 端 | 说明 |
+|---|---|
+| MongoDB 直连 | 后端服务 mongo 副本集（见 local-test-databases：通常 `mongo-rs1:27017,...`，user/password 同统一账号，`database=test`，`replica_set` / `auth_source`） |
+| Dataflow | `127.0.0.1:3206`，MySQL 协议登录（账号见 Dataflow 本地配置 / README 默认），逻辑库名 `mongo` |
+
+- Dataflow 非 TLS 认证需支持公钥检索（Go 驱动用 `mysql.Config` 构造 DSN；mysql CLI 加 `--get-server-public-key`）。
+- 直连用官方 Go mongo driver；经 Dataflow 时以 MySQL 文本查询发出 SQL 或 mongo shell 语句（如 `SELECT … LIMIT n`、`db.runCommand({ ping: 1 })`、`USE mongo SELECT …`）。
+- **mongo 无原生 MySQL SQL**：直连阶段执行与用例 **语义等价** 的 driver 操作，结果规范化到可对比形态；Dataflow 阶段发 SQL / shell。
+- 连接配置缺失或连不上时先询问，不要自行假设。
+- 密码等连接信息只用于本地执行，不要写入会进 git 的源码常量。
+
+## 三阶段流程
+
+### 第一阶段：直连 MongoDB
+
+1. 生成 / 更新覆盖面完整的测试集（见下文「覆盖范围」与「回归重点」）；直连侧为每条用例提供等价 driver 操作（或 `SkipDirect`）。
+2. 初始化干净环境后（删除本轮 `compat_mongo_*` 集合），按顺序执行。
+3. 记录：成功/失败、错误码（映射到 MySQL 错误号便于对比）、结果数据（规范化后）、耗时。
+4. 保存完整 JSON 记录。
+
+### 第二阶段：经 Dataflow
+
+1. 使用**完全相同**的语句测试集（禁止为 Dataflow 单独改写语义；允许仅在「发出形式」上加 `USE name` 前缀）。
+2. 再次初始化到与第一阶段相同的初始状态后执行。
+3. 记录维度与第一阶段相同。
+4. 保存完整 JSON 记录。
+
+### 第三阶段：对比与报告
+
+按用例 ID 逐条对比，生成 Markdown 报告。
+
+对比项：
+
+1. 成功 / 失败是否一致  
+2. 错误码是否一致（mongo 错误需映射到 Dataflow 的 MySQL 错误号；映射规则写进报告「测试说明」）  
+3. 错误信息：语法类不要求文案一致；其它错误仍比较规范化后的文案  
+4. 结果数据是否一致（含 NULL / 布尔 1|0 / 日期 / 嵌套 `a.b` / `_id`）  
+5. Dataflow 结果集列名是否符合采样 / `SHOW COLUMNS` 约定  
+
+结果顺序：
+
+- 带确定性 `ORDER BY` 的查询按顺序比较。  
+- 无 `ORDER BY` 的查询按多重集合比较，不能仅因行序不同判不一致。  
+- `SHOW TABLES` / `SHOW COLUMNS` 行序按名称排序后比较（或多重集合）。
+
+报告至少包含：
+
+- 总用例数；两端成功/失败数；完全一致数；不一致数  
+- 耗时统计（总和 / 平均）  
+- 按差异类型与按 Category 的汇总  
+- 不一致明细（醒目标记）：原始语句、两端结果、具体差异  
+- 对「仅列类型/形态不同、载荷等价」与「两端都成功但载荷不同」分开统计  
+- 会话模式 vs 一次性模式一致性  
+
+输出目录建议：`test/mongo_compat/out/`（`REPORT.md`、`phase1_mongo.json`、`phase2_dataflow_session.json`、`phase3_dataflow_once.json`、`diff_*.json`）。
+
+## 覆盖范围
+
+必须覆盖（统一使用集合前缀 `compat_mongo_`，不要测 database 级管理语句）：
+
+- **集合生命周期**：集合由首次 `INSERT` / `insertOne` 自动创建；`DROP TABLE [IF EXISTS]`；`SHOW TABLES` / `SHOW COLUMNS` / `SHOW CREATE TABLE`  
+  - **不要测** `CREATE TABLE` / `ALTER TABLE`（mongo 路径不支持，见文末）  
+- **DML（SQL）**：`INSERT`（含 `_id`、多行、嵌套 `user.id`）；`UPDATE … WHERE`；`DELETE FROM … WHERE`  
+- **SELECT**：`*` / 列清单 / 嵌套字段 / `_id`；`WHERE`（`=` / 比较 / `AND` / `OR` / `IN` / `BETWEEN` / `LIKE` / `IS NULL` / `MATCH`）；`ORDER BY`；`LIMIT` / `OFFSET`  
+- **聚合**（无 `GROUP BY`）：`COUNT(*)` / `SUM` / `AVG` / `MIN` / `MAX`  
+- **表达式列**：简单算术 / `UPPER` / `CONCAT`（网关计算）  
+- **shell 原生命令（子集）**：`db.runCommand({ ping: 1 })`；`db.<coll>.insertOne` / `find` / `countDocuments` / `updateOne` / `deleteOne` / `drop`（与 SQL 路径对照）  
+- **边界 / 异常**：重复 `_id`（1062）、语法错误、空结果；不存在集合的 `SHOW COLUMNS` → 1146；不存在集合的 `SELECT` → 空结果（不是 1146）  
+- **守卫相关边界**（必须保留；见文末）：  
+  - 无 `LIMIT` 的 `SELECT`  
+  - 超大 `LIMIT` / `OFFSET`  
+  - 无 `WHERE` 的 `UPDATE` / `DELETE`  
+  - 不支持的语句（如 `JOIN` / `GROUP BY` / `CREATE TABLE` 等，按文档）
+
+**不要测**：`CREATE DATABASE` / `DROP DATABASE` 及任何 Dataflow 逻辑库管理语句；不要 `dropDatabase` / 删无关库 / 改副本集配置。
+
+## 回归重点（首次可作基线；之后每次必须重新验证）
+
+在报告「主要发现」中点名以下类别是否仍存在或已消失：
+
+1. **采样列**：`SHOW COLUMNS` / `SELECT *` 是否按采样展开嵌套为 `a.b`，`_id` 是否在前。  
+2. **DML**：`INSERT` 自动建集合；`UPDATE`/`DELETE` 影响行数与直连一致。  
+3. **`_id` 语义**：可在 `INSERT`/`SELECT`/`WHERE` 使用；重复 `_id` → 1062。  
+4. **MATCH / LIKE**：`MATCH` 子串匹配；`LIKE` 转正则。  
+5. **聚合与 LIMIT**：聚合可不带 `LIMIT`；非聚合必须 `LIMIT`（守卫）。  
+6. **转发守卫**：无 `WHERE` 的 `UPDATE`/`DELETE`、超限 `LIMIT`/`OFFSET` 是否仍 1105。  
+7. **shell vs SQL**：同类读写经 shell 与 SQL 的载荷是否一致（规范化后）。  
+8. **双路径一致性**：会话 `USE mongo` 后执行，与 `USE mongo <stmt>`（会话当前库 ≠ `mongo`）是否一致。  
+
+基线报告可参考：`test/mongo_compat/out/REPORT.md`（若仍存在）。不要把旧报告当作本轮结果；必须重新执行各轮。
+
+## 安全与隔离
+
+- 仅在上述专用本地环境执行。  
+- 所有测试集合使用固定前缀 `compat_mongo_`；每轮开始前按前缀删除。  
+- 两轮不得互相污染；阶段结束后再次清理。  
+- Dataflow 两轮语句集完全一致。  
+- 单连接顺序执行（经 Dataflow 用同一 MySQL 会话）。  
+
+## 执行要求
+
+- 必须实际连接并跑完各轮 + 对比，不能只生成语句或只写程序不跑。  
+- 跑前确认后端 mongo 副本集与 Dataflow `3206`、逻辑库 `mongo` 可用。  
+- 最终在对话中给出：总用例、一致/不一致、主要差异结论，并给出 `REPORT.md` 路径。  
+
+-- dataflow 的 LIMIT / OFFSET / WHERE 限制是正常设计；主对比用例写在允许范围内，超限与无 WHERE 另作「守卫边界」用例记录现象，不把「直连成功 vs Dataflow 1105」算作产品缺陷
+-- 无 ORDER BY 的结果按多重集合比较，不能仅因行序不同判不一致
+-- 语法错误不要求错误 message 一致；错误码需有明确对照说明
+-- 所有测试用例，Dataflow 要两种方式来跑：一种是连接后 USE mongo 再执行 stmt；另一种是每条都 USE mongo <stmt>；USE mongo <stmt> 执行时会话当前库不要是 mongo（先 USE 到其它逻辑库，如 mysql 或 redis），并校验执行后 DATABASE() 仍不是 mongo
+-- 守卫是正常的设计，不是差异
+-- 忽略「仅列类型名不同、单元格载荷相同」的差异
+-- mongo 无 CREATE TABLE / ALTER TABLE（不支持）；集合由写入自动创建
+-- 不存在的集合：SELECT 为空结果；SHOW COLUMNS / SHOW CREATE TABLE / DROP TABLE（无 IF EXISTS）为 1146
+-- `_id` 在 mongo 路径可用于 SELECT / WHERE（与 elasticsearch 不同）
+-- SHOW 忽略 USE name 前缀、按会话库转调；一次性模式（会话≠mongo）的 SHOW 不纳入对比

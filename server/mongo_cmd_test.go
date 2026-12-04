@@ -270,23 +270,25 @@ func TestMongoShellDocs(t *testing.T) {
 		{{Key: "_id", Value: "b"}, {Key: "msg", Value: "bye"}, {Key: "n", Value: int32(3)}},
 	}
 	cols, rows = mongoShellDocs(docs)
-	wantCols := []string{"_id", "msg", "user", "tags", "ok", "n"}
+	// _id 优先，其余按名字排序（与 BSON 首次出现顺序无关）
+	wantCols := []string{"_id", "msg", "n", "ok", "tags", "user"}
 	if !reflect.DeepEqual(cols, wantCols) {
 		t.Fatalf("cols = %v, want %v", cols, wantCols)
 	}
 	if len(rows) != 2 {
 		t.Fatalf("rows = %d", len(rows))
 	}
-	if rows[0][0].String != "a" || rows[0][1].String != "hi" || rows[0][4].String != "1" {
+	// row0: _id=a, msg=hi, n=<null>, ok=1, tags=["x","y"], user={"id":7}
+	if rows[0][0].String != "a" || rows[0][1].String != "hi" || rows[0][3].String != "1" {
 		t.Errorf("row0 scalars: %v", rows[0])
 	}
-	if rows[0][2].String != `{"id":7}` {
-		t.Errorf("user json = %q", rows[0][2].String)
+	if rows[0][5].String != `{"id":7}` {
+		t.Errorf("user json = %q", rows[0][5].String)
 	}
-	if rows[0][3].String != `["x","y"]` {
-		t.Errorf("tags json = %q", rows[0][3].String)
+	if rows[0][4].String != `["x","y"]` {
+		t.Errorf("tags json = %q", rows[0][4].String)
 	}
-	if rows[1][5].String != "3" || rows[1][2].Valid || rows[1][3].Valid {
+	if rows[1][2].String != "3" || rows[1][4].Valid || rows[1][5].Valid {
 		t.Errorf("row1: %v", rows[1])
 	}
 }

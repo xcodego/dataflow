@@ -1,0 +1,154 @@
+[
+  {
+    "id": "sh-03",
+    "category": "SHELL",
+    "sql": "db.compat_mongo_users.find({ name: 'Carol' }).limit(5)",
+    "diffs": [
+      "列名/顺序不同但载荷等价: dataflow_session=[_id active score created_at user level name age] dataflow_once=[_id name age active score created_at user level]"
+    ],
+    "product_bug": false,
+    "left": {
+      "id": "sh-03",
+      "category": "SHELL",
+      "sql": "db.compat_mongo_users.find({ name: 'Carol' }).limit(5)",
+      "ok": true,
+      "columns": [
+        {
+          "name": "_id",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "active",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "score",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "created_at",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "user",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "level",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "age",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "carol",
+          "1",
+          "7.5",
+          "2024-03-04 05:06:07",
+          "{\"city\":\"Kyoto\",\"id\":9}",
+          "info",
+          "Carol",
+          "40"
+        ]
+      ],
+      "duration_ms": 0.821,
+      "note": "shell find 列展开；双路径对比"
+    },
+    "right": {
+      "id": "sh-03",
+      "category": "SHELL",
+      "sql": "USE `mongo` db.compat_mongo_users.find({ name: 'Carol' }).limit(5)",
+      "ok": true,
+      "columns": [
+        {
+          "name": "_id",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "age",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "active",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "score",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "created_at",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "user",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "level",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "carol",
+          "Carol",
+          "40",
+          "1",
+          "7.5",
+          "2024-03-04 05:06:07",
+          "{\"city\":\"Kyoto\",\"id\":9}",
+          "info"
+        ]
+      ],
+      "duration_ms": 0.52,
+      "note": "shell find 列展开；双路径对比"
+    },
+    "tags": [
+      "shape_only"
+    ]
+  }
+]

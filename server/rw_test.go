@@ -217,6 +217,21 @@ func fakePostgresReply(nc net.Conn, q string) error {
 			return err
 		}
 		return pgWrite(nc, 'Z', []byte{'I'})
+	case strings.HasPrefix(upper, "BEGIN"), strings.HasPrefix(upper, "START TRANSACTION"):
+		if err := pgWrite(nc, 'C', append([]byte("BEGIN"), 0)); err != nil {
+			return err
+		}
+		return pgWrite(nc, 'Z', []byte{'T'})
+	case strings.HasPrefix(upper, "COMMIT"):
+		if err := pgWrite(nc, 'C', append([]byte("COMMIT"), 0)); err != nil {
+			return err
+		}
+		return pgWrite(nc, 'Z', []byte{'I'})
+	case strings.HasPrefix(upper, "ROLLBACK"):
+		if err := pgWrite(nc, 'C', append([]byte("ROLLBACK"), 0)); err != nil {
+			return err
+		}
+		return pgWrite(nc, 'Z', []byte{'I'})
 	case strings.HasPrefix(upper, "INSERT"):
 		if err := pgWrite(nc, 'C', append([]byte("INSERT 0 3"), 0)); err != nil {
 			return err

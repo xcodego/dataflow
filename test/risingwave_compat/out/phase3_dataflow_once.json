@@ -1,0 +1,2928 @@
+{
+  "name": "dataflow_once",
+  "started_at": "2026-12-04T14:09:26.771425+08:00",
+  "ended_at": "2026-12-04T14:09:41.745208+08:00",
+  "success": 85,
+  "failed": 19,
+  "total_ms": 2791.947000000001,
+  "results": [
+    {
+      "id": "ddl-01",
+      "category": "DDL",
+      "sql": "USE `rw` CREATE TABLE compat_users (\n  id BIGINT PRIMARY KEY,\n  name VARCHAR NOT NULL,\n  age INT DEFAULT 0,\n  balance DECIMAL NOT NULL DEFAULT 0,\n  profile JSONB,\n  created_at TIMESTAMP,\n  updated_at TIMESTAMP,\n  note VARCHAR,\n  active BOOLEAN NOT NULL DEFAULT true\n)",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 120.993
+    },
+    {
+      "id": "ddl-02",
+      "category": "DDL",
+      "sql": "USE `rw` CREATE TABLE compat_orders (\n  id BIGINT PRIMARY KEY,\n  user_id BIGINT NOT NULL,\n  amount DECIMAL NOT NULL,\n  status VARCHAR NOT NULL DEFAULT 'new',\n  meta JSONB,\n  created_at TIMESTAMP NOT NULL\n)",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 170.337
+    },
+    {
+      "id": "ddl-03",
+      "category": "DDL",
+      "sql": "USE `rw` CREATE TABLE compat_types (\n  id INT PRIMARY KEY,\n  c_small SMALLINT,\n  c_int INT,\n  c_big BIGINT,\n  c_float REAL,\n  c_double DOUBLE PRECISION,\n  c_dec DECIMAL,\n  c_varchar VARCHAR,\n  c_text TEXT,\n  c_bytea BYTEA,\n  c_json JSONB,\n  c_date DATE,\n  c_timestamp TIMESTAMP,\n  c_bool BOOLEAN,\n  c_null_int INT\n)",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 87.879
+    },
+    {
+      "id": "ddl-04",
+      "category": "DDL",
+      "sql": "USE `rw` CREATE TABLE IF NOT EXISTS compat_users (\n  id BIGINT PRIMARY KEY\n)",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 1.131
+    },
+    {
+      "id": "ddl-05",
+      "category": "DDL",
+      "sql": "USE `rw` CREATE INDEX idx_users_name ON compat_users (name)",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 1129.993
+    },
+    {
+      "id": "ddl-06",
+      "category": "DDL",
+      "sql": "USE `rw` ALTER TABLE compat_users ADD COLUMN email VARCHAR",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 120.002
+    },
+    {
+      "id": "ddl-07",
+      "category": "DDL",
+      "sql": "USE `rw` CREATE TABLE compat_empty (id INT PRIMARY KEY, v VARCHAR)",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 117.228
+    },
+    {
+      "id": "ddl-08",
+      "category": "DDL",
+      "sql": "USE `rw` CREATE TABLE compat_child (\n  id INT PRIMARY KEY,\n  user_id BIGINT NOT NULL,\n  tag VARCHAR\n)",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 135.923
+    },
+    {
+      "id": "dml-01",
+      "category": "DML",
+      "sql": "USE `rw` INSERT INTO compat_users (id, name, age, balance, profile, created_at, note, active) VALUES\n(1, 'alice', 20, 100.5, '{\"role\":\"admin\",\"tags\":[\"a\",\"b\"]}'::jsonb, TIMESTAMP '2024-01-02 03:04:05', 'first', true),\n(2, 'bob', 30, 200.0, '{\"role\":\"user\"}'::jsonb, TIMESTAMP '2024-01-02 03:04:05', NULL, true),\n(3, 'carol', 25, 50.25, NULL, TIMESTAMP '2024-01-02 03:04:05', 'third', true)",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 3,
+      "last_insert_id": 0,
+      "duration_ms": 24.858
+    },
+    {
+      "id": "dml-02",
+      "category": "DML",
+      "sql": "USE `rw` INSERT INTO compat_users (id, name, email, age, balance, profile, created_at, active) VALUES\n(4, 'dave', 'dave@example.com', 40, 0, '{\"role\":\"guest\",\"score\":1.5}'::jsonb, TIMESTAMP '2024-01-02 03:04:05', true)",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 1,
+      "last_insert_id": 0,
+      "duration_ms": 3.556
+    },
+    {
+      "id": "dml-03",
+      "category": "DML",
+      "sql": "USE `rw` INSERT INTO compat_orders (id, user_id, amount, status, meta, created_at) VALUES\n(1, 1, 19.99, 'paid', '{\"sku\":\"A1\"}'::jsonb, TIMESTAMP '2024-01-02 03:04:05'),\n(2, 1, 5.00, 'new', NULL, TIMESTAMP '2024-01-02 03:04:05'),\n(3, 2, 100.00, 'paid', '{\"sku\":\"B2\",\"qty\":2}'::jsonb, TIMESTAMP '2024-01-02 03:04:05'),\n(4, 3, 7.50, 'cancelled', '{\"reason\":\"timeout\"}'::jsonb, TIMESTAMP '2024-01-02 03:04:05'),\n(5, 4, 0.01, 'paid', '{}'::jsonb, TIMESTAMP '2024-01-02 03:04:05')",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 5,
+      "last_insert_id": 0,
+      "duration_ms": 2.101
+    },
+    {
+      "id": "dml-04",
+      "category": "DML",
+      "sql": "USE `rw` INSERT INTO compat_types VALUES\n(1, 2, 3, 4, 1.5, 2.5, 12.345, 'hello', 'text-val', '\\x010203'::bytea, '{\"k\":1}'::jsonb, DATE '2024-01-02', TIMESTAMP '2024-01-02 03:04:05.123', true, NULL),\n(2, -2, -3, -4, -1.25, -2.5, -0.001, '', '', ''::bytea, '[]'::jsonb, DATE '1970-01-01', TIMESTAMP '1970-01-01 00:00:00', false, 0),\n(3, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 3,
+      "last_insert_id": 0,
+      "duration_ms": 3.8
+    },
+    {
+      "id": "dml-05",
+      "category": "DML",
+      "sql": "USE `rw` INSERT INTO compat_child (id, user_id, tag) VALUES (1,1,'x'),(2,1,'y'),(3,2,'z'),(4,99,'orphan')",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 4,
+      "last_insert_id": 0,
+      "duration_ms": 2.357
+    },
+    {
+      "id": "dml-06",
+      "category": "DML",
+      "sql": "USE `rw` UPDATE compat_users SET balance = balance + 10, updated_at = TIMESTAMP '2025-06-01 12:00:00' WHERE name = 'alice'",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 17.075
+    },
+    {
+      "id": "dml-07",
+      "category": "DML",
+      "sql": "USE `rw` UPDATE compat_orders SET status = 'shipped' WHERE id = 2",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 9.935
+    },
+    {
+      "id": "dml-08",
+      "category": "DML",
+      "sql": "USE `rw` UPDATE compat_users SET note = NULL WHERE name = 'carol'",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 11.917
+    },
+    {
+      "id": "dml-09",
+      "category": "DML",
+      "sql": "USE `rw` DELETE FROM compat_orders WHERE status = 'cancelled'",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 6.456
+    },
+    {
+      "id": "dml-10",
+      "category": "DML",
+      "sql": "USE `rw` INSERT INTO compat_empty (id, v) VALUES (1, 'a')",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 1,
+      "last_insert_id": 0,
+      "duration_ms": 1.818
+    },
+    {
+      "id": "dml-11",
+      "category": "DML",
+      "sql": "USE `rw` DELETE FROM compat_empty WHERE id = 1",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 3.603
+    },
+    {
+      "id": "dml-12",
+      "category": "DML",
+      "sql": "USE `rw` INSERT INTO compat_orders (id, user_id, amount, status, created_at)\nSELECT 6, id, 1.00, 'new', TIMESTAMP '2024-01-02 03:04:05' FROM compat_users WHERE id = 1",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 3.484
+    },
+    {
+      "id": "dml-13",
+      "category": "DML",
+      "sql": "USE `rw` UPDATE compat_orders SET amount = amount * 2 WHERE status = 'new'",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 4.561
+    },
+    {
+      "id": "dml-14",
+      "category": "DML",
+      "sql": "USE `rw` DELETE FROM compat_child WHERE user_id NOT IN (SELECT id FROM compat_users)",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 7.952
+    },
+    {
+      "id": "sel-01",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT id, name, age, balance FROM compat_users ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "age",
+          "database_type": "INT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "balance",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "alice",
+          "20",
+          "100.5"
+        ],
+        [
+          "2",
+          "bob",
+          "30",
+          "200.0"
+        ],
+        [
+          "3",
+          "carol",
+          "25",
+          "50.25"
+        ],
+        [
+          "4",
+          "dave",
+          "40",
+          "0"
+        ]
+      ],
+      "duration_ms": 23.538
+    },
+    {
+      "id": "sel-02",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT id, name FROM compat_users WHERE age \u003e= 30 ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "2",
+          "bob"
+        ],
+        [
+          "4",
+          "dave"
+        ]
+      ],
+      "duration_ms": 2.564
+    },
+    {
+      "id": "sel-03",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT DISTINCT status FROM compat_orders ORDER BY status LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "status",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "cancelled"
+        ],
+        [
+          "new"
+        ],
+        [
+          "paid"
+        ]
+      ],
+      "duration_ms": 4.841
+    },
+    {
+      "id": "sel-04",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT id, amount FROM compat_orders ORDER BY amount DESC, id ASC LIMIT 3",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "amount",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "3",
+          "100.00"
+        ],
+        [
+          "1",
+          "19.99"
+        ],
+        [
+          "4",
+          "7.50"
+        ]
+      ],
+      "duration_ms": 3.24
+    },
+    {
+      "id": "sel-05",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT id, name FROM compat_users WHERE name LIKE 'a%' ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "alice"
+        ]
+      ],
+      "duration_ms": 2.621
+    },
+    {
+      "id": "sel-06",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT id, name, note FROM compat_users WHERE note IS NULL ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "note",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "2",
+          "bob",
+          "NULL"
+        ],
+        [
+          "4",
+          "dave",
+          "NULL"
+        ]
+      ],
+      "duration_ms": 3.824
+    },
+    {
+      "id": "sel-07",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT id, name FROM compat_users WHERE age BETWEEN 20 AND 30 ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "alice"
+        ],
+        [
+          "2",
+          "bob"
+        ],
+        [
+          "3",
+          "carol"
+        ]
+      ],
+      "duration_ms": 4.364
+    },
+    {
+      "id": "sel-08",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT id, name FROM compat_users WHERE id IN (1,3,4) ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "alice"
+        ],
+        [
+          "3",
+          "carol"
+        ],
+        [
+          "4",
+          "dave"
+        ]
+      ],
+      "duration_ms": 4.371
+    },
+    {
+      "id": "sel-09",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT id, name FROM compat_users WHERE active = true ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "alice"
+        ],
+        [
+          "2",
+          "bob"
+        ],
+        [
+          "3",
+          "carol"
+        ],
+        [
+          "4",
+          "dave"
+        ]
+      ],
+      "duration_ms": 3.414
+    },
+    {
+      "id": "sel-10",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT 1 AS a, 'x' AS b, NULL AS c, 1.23 AS d LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "a",
+          "database_type": "INT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "b",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "c",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "d",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "x",
+          "NULL",
+          "1.23"
+        ]
+      ],
+      "duration_ms": 1.703
+    },
+    {
+      "id": "sel-11",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT COUNT(*)::bigint AS cnt FROM compat_users LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "cnt",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "4"
+        ]
+      ],
+      "duration_ms": 15.358
+    },
+    {
+      "id": "sel-12",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT id, name FROM compat_users ORDER BY id LIMIT 2 OFFSET 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "2",
+          "bob"
+        ],
+        [
+          "3",
+          "carol"
+        ]
+      ],
+      "duration_ms": 3.039
+    },
+    {
+      "id": "sel-13",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT id, name, age, balance, profile::text AS profile, note FROM compat_users ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "age",
+          "database_type": "INT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "balance",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "profile",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "note",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "alice",
+          "20",
+          "100.5",
+          "{\"role\": \"admin\", \"tags\": [\"a\", \"b\"]}",
+          "first"
+        ],
+        [
+          "2",
+          "bob",
+          "30",
+          "200.0",
+          "{\"role\": \"user\"}",
+          "NULL"
+        ],
+        [
+          "3",
+          "carol",
+          "25",
+          "50.25",
+          "NULL",
+          "third"
+        ],
+        [
+          "4",
+          "dave",
+          "40",
+          "0",
+          "{\"role\": \"guest\", \"score\": 1.5}",
+          "NULL"
+        ]
+      ],
+      "duration_ms": 4.303
+    },
+    {
+      "id": "sel-14",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT id, user_id, amount, status, meta::text AS meta FROM compat_orders ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "user_id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "amount",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "status",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "meta",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "1",
+          "19.99",
+          "paid",
+          "{\"sku\": \"A1\"}"
+        ],
+        [
+          "2",
+          "1",
+          "5.00",
+          "new",
+          "NULL"
+        ],
+        [
+          "3",
+          "2",
+          "100.00",
+          "paid",
+          "{\"qty\": 2, \"sku\": \"B2\"}"
+        ],
+        [
+          "4",
+          "3",
+          "7.50",
+          "cancelled",
+          "{\"reason\": \"timeout\"}"
+        ],
+        [
+          "5",
+          "4",
+          "0.01",
+          "paid",
+          "{}"
+        ]
+      ],
+      "duration_ms": 3.161
+    },
+    {
+      "id": "sel-15",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT COUNT(*)::bigint AS users, (SELECT COUNT(*)::bigint FROM compat_orders) AS orders FROM compat_users LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "users",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "orders",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "4",
+          "5"
+        ]
+      ],
+      "duration_ms": 5.486
+    },
+    {
+      "id": "sel-16",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT id, amount, status FROM compat_orders WHERE status = 'new' ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "amount",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "status",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "2",
+          "5.00",
+          "new"
+        ]
+      ],
+      "duration_ms": 3.914
+    },
+    {
+      "id": "sel-17",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT id, user_id FROM compat_child ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "INT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "user_id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "1"
+        ],
+        [
+          "2",
+          "1"
+        ],
+        [
+          "3",
+          "2"
+        ],
+        [
+          "4",
+          "99"
+        ]
+      ],
+      "duration_ms": 3.001
+    },
+    {
+      "id": "sel-18",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT name, age FROM compat_users WHERE age \u003e= 20 LIMIT 10000",
+      "kind": "query",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "age",
+          "database_type": "INT",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "carol",
+          "25"
+        ],
+        [
+          "dave",
+          "40"
+        ],
+        [
+          "bob",
+          "30"
+        ],
+        [
+          "alice",
+          "20"
+        ]
+      ],
+      "duration_ms": 2.57,
+      "note": "无 ORDER BY：多重集合比较"
+    },
+    {
+      "id": "sel-19",
+      "category": "SELECT",
+      "sql": "USE `rw` SELECT status FROM compat_orders WHERE amount \u003e 0 LIMIT 10000",
+      "kind": "query",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "status",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "cancelled"
+        ],
+        [
+          "paid"
+        ],
+        [
+          "paid"
+        ],
+        [
+          "paid"
+        ],
+        [
+          "new"
+        ]
+      ],
+      "duration_ms": 3.835,
+      "note": "无 ORDER BY：多重集合比较"
+    },
+    {
+      "id": "agg-01",
+      "category": "AGG",
+      "sql": "USE `rw` SELECT COUNT(*)::bigint AS c, SUM(balance) AS s, AVG(age) AS a, MIN(age) AS mn, MAX(age) AS mx FROM compat_users LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "c",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "s",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "a",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "mn",
+          "database_type": "INT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "mx",
+          "database_type": "INT",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "4",
+          "350.75",
+          "28.75",
+          "20",
+          "40"
+        ]
+      ],
+      "duration_ms": 4.66
+    },
+    {
+      "id": "agg-02",
+      "category": "AGG",
+      "sql": "USE `rw` SELECT user_id, COUNT(*)::bigint AS cnt, SUM(amount) AS total FROM compat_orders GROUP BY user_id ORDER BY user_id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "user_id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "cnt",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "total",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "2",
+          "24.99"
+        ],
+        [
+          "2",
+          "1",
+          "100.00"
+        ],
+        [
+          "3",
+          "1",
+          "7.50"
+        ],
+        [
+          "4",
+          "1",
+          "0.01"
+        ]
+      ],
+      "duration_ms": 5.805
+    },
+    {
+      "id": "agg-03",
+      "category": "AGG",
+      "sql": "USE `rw` SELECT user_id, COUNT(*)::bigint AS cnt FROM compat_orders GROUP BY user_id HAVING COUNT(*) \u003e 1 ORDER BY user_id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "user_id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "cnt",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "2"
+        ]
+      ],
+      "duration_ms": 6.44
+    },
+    {
+      "id": "agg-04",
+      "category": "AGG",
+      "sql": "USE `rw` SELECT status, ROUND(AVG(amount)::float, 2) AS avg_amt FROM compat_orders GROUP BY status ORDER BY status LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "XX000",
+      "error_message": "Failed to run the query\n\nCaused by these errors (recent errors listed first):\n  1: Failed to bind expression: ROUND(CAST(AVG(amount) AS FLOAT), 2)\n  2: function round_digit(double precision, integer) does not exist\n",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 2.184
+    },
+    {
+      "id": "join-01",
+      "category": "JOIN",
+      "sql": "USE `rw` SELECT u.id, u.name, o.id AS oid, o.amount\nFROM compat_users u\nINNER JOIN compat_orders o ON u.id = o.user_id\nORDER BY u.id, o.id\nLIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "oid",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "amount",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "alice",
+          "1",
+          "19.99"
+        ],
+        [
+          "1",
+          "alice",
+          "2",
+          "5.00"
+        ],
+        [
+          "2",
+          "bob",
+          "3",
+          "100.00"
+        ],
+        [
+          "3",
+          "carol",
+          "4",
+          "7.50"
+        ],
+        [
+          "4",
+          "dave",
+          "5",
+          "0.01"
+        ]
+      ],
+      "duration_ms": 6.607
+    },
+    {
+      "id": "join-02",
+      "category": "JOIN",
+      "sql": "USE `rw` SELECT u.id, u.name, o.id AS oid\nFROM compat_users u\nLEFT JOIN compat_orders o ON u.id = o.user_id\nORDER BY u.id, o.id\nLIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "oid",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "alice",
+          "1"
+        ],
+        [
+          "1",
+          "alice",
+          "2"
+        ],
+        [
+          "2",
+          "bob",
+          "3"
+        ],
+        [
+          "3",
+          "carol",
+          "4"
+        ],
+        [
+          "4",
+          "dave",
+          "5"
+        ]
+      ],
+      "duration_ms": 4.91
+    },
+    {
+      "id": "join-03",
+      "category": "JOIN",
+      "sql": "USE `rw` SELECT o.id, o.user_id, u.name\nFROM compat_orders o\nRIGHT JOIN compat_users u ON u.id = o.user_id\nORDER BY u.id, o.id\nLIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "user_id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "1",
+          "alice"
+        ],
+        [
+          "2",
+          "1",
+          "alice"
+        ],
+        [
+          "3",
+          "2",
+          "bob"
+        ],
+        [
+          "4",
+          "3",
+          "carol"
+        ],
+        [
+          "5",
+          "4",
+          "dave"
+        ]
+      ],
+      "duration_ms": 4.245
+    },
+    {
+      "id": "join-04",
+      "category": "JOIN",
+      "sql": "USE `rw` SELECT id, name FROM compat_users\nWHERE id IN (SELECT user_id FROM compat_orders WHERE amount \u003e 10)\nORDER BY id\nLIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "alice"
+        ],
+        [
+          "2",
+          "bob"
+        ]
+      ],
+      "duration_ms": 6.857
+    },
+    {
+      "id": "join-05",
+      "category": "JOIN",
+      "sql": "USE `rw` SELECT u.id, u.name,\n  (SELECT COUNT(*)::bigint FROM compat_orders o WHERE o.user_id = u.id) AS order_cnt\nFROM compat_users u\nORDER BY u.id\nLIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "order_cnt",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "alice",
+          "2"
+        ],
+        [
+          "2",
+          "bob",
+          "1"
+        ],
+        [
+          "3",
+          "carol",
+          "1"
+        ],
+        [
+          "4",
+          "dave",
+          "1"
+        ]
+      ],
+      "duration_ms": 8.265
+    },
+    {
+      "id": "join-06",
+      "category": "JOIN",
+      "sql": "USE `rw` SELECT c.id, c.tag, u.name\nFROM compat_child c\nLEFT JOIN compat_users u ON c.user_id = u.id\nORDER BY c.id\nLIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "INT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "tag",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "x",
+          "alice"
+        ],
+        [
+          "2",
+          "y",
+          "alice"
+        ],
+        [
+          "3",
+          "z",
+          "bob"
+        ],
+        [
+          "4",
+          "orphan",
+          "NULL"
+        ]
+      ],
+      "duration_ms": 4.819
+    },
+    {
+      "id": "type-01",
+      "category": "TYPE",
+      "sql": "USE `rw` SELECT id, c_small, c_int, c_big, c_float, c_double, c_dec FROM compat_types ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "INT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "c_small",
+          "database_type": "SMALLINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "c_int",
+          "database_type": "INT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "c_big",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "c_float",
+          "database_type": "FLOAT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "c_double",
+          "database_type": "DOUBLE",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "c_dec",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "2",
+          "3",
+          "4",
+          "1.5",
+          "2.5",
+          "12.345"
+        ],
+        [
+          "2",
+          "-2",
+          "-3",
+          "-4",
+          "-1.25",
+          "-2.5",
+          "-0.001"
+        ],
+        [
+          "3",
+          "NULL",
+          "NULL",
+          "NULL",
+          "NULL",
+          "NULL",
+          "NULL"
+        ]
+      ],
+      "duration_ms": 3.216
+    },
+    {
+      "id": "type-02",
+      "category": "TYPE",
+      "sql": "USE `rw` SELECT id, c_varchar, c_text, encode(c_bytea, 'hex') AS blob_hex FROM compat_types ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "INT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "c_varchar",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "c_text",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "blob_hex",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "hello",
+          "text-val",
+          "010203"
+        ],
+        [
+          "2",
+          "",
+          "",
+          ""
+        ],
+        [
+          "3",
+          "NULL",
+          "NULL",
+          "NULL"
+        ]
+      ],
+      "duration_ms": 3.758
+    },
+    {
+      "id": "type-03",
+      "category": "TYPE",
+      "sql": "USE `rw` SELECT id, c_json::text AS j, c_date::text AS c_date, c_timestamp::text AS c_timestamp, c_bool, c_null_int FROM compat_types ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": false,
+      "error_message": "strconv.ParseInt: parsing \"true\": invalid syntax",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "INT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "j",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "c_date",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "c_timestamp",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "c_bool",
+          "database_type": "TINYINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "c_null_int",
+          "database_type": "INT",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "duration_ms": 4.068
+    },
+    {
+      "id": "type-04",
+      "category": "TYPE",
+      "sql": "USE `rw` SELECT id, profile-\u003e\u003e'role' AS role FROM compat_users WHERE profile IS NOT NULL ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "role",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "admin"
+        ],
+        [
+          "2",
+          "user"
+        ],
+        [
+          "4",
+          "guest"
+        ]
+      ],
+      "duration_ms": 3.725
+    },
+    {
+      "id": "type-05",
+      "category": "TYPE",
+      "sql": "USE `rw` SELECT id, balance FROM compat_users WHERE balance = 110.5 ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "balance",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "duration_ms": 4.454
+    },
+    {
+      "id": "type-06",
+      "category": "TYPE",
+      "sql": "USE `rw` SELECT id, name FROM compat_users WHERE profile IS NULL ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "3",
+          "carol"
+        ]
+      ],
+      "duration_ms": 3.566
+    },
+    {
+      "id": "type-07",
+      "category": "TYPE",
+      "sql": "USE `rw` SELECT CAST('2024-12-31 23:59:59' AS TIMESTAMP) AS dt, CAST(123.456 AS DECIMAL) AS d, CAST(NULL AS VARCHAR) AS n LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "dt",
+          "database_type": "TIMESTAMP",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "d",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "n",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "2024-12-31T23:59:59Z",
+          "123.456",
+          "NULL"
+        ]
+      ],
+      "duration_ms": 1.196,
+      "note": "无 FROM：会话模式可能由 Dataflow 网关本地求值"
+    },
+    {
+      "id": "type-08",
+      "category": "TYPE",
+      "sql": "USE `rw` SELECT CAST('2024-12-31 23:59:59' AS TIMESTAMP) AS dt, CAST(123.456 AS DECIMAL) AS d, CAST(NULL AS VARCHAR) AS n FROM compat_users WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "dt",
+          "database_type": "TIMESTAMP",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "d",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "n",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "2024-12-31T23:59:59Z",
+          "123.456",
+          "NULL"
+        ]
+      ],
+      "duration_ms": 1.836,
+      "note": "有 FROM：转发 RisingWave"
+    },
+    {
+      "id": "tx-01",
+      "category": "TX",
+      "sql": "USE `rw` BEGIN",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1064,
+      "error_sql_state": "42000",
+      "error_message": "You have an error in your SQL syntax near 'BEGIN'",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.117,
+      "note": "risingwave 经 Dataflow 设计返回 1064"
+    },
+    {
+      "id": "tx-02",
+      "category": "TX",
+      "sql": "USE `rw` UPDATE compat_users SET balance = balance + 1 WHERE id = 1",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 1,
+      "last_insert_id": 0,
+      "duration_ms": 6.357
+    },
+    {
+      "id": "tx-03",
+      "category": "TX",
+      "sql": "USE `rw` SELECT balance FROM compat_users WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "balance",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "101.5"
+        ]
+      ],
+      "duration_ms": 13.293
+    },
+    {
+      "id": "tx-04",
+      "category": "TX",
+      "sql": "USE `rw` ROLLBACK",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1064,
+      "error_sql_state": "42000",
+      "error_message": "You have an error in your SQL syntax near 'ROLLBACK'",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.06
+    },
+    {
+      "id": "tx-05",
+      "category": "TX",
+      "sql": "USE `rw` SELECT balance FROM compat_users WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "balance",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "101.5"
+        ]
+      ],
+      "duration_ms": 0.936
+    },
+    {
+      "id": "tx-06",
+      "category": "TX",
+      "sql": "USE `rw` COMMIT",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1064,
+      "error_sql_state": "42000",
+      "error_message": "You have an error in your SQL syntax near 'COMMIT'",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.1,
+      "note": "无匹配 BEGIN 时直连也可能失败"
+    },
+    {
+      "id": "prep-01",
+      "category": "PREPARE",
+      "sql": "USE `rw` SELECT id, name FROM compat_users WHERE id = ? LIMIT 1",
+      "kind": "prepare",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "alice"
+        ]
+      ],
+      "duration_ms": 1.446
+    },
+    {
+      "id": "prep-02",
+      "category": "PREPARE",
+      "sql": "USE `rw` SELECT id, name, age FROM compat_users WHERE name = ? AND age \u003e ? LIMIT 1",
+      "kind": "prepare",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "age",
+          "database_type": "INT",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "alice",
+          "20"
+        ]
+      ],
+      "duration_ms": 1.227
+    },
+    {
+      "id": "prep-03",
+      "category": "PREPARE",
+      "sql": "USE `rw` UPDATE compat_users SET note = ? WHERE id = ?",
+      "kind": "prepare",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 1,
+      "last_insert_id": 0,
+      "duration_ms": 2.938
+    },
+    {
+      "id": "prep-04",
+      "category": "PREPARE",
+      "sql": "USE `rw` SELECT note FROM compat_users WHERE id = ? LIMIT 1",
+      "kind": "prepare",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "note",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "prepared"
+        ]
+      ],
+      "duration_ms": 32.32
+    },
+    {
+      "id": "prep-05",
+      "category": "PREPARE",
+      "sql": "USE `rw` INSERT INTO compat_empty (id, v) VALUES (?, ?)",
+      "kind": "prepare",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 1,
+      "last_insert_id": 0,
+      "duration_ms": 11.021
+    },
+    {
+      "id": "err-01",
+      "category": "ERROR",
+      "sql": "USE `rw` INSERT INTO compat_users (id, name, age, balance, active) VALUES (1, 'alice2', 20, 1, true)",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 1,
+      "last_insert_id": 0,
+      "duration_ms": 2.099,
+      "note": "primary key conflict"
+    },
+    {
+      "id": "err-02",
+      "category": "ERROR",
+      "sql": "USE `rw` SELECT * FROM compat_no_such_table LIMIT 1",
+      "kind": "query",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "XX000",
+      "error_message": "Failed to run the query\n\nCaused by these errors (recent errors listed first):\n  1: Catalog error\n  2: table or source not found: compat_no_such_table\n",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 16.77
+    },
+    {
+      "id": "err-03",
+      "category": "ERROR",
+      "sql": "USE `rw` UPDATE compat_users SET no_such_col = 1 WHERE id = 1",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "XX000",
+      "error_message": "Failed to run the query\n\nCaused by these errors (recent errors listed first):\n  1: Failed to bind expression: no_such_col\n  2: Item not found: Invalid column: no_such_col\n",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 2.133
+    },
+    {
+      "id": "err-04",
+      "category": "ERROR",
+      "sql": "USE `rw` SELEC id FROM compat_users LIMIT 1",
+      "kind": "query",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1064,
+      "error_sql_state": "42000",
+      "error_message": "You have an error in your SQL syntax near 'SELEC'",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.152
+    },
+    {
+      "id": "err-05",
+      "category": "ERROR",
+      "sql": "USE `rw` DELETE FROM compat_users WHERE id = 99999",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 11.951,
+      "note": "0 rows affected ok"
+    },
+    {
+      "id": "err-06",
+      "category": "ERROR",
+      "sql": "USE `rw` SELECT id FROM compat_users WHERE 1 = 0 ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "duration_ms": 25.451
+    },
+    {
+      "id": "err-07",
+      "category": "ERROR",
+      "sql": "USE `rw` INSERT INTO compat_users (id, name) VALUES (99, NULL)",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "XX000",
+      "error_message": "Failed to run the query\n\nCaused by these errors (recent errors listed first):\n  1: Expr error\n  2: error while evaluating expression `check_not_null(NULL, 'name', 'compat_users')`\n  3: null value in column \"name\" of relation \"compat_users\" violates not-null constraint\n",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 6.971,
+      "note": "NOT NULL violation"
+    },
+    {
+      "id": "err-08",
+      "category": "ERROR",
+      "sql": "USE `rw` ALTER TABLE compat_users ADD COLUMN name VARCHAR",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "XX000",
+      "error_message": "Failed to run the query\n\nCaused by:\n  Invalid input syntax: column \"name\" of table \"compat_users\" already exists\n",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.757,
+      "note": "duplicate column"
+    },
+    {
+      "id": "err-09",
+      "category": "ERROR",
+      "sql": "USE `rw` DROP TABLE compat_no_such_table",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "XX000",
+      "error_message": "Failed to run the query\n\nCaused by these errors (recent errors listed first):\n  1: Catalog error\n  2: table not found: compat_no_such_table\n",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.546
+    },
+    {
+      "id": "err-10",
+      "category": "ERROR",
+      "sql": "USE `rw` SELECT id FROM compat_users ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1"
+        ],
+        [
+          "2"
+        ],
+        [
+          "3"
+        ],
+        [
+          "4"
+        ]
+      ],
+      "duration_ms": 17.719,
+      "note": "LIMIT=max_query_limit 边界成功"
+    },
+    {
+      "id": "err-11",
+      "category": "ERROR",
+      "sql": "USE `rw` UPDATE compat_users SET age = age WHERE id = 1",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 1,
+      "last_insert_id": 0,
+      "duration_ms": 3.068,
+      "note": "带 WHERE 的幂等 UPDATE"
+    },
+    {
+      "id": "err-12",
+      "category": "ERROR",
+      "sql": "USE `rw` DELETE FROM compat_empty WHERE id \u003c 0",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 3.838,
+      "note": "带 WHERE 的 0 行 DELETE"
+    },
+    {
+      "id": "err-13",
+      "category": "ERROR",
+      "sql": "USE `rw` SELECT id FROM compat_users ORDER BY id LIMIT 1 OFFSET 0",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1"
+        ]
+      ],
+      "duration_ms": 31.507,
+      "note": "LIMIT/OFFSET 在允许范围内"
+    },
+    {
+      "id": "ddl-09",
+      "category": "DDL",
+      "sql": "USE `rw` ALTER TABLE compat_child DROP COLUMN tag",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 140.416
+    },
+    {
+      "id": "ddl-10",
+      "category": "DDL",
+      "sql": "USE `rw` ALTER TABLE compat_child ADD COLUMN tag VARCHAR",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 76.309
+    },
+    {
+      "id": "ddl-11",
+      "category": "DDL",
+      "sql": "USE `rw` SHOW TABLES",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "Tables_in_rw",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "compat_child"
+        ],
+        [
+          "compat_empty"
+        ],
+        [
+          "compat_orders"
+        ],
+        [
+          "compat_types"
+        ],
+        [
+          "compat_users"
+        ],
+        [
+          "idx_users_name"
+        ]
+      ],
+      "duration_ms": 22.412,
+      "note": "直连列名 Name；Dataflow 网关为 Tables_in_rw（设计差异）"
+    },
+    {
+      "id": "ddl-12",
+      "category": "DDL",
+      "sql": "USE `rw` DESCRIBE compat_users",
+      "kind": "query",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "Name",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "Type",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "Is Hidden",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "Description",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "id",
+          "bigint",
+          "false",
+          "NULL"
+        ],
+        [
+          "name",
+          "character varying",
+          "false",
+          "NULL"
+        ],
+        [
+          "age",
+          "integer",
+          "false",
+          "NULL"
+        ],
+        [
+          "balance",
+          "numeric",
+          "false",
+          "NULL"
+        ],
+        [
+          "profile",
+          "jsonb",
+          "false",
+          "NULL"
+        ],
+        [
+          "created_at",
+          "timestamp without time zone",
+          "false",
+          "NULL"
+        ],
+        [
+          "updated_at",
+          "timestamp without time zone",
+          "false",
+          "NULL"
+        ],
+        [
+          "note",
+          "character varying",
+          "false",
+          "NULL"
+        ],
+        [
+          "active",
+          "boolean",
+          "false",
+          "NULL"
+        ],
+        [
+          "email",
+          "character varying",
+          "false",
+          "NULL"
+        ],
+        [
+          "_rw_timestamp",
+          "timestamp with time zone",
+          "true",
+          "NULL"
+        ],
+        [
+          "primary key",
+          "id",
+          "NULL",
+          "NULL"
+        ],
+        [
+          "distribution key",
+          "id",
+          "NULL",
+          "NULL"
+        ],
+        [
+          "idx_users_name",
+          "index(name ASC, id ASC) include(age, balance, profile, created_at, updated_at, note, active) distributed by(name)",
+          "NULL",
+          "NULL"
+        ],
+        [
+          "table description",
+          "compat_users",
+          "NULL",
+          "NULL"
+        ]
+      ],
+      "duration_ms": 0.485
+    },
+    {
+      "id": "ddl-13",
+      "category": "DDL",
+      "sql": "USE `rw` CREATE TABLE compat_tmp_drop (id INT PRIMARY KEY, v VARCHAR)",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 109.164
+    },
+    {
+      "id": "ddl-14",
+      "category": "DDL",
+      "sql": "USE `rw` DROP TABLE compat_tmp_drop",
+      "kind": "exec",
+      "ordered": false,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 26.136
+    },
+    {
+      "id": "ddl-15",
+      "category": "DDL",
+      "sql": "USE `rw` SHOW TABLES",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "Tables_in_rw",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "compat_child"
+        ],
+        [
+          "compat_empty"
+        ],
+        [
+          "compat_orders"
+        ],
+        [
+          "compat_types"
+        ],
+        [
+          "compat_users"
+        ],
+        [
+          "idx_users_name"
+        ]
+      ],
+      "duration_ms": 36.675,
+      "note": "DROP 后列表；列名设计差异见 ddl-11"
+    },
+    {
+      "id": "fn-01",
+      "category": "FUNC",
+      "sql": "USE `rw` SELECT UPPER(name) AS n, LENGTH(name) AS l, COALESCE(note, 'none') AS note FROM compat_users WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "n",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "l",
+          "database_type": "INT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "note",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "ALICE2",
+          "6",
+          "none"
+        ]
+      ],
+      "duration_ms": 10.891
+    },
+    {
+      "id": "fn-02",
+      "category": "FUNC",
+      "sql": "USE `rw` SELECT id, CASE WHEN age \u003e= 30 THEN 'senior' ELSE 'junior' END AS g FROM compat_users ORDER BY id LIMIT 10000",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "id",
+          "database_type": "BIGINT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "g",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "junior"
+        ],
+        [
+          "2",
+          "senior"
+        ],
+        [
+          "3",
+          "junior"
+        ],
+        [
+          "4",
+          "senior"
+        ]
+      ],
+      "duration_ms": 3.495
+    },
+    {
+      "id": "fn-03",
+      "category": "FUNC",
+      "sql": "USE `rw` SELECT CONCAT('a', '-', 'b') AS c LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "c",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "a-b"
+        ]
+      ],
+      "duration_ms": 1.012,
+      "note": "无 FROM：网关本地求值"
+    },
+    {
+      "id": "fn-04",
+      "category": "FUNC",
+      "sql": "USE `rw` SELECT CAST(1 AS INT) AS i, CAST(1.5 AS DECIMAL) AS d LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "i",
+          "database_type": "INT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "d",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "1.5"
+        ]
+      ],
+      "duration_ms": 1.783,
+      "note": "无 FROM：裸 CAST"
+    },
+    {
+      "id": "fn-05",
+      "category": "FUNC",
+      "sql": "USE `rw` SELECT CONCAT('a', '-', 'b') AS c FROM compat_users WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "c",
+          "database_type": "VARCHAR",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "a-b"
+        ]
+      ],
+      "duration_ms": 1.317,
+      "note": "有 FROM：转发 RisingWave"
+    },
+    {
+      "id": "fn-06",
+      "category": "FUNC",
+      "sql": "USE `rw` SELECT CAST(1 AS INT) AS i, CAST(1.5 AS DECIMAL) AS d FROM compat_users WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": true,
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "columns": [
+        {
+          "name": "i",
+          "database_type": "INT",
+          "nullable": "yes",
+          "length": 0
+        },
+        {
+          "name": "d",
+          "database_type": "DECIMAL",
+          "nullable": "yes",
+          "length": 0
+        }
+      ],
+      "rows": [
+        [
+          "1",
+          "1.5"
+        ]
+      ],
+      "duration_ms": 0.846,
+      "note": "有 FROM：转发 RisingWave"
+    },
+    {
+      "id": "rw-01",
+      "category": "REWRITE",
+      "sql": "USE `rw` SELECT id, name FROM `rw`.`compat_users` WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "XX000",
+      "error_message": "Failed to run the query\n\nCaused by:\n  sql parser error: expected identifier, found: `\nLINE 1: SELECT id, name FROM `rw`.`compat_users` WHERE id = 1 LIMIT 1\n                             ^\n",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.546,
+      "note": "非 USE name \u003cstmt\u003e 带库名限定：设计上不允许，记现象不计入缺陷"
+    },
+    {
+      "id": "rw-02",
+      "category": "REWRITE",
+      "sql": "USE `rw` SELECT id FROM `mysql`.`compat_users` WHERE id = 1 LIMIT 1",
+      "kind": "query",
+      "ordered": true,
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "XX000",
+      "error_message": "Failed to run the query\n\nCaused by:\n  sql parser error: expected identifier, found: `\nLINE 1: SELECT id FROM `mysql`.`compat_users` WHERE id = 1 LIMIT 1\n                       ^\n",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.375,
+      "note": "跨逻辑库名限定：设计上不允许/应拒绝，记现象不计入缺陷"
+    },
+    {
+      "id": "flush-01",
+      "category": "FLUSH",
+      "sql": "USE `rw` FLUSH",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1064,
+      "error_sql_state": "42000",
+      "error_message": "You have an error in your SQL syntax near 'FLUSH'",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.064,
+      "note": "Dataflow 设计上 1064；直连 RisingWave 成功"
+    },
+    {
+      "id": "guard-01",
+      "category": "GUARD",
+      "sql": "USE `rw` SELECT id FROM compat_users",
+      "kind": "query",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "SELECT must have a LIMIT clause, limit is at most 10000",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.109,
+      "note": "无 LIMIT 的 SELECT"
+    },
+    {
+      "id": "guard-02",
+      "category": "GUARD",
+      "sql": "USE `rw` SELECT id FROM compat_users ORDER BY id LIMIT 10001",
+      "kind": "query",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "LIMIT 10001 exceeds the maximum allowed 10000",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.098,
+      "note": "LIMIT 超过 max_query_limit"
+    },
+    {
+      "id": "guard-03",
+      "category": "GUARD",
+      "sql": "USE `rw` SELECT id FROM compat_users ORDER BY id LIMIT 1 OFFSET 1000001",
+      "kind": "query",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "OFFSET 1000001 exceeds the maximum allowed 1000000",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.117,
+      "note": "OFFSET 超过 max_query_offset"
+    },
+    {
+      "id": "guard-04",
+      "category": "GUARD",
+      "sql": "USE `rw` UPDATE compat_users SET age = age",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "UPDATE must have a WHERE clause",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.113,
+      "note": "无 WHERE 的 UPDATE"
+    },
+    {
+      "id": "guard-05",
+      "category": "GUARD",
+      "sql": "USE `rw` DELETE FROM compat_empty",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1105,
+      "error_sql_state": "HY000",
+      "error_message": "DELETE must have a WHERE clause",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.09,
+      "note": "无 WHERE 的 DELETE"
+    }
+  ],
+  "probes": [
+    {
+      "id": "probe-use-begin",
+      "category": "TX_PROBE",
+      "sql": "USE `rw` BEGIN",
+      "kind": "exec",
+      "ordered": false,
+      "ok": false,
+      "error_number": 1064,
+      "error_sql_state": "42000",
+      "error_message": "You have an error in your SQL syntax near 'BEGIN'",
+      "rows_affected": 0,
+      "last_insert_id": 0,
+      "duration_ms": 0.072
+    }
+  ]
+}
