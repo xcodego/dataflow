@@ -139,7 +139,7 @@ DROP CDC name;
 ```
 
 - **始终由网关处理**（与 `CREATE DATABASE` 相同），不依赖会话 `USE`。`CREATE`/`DROP`/`PAUSE`/`RESUME` 需要 `ADMIN`；`SHOW CDC` 需要 `READ`。
-- **SHOW CDC|CDCS [LIKE 'pattern']**：列出 CDC（列：`Name`/`Source`/`Destination`/`Topic`/`Key`/`Status`/`Checkpoint`/`Active`）。`LIKE` 按任务名过滤（写法同 `SHOW DATABASES LIKE`）；`Active` 表示后台 worker 是否在跑（`yes`/`no`）。
+- **SHOW CDC|CDCS [LIKE 'pattern']**：列出 CDC（列：`Name`/`Source`/`Destination`/`Topic`/`Key`/`Status`/`Active`/`Checkpoint`）。`LIKE` 按任务名过滤（写法同 `SHOW DATABASES LIKE`）；`Active` 表示后台 worker 是否在跑（`yes`/`no`）。
 - **源库** `FROM`：逻辑库类型须为 `mysql`、`mongo` 或 `mongo_shared`。
   - `mysql`：复制 ROW 格式 binlog（从当前位点起，不含历史全量）；**只同步该逻辑库 `database` 选项指定的库**，其它库变更忽略；账号需具备复制权限。
   - `mongo` / `mongo_shared`：对该逻辑库 `database` 选项对应库开 change stream（从当前起订）；**只同步该库**，其它库变更忽略；跳过 `system.*` 集合。
@@ -449,9 +449,9 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
     - `_id` 列不属于 mapping，作为文档 id，不能为 NULL（1048），与已有文档重复时返回 1062。不指定 `_id` 时由 es 生成。
     - 值只能是字面量：字符串、数字（可带正负号）、`TRUE`、`FALSE`、`NULL`，其它表达式（如 `NOW()`、`1 + 1`）返回 1105 或 1064。日期字段的字符串字面量（如 `'2024-01-02 03:04:05'`）按 UTC 转为 RFC 3339；其它值按 JSON 原样发送，类型不符时由 es 返回错误（1105）。
     - 多行不是原子的：遇到错误时之前的行可能已经写入，错误信息中给出已写入的行数。写入后 es 要经过 refresh（默认约 1 秒）才能被 `SELECT` 看到，网关不主动刷新。
-  - **UPDATE**：`UPDATE [db.]index SET col = v[, col = v ...] WHERE cond`，经 `_update_by_query` 更新，需要 `WRITE` 权限。
+  - **UPDATE**：`UPDATE [db.]index SET col = v[, col = v ...] WHERE cond [LIMIT n]`，经 `_update_by_query` 更新，需要 `WRITE` 权限。
     - 列名与 INSERT 相同：必须在 mapping 中（否则 1054），索引必须已存在（否则 1146），嵌套字段写作 `user.id`。值只能是字面量（见 INSERT），日期字段的字符串按 UTC 转为 RFC 3339。`_id` 不能更新（1105），同一列只能设置一次（1110）。
-    - 必须带 `WHERE`（否则 1105），不支持 `LIMIT`、`ORDER BY`，避免误更新全部文档。`WHERE` 的写法与 `SELECT` 相同，但只能是 es 能执行的条件（字段与字面量的比较等）；含表达式、函数、字段与字段的比较，以及 `OR`、`NOT` 中含有它们时返回 1105，不会在网关逐行更新。
+    - 必须带 `WHERE`（否则 1105），不支持 `ORDER BY`、`LIMIT m,n`、`OFFSET`。可选 `LIMIT n`（字面量，受 `max_query_limit` 约束）映射为 `max_docs`；`LIMIT 0` 不访问后端。`WHERE` 的写法与 `SELECT` 相同，但只能是 es 能执行的条件（字段与字面量的比较等）；含表达式、函数、字段与字段的比较，以及 `OR`、`NOT` 中含有它们时返回 1105，不会在网关逐行更新。
     - 只修改 `SET` 的字段：嵌套字段的其它子字段保持不变，`SET col = NULL` 写入 `null`。使用 `refresh=true`，更新完成后即可被 `SELECT` 看到。
     - 多文档不是原子的：中途失败时已更新的文档不会回滚，错误信息中给出已更新的文档数。更新期间被其它写入修改的文档会被跳过，同样返回 1105 并给出数量。超过转发超时（30 秒）时返回 1105，但 es 上的更新任务可能仍在执行。
     - 返回的影响行数为 es 报告的 `updated`，计数口径可能与 mongo 不同。
@@ -531,9 +531,9 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
     - `_id` 列作为文档的 `_id`，不能为 NULL（1048）；不指定时由 mongo 生成。与已有文档的 `_id` 重复时返回 1062。集合不存在时自动创建，与 mongo 一致，不返回 1146。
     - 值的规则与 es 相同（只能是字面量，见上文）。字符串字面量在采样得到的字段是 `ObjectId` 时（24 位十六进制）转为 `ObjectId`，是日期时按 UTC 转为日期，其余保持字符串。字段是布尔时，整数 `0`、`1` 转为 `false`、`true`，与查询一致。只有语句中含字符串或整数字面量时才采样，采样规则同 `SELECT`。
     - 多行不是原子的：遇到错误时之前的行可能已经写入。
-  - **UPDATE**：`UPDATE [db.]collection SET col = v[, col = v ...] WHERE cond`，用 `updateMany` 更新，需要 `WRITE` 权限。
+  - **UPDATE**：`UPDATE [db.]collection SET col = v[, col = v ...] WHERE cond [LIMIT n]`，需要 `WRITE` 权限。
     - 列名与 INSERT 相同，可以是嵌套路径（`user.id`），用 `$set` 只改该字段，其余字段保持不变。`_id` 不能更新（1105）。集合不存在返回 1146。值的规则同 INSERT：字符串在字段是 `ObjectId` 或日期时转换，整数 `0`、`1` 在字段是布尔时转为 `false`、`true`。
-    - 必须带 `WHERE`（否则 1105），不支持 `LIMIT`、`ORDER BY`。`WHERE` 的写法与 `SELECT` 相同，但只能是 mongo 能执行的条件，含网关条件时返回 1105。
+    - 必须带 `WHERE`（否则 1105），不支持 `ORDER BY`、`LIMIT m,n`、`OFFSET`。可选 `LIMIT n`（字面量，受 `max_query_limit` 约束）：`LIMIT 1` 用 `updateOne`；无 `LIMIT` 或 `n>1` 用 `updateMany`（`n>1` 时语法接受但不生效，原生无限量）；`LIMIT 0` 不访问后端。`WHERE` 的写法与 `SELECT` 相同，但只能是 mongo 能执行的条件，含网关条件时返回 1105。
     - 多文档不是原子的：遇到错误时已更新的文档不会回滚。返回的影响行数为实际被修改的文档数（值未变的文档不计入）。
   - **DELETE**：`DELETE FROM [db.]collection WHERE cond`，用 `deleteMany` 删除，需要 `WRITE` 权限。
     - 必须带 `WHERE`（否则 1105），不支持 `LIMIT`、`ORDER BY`、多表删除。集合不存在返回 1146。`WHERE` 的写法与 `SELECT` 相同，但只能是 mongo 能执行的条件，含网关条件时返回 1105。

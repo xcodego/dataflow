@@ -316,6 +316,22 @@ func mongoScenario(t *testing.T, typ, addr, extra string) {
 	}
 	check("SELECT msg, user->>'$.id', user->>'$.name', ts FROM logs WHERE _id = '65f0c0ffee0000000000aaa4' LIMIT 1",
 		[][]string{{"updated", "10", "NULL", "2024-06-01 00:00:00.000"}})
+	// LIMIT 1 → UpdateOne：两个 info 只改一条
+	updLim1 := run(t, c, buf, "UPDATE logs SET msg = 'lim1' WHERE level = 'info' LIMIT 1")
+	if updLim1.kind != 0 || updLim1.affected != 1 {
+		t.Errorf("update limit 1: %+v", updLim1)
+	}
+	check("SELECT COUNT(*) FROM logs WHERE level = 'info' AND msg = 'lim1'", [][]string{{"1"}})
+	// LIMIT n>1 语法接受但不生效：UpdateMany 改掉全部匹配的 info
+	updLimN := run(t, c, buf, "UPDATE logs SET msg = 'limN' WHERE level = 'info' LIMIT 10")
+	if updLimN.kind != 0 || updLimN.affected != 2 {
+		t.Errorf("update limit n: %+v", updLimN)
+	}
+	check("SELECT COUNT(*) FROM logs WHERE level = 'info' AND msg = 'limN'", [][]string{{"2"}})
+	if got := run(t, c, buf, "UPDATE logs SET msg = 'x' WHERE level = 'info' LIMIT 0"); got.kind != 0 || got.affected != 0 {
+		t.Errorf("update limit 0: %+v", got)
+	}
+	check("SELECT COUNT(*) FROM logs WHERE level = 'info' AND msg = 'limN'", [][]string{{"2"}})
 	// 不能更新 _id、不能有网关条件、集合必须存在
 	for _, tt := range []struct {
 		sql  string

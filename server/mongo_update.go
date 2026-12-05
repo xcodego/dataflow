@@ -9,11 +9,12 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
-// updateMongo 执行 UPDATE：用 updateMany 更新 WHERE 匹配的文档，SET 的列用 $set 设置。列名可以是嵌套路径（如 user.id），
-// 只改该字段，其余字段保持不变。集合不存在返回 1146。WHERE 的写法与 SELECT 相同，但只能是 mongo 能执行的条件，
+// updateMongo 执行 UPDATE：SET 的列用 $set 设置。列名可以是嵌套路径（如 user.id），只改该字段，其余字段保持不变。
+// 集合不存在返回 1146。WHERE 的写法与 SELECT 相同，但只能是 mongo 能执行的条件，
 // 网关条件（表达式、函数、字段与字段的比较，以及 OR、NOT 中含有它们）返回 1105，因为更新不能只作用于网关取回的部分文档。
 // 字符串与整数字面量的转换与 INSERT 相同（见 mongoInsertValue），只有语句中有这类值时才读取采样得到的字段类型。
-// 多文档不是原子的：遇到错误时之前的文档可能已经更新。返回的行数是实际被修改的文档数。
+// 可选 LIMIT n：LIMIT 1 用 UpdateOne；无 LIMIT 或 n>1 用 UpdateMany（n>1 时语法接受但不生效，原生 UpdateMany 无限量）。
+// LIMIT 0 不访问后端。多文档不是原子的：遇到错误时之前的文档可能已经更新。返回的行数是实际被修改的文档数。
 func (c *conn) updateMongo(ctx context.Context, db *app.Database, p *parser) error {
 	st, err := parseUpdate(p)
 	if err != nil {
@@ -50,8 +51,12 @@ func (c *conn) updateMongo(ctx context.Context, db *app.Database, p *parser) err
 	if err != nil {
 		return err
 	}
-	if !p.done() {
-		return syntaxErr(p.peek().text)
+	limit, hasLimit, err := parseUpdateLimit(p)
+	if err != nil {
+		return err
+	}
+	if hasLimit && limit == 0 {
+		return c.writeOK(0)
 	}
 	if len(cond.resid) > 0 {
 		return newErr(1105, "HY000", "UPDATE condition cannot be evaluated by mongodb (expressions, functions, field comparisons, and OR/NOT containing them are not supported)")
@@ -83,12 +88,28 @@ func (c *conn) updateMongo(ctx context.Context, db *app.Database, p *parser) err
 	if filter == nil {
 		filter = map[string]any{}
 	}
-	res, err := db.Mongo.Database(db.Schema).Collection(st.table).UpdateMany(qctx, filter, bson.D{{Key: "$set", Value: set}})
-	if err != nil {
-		if mongo.IsDuplicateKeyError(err) {
-			return newErr(1062, "23000", "Duplicate entry on database '%s': %s", db.Name, err.Error())
+	coll := db.Mongo.Database(db.Schema).Collection(st.table)
+	update := bson.D{{Key: "$set", Value: set}}
+	var modified int64
+	if hasLimit && limit == 1 {
+		res, err := coll.UpdateOne(qctx, filter, update)
+		if err != nil {
+			if mongo.IsDuplicateKeyError(err) {
+				return newErr(1062, "23000", "Duplicate entry on database '%s': %s", db.Name, err.Error())
+			}
+			return mongoErr(db, err)
 		}
-		return mongoErr(db, err)
+		modified = res.ModifiedCount
+	} else {
+		// 无 LIMIT，或 n>1（原生无限量，语法接受但不生效）
+		res, err := coll.UpdateMany(qctx, filter, update)
+		if err != nil {
+			if mongo.IsDuplicateKeyError(err) {
+				return newErr(1062, "23000", "Duplicate entry on database '%s': %s", db.Name, err.Error())
+			}
+			return mongoErr(db, err)
+		}
+		modified = res.ModifiedCount
 	}
-	return c.writeOK(uint64(res.ModifiedCount))
+	return c.writeOK(uint64(modified))
 }

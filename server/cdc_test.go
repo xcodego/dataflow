@@ -166,6 +166,27 @@ func TestCDCCheckpointParse(t *testing.T) {
 	}
 }
 
+// driver v2 把 change stream 的 ns / fullDocument 解成 bson.D；若只认 bson.M 会静默丢事件。
+func TestMongoChangeToEventBSOND(t *testing.T) {
+	id := bson.NewObjectID()
+	doc := bson.M{
+		"operationType": "insert",
+		"ns":            bson.D{{Key: "db", Value: "kgame"}, {Key: "coll", Value: "orders"}},
+		"fullDocument":  bson.D{{Key: "_id", Value: id}, {Key: "n", Value: 1}},
+		"clusterTime":   bson.Timestamp{T: 100, I: 1},
+	}
+	ev, coll, ok := mongoChangeToEvent(app.CDCConfig{Name: "c"}, "kgame", doc)
+	if !ok || coll != "orders" || ev.Op != "c" || ev.Table != "orders" || ev.TS != 100000 {
+		t.Fatalf("got ok=%v coll=%q ev=%+v", ok, coll, ev)
+	}
+	if ev.After == nil || ev.After["_id"] != id.Hex() || ev.After["n"] != 1 {
+		t.Fatalf("after=%v", ev.After)
+	}
+	if _, _, ok := mongoChangeToEvent(app.CDCConfig{}, "other", doc); ok {
+		t.Fatal("wrong db should be skipped")
+	}
+}
+
 func TestCDCsBlockDropDatabase(t *testing.T) {
 	c, buf := newTestConn(t)
 	ctx := context.Background()

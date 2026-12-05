@@ -71,3 +71,57 @@ func TestParseUpdate(t *testing.T) {
 		}
 	}
 }
+
+func TestParseUpdateLimit(t *testing.T) {
+	parse := func(sql string) (n uint64, has bool, err error) {
+		t.Helper()
+		toks, err := tokenize(sql)
+		if err != nil {
+			t.Fatalf("tokenize %q: %v", sql, err)
+		}
+		p := &parser{toks: toks}
+		if !p.kw("UPDATE") {
+			t.Fatalf("%q is not an UPDATE", sql)
+		}
+		if _, err := parseUpdate(p); err != nil {
+			t.Fatalf("parseUpdate %q: %v", sql, err)
+		}
+		// 跳过 WHERE 条件中的简单「n = 1」
+		if p.next().text != "n" || !p.sym("=") || p.next().kind != 'n' {
+			t.Fatalf("%q: expected condition n = <num>", sql)
+		}
+		return parseUpdateLimit(p)
+	}
+
+	n, has, err := parse("UPDATE logs SET msg = 'x' WHERE n = 1")
+	if err != nil || has || n != 0 {
+		t.Errorf("no limit: n=%d has=%v err=%v", n, has, err)
+	}
+	n, has, err = parse("UPDATE logs SET msg = 'x' WHERE n = 1 LIMIT 1")
+	if err != nil || !has || n != 1 {
+		t.Errorf("limit 1: n=%d has=%v err=%v", n, has, err)
+	}
+	n, has, err = parse("UPDATE logs SET msg = 'x' WHERE n = 1 LIMIT 0")
+	if err != nil || !has || n != 0 {
+		t.Errorf("limit 0: n=%d has=%v err=%v", n, has, err)
+	}
+
+	old := maxLimit.cur.Load()
+	maxLimit.cur.Store(100)
+	t.Cleanup(func() { maxLimit.cur.Store(old) })
+	for _, tt := range []struct {
+		sql  string
+		code uint16
+	}{
+		{"UPDATE logs SET msg = 'x' WHERE n = 1 LIMIT 101", 1105},
+		{"UPDATE logs SET msg = 'x' WHERE n = 1 LIMIT 1, 2", 1064},
+		{"UPDATE logs SET msg = 'x' WHERE n = 1 LIMIT 1 OFFSET 0", 1064},
+		{"UPDATE logs SET msg = 'x' WHERE n = 1 LIMIT 1 junk", 1064},
+	} {
+		_, _, err := parse(tt.sql)
+		var me *mysqlError
+		if err == nil || !errors.As(err, &me) || me.code != tt.code {
+			t.Errorf("%q: %v, want code %d", tt.sql, err, tt.code)
+		}
+	}
+}

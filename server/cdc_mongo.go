@@ -13,6 +13,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.uber.org/zap"
 )
 
 // mongoDBMatch 判断 change stream 事件的 ns.db 是否为 CDC 指定库（mongo 库名区分大小写）。
@@ -58,6 +59,9 @@ func runMongoCDC(ctx context.Context, stopping <-chan struct{}, cfg app.CDCConfi
 		return "", fmt.Errorf("watch change stream: %w", err)
 	}
 	defer cs.Close(context.WithoutCancel(ctx))
+	app.Logger.Info("cdc mongo change stream started",
+		zap.String("name", cfg.Name), zap.String("src", cfg.SrcDB), zap.String("database", dbName),
+		zap.String("topic", cfg.Topic), zap.Bool("resume", cfg.Checkpoint != ""))
 
 	var lastSave time.Time
 	var lastCP string
@@ -101,8 +105,9 @@ func runMongoCDC(ctx context.Context, stopping <-chan struct{}, cfg app.CDCConfi
 
 func mongoChangeToEvent(cfg app.CDCConfig, dbName string, doc bson.M) (cdcEvent, string, bool) {
 	opType, _ := doc["operationType"].(string)
-	ns, _ := doc["ns"].(bson.M)
-	if !mongoDBMatch(ns["db"], dbName) {
+	// driver v2 把嵌套文档解成 bson.D（不是 bson.M），必须经 bsonToMap 再取字段。
+	ns := bsonToMap(doc["ns"])
+	if ns == nil || !mongoDBMatch(ns["db"], dbName) {
 		return cdcEvent{}, "", false
 	}
 	coll, _ := ns["coll"].(string)
@@ -149,6 +154,12 @@ func bsonToMap(v any) map[string]any {
 		return nil
 	}
 	switch x := v.(type) {
+	case bson.D:
+		out := make(map[string]any, len(x))
+		for _, e := range x {
+			out[e.Key] = normalizeBSON(e.Value)
+		}
+		return out
 	case bson.M:
 		out := make(map[string]any, len(x))
 		for k, val := range x {

@@ -14,6 +14,7 @@ import (
 	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/replication"
 	"github.com/segmentio/kafka-go"
+	"go.uber.org/zap"
 )
 
 // runMySQLCDC 从 MySQL binlog（ROW）增量同步到 Kafka。
@@ -63,6 +64,9 @@ func runMySQLCDC(ctx context.Context, stopping <-chan struct{}, cfg app.CDCConfi
 	if err != nil {
 		return "", fmt.Errorf("start binlog sync: %w", err)
 	}
+	app.Logger.Info("cdc mysql binlog started",
+		zap.String("name", cfg.Name), zap.String("src", cfg.SrcDB), zap.String("schema", schema),
+		zap.String("file", pos.Name), zap.Uint32("pos", pos.Pos), zap.String("topic", cfg.Topic))
 
 	colCache := map[string][]string{} // schema.table -> columns
 	sqlDB := app.GetDatabase(cfg.SrcDB)

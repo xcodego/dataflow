@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"sync"
 	"testing"
@@ -74,7 +75,8 @@ func TestUpdateES(t *testing.T) {
 		t.Fatalf("update: %+v", got)
 	}
 	mu.Lock()
-	if updateURL != "refresh=true&conflicts=proceed" || hits[len(hits)-1] != "/logs/_update_by_query" {
+	if q, _ := url.ParseQuery(updateURL); q.Get("refresh") != "true" || q.Get("conflicts") != "proceed" || q.Get("max_docs") != "" ||
+		hits[len(hits)-1] != "/logs/_update_by_query" {
 		t.Errorf("request %q %v", updateURL, hits)
 	}
 	wantScript := "ctx._source['msg'] = params.v0; " +
@@ -121,7 +123,31 @@ func TestUpdateES(t *testing.T) {
 		t.Errorf("request status: %+v", got)
 	}
 
+	// LIMIT：max_docs 生效；LIMIT 0 不发请求
+	setUpdate(http.StatusOK, `{"updated":1,"version_conflicts":0,"failures":[]}`)
+	resetHits()
+	if got := run(t, c, buf, "UPDATE logs SET n = 1 WHERE level = 'warn' LIMIT 1"); got.kind != 0 || got.affected != 1 {
+		t.Fatalf("update limit 1: %+v", got)
+	}
+	mu.Lock()
+	if q, _ := url.ParseQuery(updateURL); q.Get("max_docs") != "1" || q.Get("refresh") != "true" {
+		t.Errorf("limit 1 query %q", updateURL)
+	}
+	mu.Unlock()
+	resetHits()
+	if got := run(t, c, buf, "UPDATE logs SET n = 1 WHERE level = 'warn' LIMIT 0"); got.kind != 0 || got.affected != 0 {
+		t.Fatalf("update limit 0: %+v", got)
+	}
+	mu.Lock()
+	if len(hits) > 0 && hits[len(hits)-1] == "/logs/_update_by_query" {
+		t.Errorf("limit 0: update request sent: %v", hits)
+	}
+	mu.Unlock()
+
 	// 下面的错误都在发送 _update_by_query 之前返回
+	old := maxLimit.cur.Load()
+	maxLimit.cur.Store(100)
+	t.Cleanup(func() { maxLimit.cur.Store(old) })
 	for _, tt := range []struct {
 		sql  string
 		code uint16
@@ -132,7 +158,8 @@ func TestUpdateES(t *testing.T) {
 		{"UPDATE logs SET user = 1 WHERE level = 'warn'", 1054},
 		{"UPDATE logs SET n = 1 WHERE nope = 1", 1054},
 		{"UPDATE logs SET n = 1 WHERE n + 1 = 2", 1105},
-		{"UPDATE logs SET n = 1 WHERE level = 'warn' LIMIT 1", 1064},
+		{"UPDATE logs SET n = 1 WHERE level = 'warn' LIMIT 101", 1105},
+		{"UPDATE logs SET n = 1 WHERE level = 'warn' LIMIT 1, 2", 1064},
 		{"UPDATE nope SET n = 1 WHERE n = 1", 1146},
 	} {
 		resetHits()

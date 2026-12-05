@@ -21,7 +21,7 @@ var painlessQuote = strings.NewReplacer(`\`, `\\`, `'`, `\'`)
 // updateES 执行 UPDATE：用 _update_by_query 更新 WHERE 匹配的文档，painless 脚本把 SET 的值写入 _source。
 // 列名与 INSERT 相同：必须在 mapping 中（否则 1054），索引必须已存在（否则 1146）；日期字段的字符串字面量按 UTC 转为 RFC 3339。
 // WHERE 的写法与 SELECT 相同，但只能是 es 能执行的条件，网关条件返回 1105（见 updateMongo）。
-// 多文档不是原子的：遇到错误时之前的文档可能已更新，错误信息中给出已更新的文档数。
+// 可选 LIMIT n 映射为 max_docs；LIMIT 0 不访问后端。多文档不是原子的：遇到错误时之前的文档可能已更新，错误信息中给出已更新的文档数。
 // 更新期间被其它写入修改的文档会被跳过（conflicts=proceed），并在错误中报告；refresh=true 使结果立即可见。
 func (c *conn) updateES(ctx context.Context, db *app.Database, p *parser) error {
 	st, err := parseUpdate(p)
@@ -50,8 +50,12 @@ func (c *conn) updateES(ctx context.Context, db *app.Database, p *parser) error 
 	if err != nil {
 		return err
 	}
-	if !p.done() {
-		return syntaxErr(p.peek().text)
+	limit, hasLimit, err := parseUpdateLimit(p)
+	if err != nil {
+		return err
+	}
+	if hasLimit && limit == 0 {
+		return c.writeOK(0)
 	}
 	if len(cond.resid) > 0 {
 		return newErr(1105, "HY000", "UPDATE condition cannot be evaluated by elasticsearch (expressions, functions, field comparisons, and OR/NOT containing them are not supported)")
@@ -96,10 +100,16 @@ func (c *conn) updateES(ctx context.Context, db *app.Database, p *parser) error 
 		return newErr(1105, "HY000", "encode update: %s", err.Error())
 	}
 
+	q := url.Values{}
+	q.Set("refresh", "true")
+	q.Set("conflicts", "proceed")
+	if hasLimit {
+		q.Set("max_docs", strconv.FormatUint(limit, 10))
+	}
 	qctx, cancel := context.WithTimeout(ctx, forwardTimeout)
 	defer cancel()
 	resp, err := db.ES.Do(qctx, http.MethodPost,
-		"/"+url.PathEscape(st.table)+"/_update_by_query?refresh=true&conflicts=proceed", bytes.NewReader(body))
+		"/"+url.PathEscape(st.table)+"/_update_by_query?"+q.Encode(), bytes.NewReader(body))
 	if err != nil {
 		return newErr(1105, "HY000", "update on database '%s': %s", db.Name, err.Error())
 	}

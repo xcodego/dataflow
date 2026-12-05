@@ -16,7 +16,7 @@ var cdcSrcTypes = map[string]struct{}{
 	"mysql": {}, "mongo": {}, "mongo_shared": {},
 }
 
-var showCDCCols = []string{"Name", "Source", "Destination", "Topic", "Key", "Status", "Checkpoint", "Active"}
+var showCDCCols = []string{"Name", "Source", "Destination", "Topic", "Key", "Status", "Active", "Checkpoint"}
 
 // showCDCs 处理 SHOW CDC|CDCS [LIKE 'pattern']，按名称过滤（SQL LIKE，与 SHOW DATABASES 相同）。
 func (c *conn) showCDCs(ctx context.Context, p *parser) error {
@@ -59,8 +59,8 @@ func (c *conn) showCDCs(ctx context.Context, p *parser) error {
 			{String: topic, Valid: true},
 			{String: keyTmpl, Valid: true},
 			{String: status, Valid: true},
-			{String: cp, Valid: true},
 			{String: active, Valid: true},
+			{String: cp, Valid: true},
 		})
 	}
 	err = dbRows.Err()
