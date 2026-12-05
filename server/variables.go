@@ -84,6 +84,9 @@ func (c *conn) showStmt(ctx context.Context, p *parser, text string, toks []toke
 		}
 		return c.showForward(ctx, text, toks, defaultDB)
 	}
+	if p.kw("CDC", "CDCS") {
+		return c.showCDCs(ctx, p)
+	}
 	if p.kw("DATABASE", "DATABASES", "SCHEMA", "SCHEMAS") {
 		if err := c.require(ctx, permRead); err != nil {
 			return err

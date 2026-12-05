@@ -62,8 +62,12 @@ func (c *conn) stmtPrepare(ctx context.Context, query string) error {
 	if err := c.writePacket(p); err != nil {
 		return err
 	}
+	bp := getByteBuf()
+	defer putByteBuf(bp)
 	for i := 0; i < n; i++ {
-		if err := c.writePacket(paramColDef("?")); err != nil {
+		p := appendParamColDef((*bp)[:0], "?")
+		*bp = p
+		if err := c.writePacket(p); err != nil {
 			return err
 		}
 	}
@@ -73,8 +77,7 @@ func (c *conn) stmtPrepare(ctx context.Context, query string) error {
 	return nil
 }
 
-func paramColDef(name string) []byte {
-	p := make([]byte, 0, 64)
+func appendParamColDef(p []byte, name string) []byte {
 	p = appendLenencStr(p, "def")
 	p = appendLenencStr(p, "")
 	p = appendLenencStr(p, "")
@@ -86,8 +89,7 @@ func paramColDef(name string) []byte {
 	p = binary.LittleEndian.AppendUint32(p, 1020)
 	p = append(p, mysqlTypeVarString)
 	p = binary.LittleEndian.AppendUint16(p, 0)
-	p = append(p, 0, 0, 0)
-	return p
+	return append(p, 0, 0, 0)
 }
 
 func countPlaceholders(toks []token) int {
@@ -385,8 +387,10 @@ func (c *conn) writeBinaryResultCols(cols []resultCol, rows [][]sql.NullString) 
 	if err := c.writePacket(appendLenenc(nil, uint64(len(cols)))); err != nil {
 		return err
 	}
+	bp := getByteBuf()
+	defer putByteBuf(bp)
 	for _, col := range cols {
-		p := make([]byte, 0, 64)
+		p := (*bp)[:0]
 		p = appendLenencStr(p, "def")
 		p = appendLenencStr(p, "")
 		p = appendLenencStr(p, "")
@@ -399,6 +403,7 @@ func (c *conn) writeBinaryResultCols(cols []resultCol, rows [][]sql.NullString) 
 		p = append(p, col.typ)
 		p = binary.LittleEndian.AppendUint16(p, col.flags)
 		p = append(p, col.decimals, 0, 0)
+		*bp = p
 		if err := c.writePacket(p); err != nil {
 			return err
 		}
@@ -408,7 +413,14 @@ func (c *conn) writeBinaryResultCols(cols []resultCol, rows [][]sql.NullString) 
 	}
 	nullBytes := (len(cols) + 7 + 2) / 8
 	for _, row := range rows {
-		p := make([]byte, 1+nullBytes)
+		need := 1 + nullBytes
+		p := (*bp)[:0]
+		if cap(p) < need {
+			p = make([]byte, need)
+		} else {
+			p = p[:need]
+			clear(p)
+		}
 		p[0] = 0x00
 		for i, v := range row {
 			if !v.Valid {
@@ -427,6 +439,7 @@ func (c *conn) writeBinaryResultCols(cols []resultCol, rows [][]sql.NullString) 
 				return err
 			}
 		}
+		*bp = p
 		if err := c.writePacket(p); err != nil {
 			return err
 		}

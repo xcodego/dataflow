@@ -309,6 +309,11 @@ func (c *conn) dropDatabase(ctx context.Context, p *parser) error {
 	if err := c.require(ctx, permAdmin); err != nil {
 		return err
 	}
+	if refs, err := app.CDCsUsingDatabase(ctx, name); err != nil {
+		return err
+	} else if len(refs) > 0 {
+		return newErr(1105, "HY000", "Can't drop database '%s'; used by cdc %s", name, strings.Join(refs, ", "))
+	}
 
 	err := app.DropDatabase(ctx, name)
 	switch {

@@ -3,6 +3,8 @@ package jsonsql
 import (
 	"runtime"
 	"sync"
+
+	"dataflow/app"
 )
 
 const parallelThreshold = 512
@@ -41,16 +43,26 @@ func mapRowsOrdered(cp *compiledPlan, rows []val, workers int) ([]val, int) {
 			end = n
 		}
 		wg.Add(1)
-		go func(idx, lo, hi int) {
+		idx, lo, hi := w, start, end
+		task := func() {
 			defer wg.Done()
 			part, skip := mapRowsSerial(cp, rows[lo:hi])
 			ch <- chunkOut{idx: idx, rows: part, skip: skip}
-		}(w, start, end)
+		}
+		// 池满时在当前协程同步跑该分片，避免与长驻 serve worker 嵌套 Submit 死锁。
+		if app.AntPool != nil {
+			if err := app.AntPool.Submit(task); err == nil {
+				continue
+			}
+			task()
+			continue
+		}
+		app.Go(task)
 	}
-	go func() {
+	app.Go(func() {
 		wg.Wait()
 		close(ch)
-	}()
+	})
 	parts := make([]chunkOut, workers)
 	var skipped int
 	for co := range ch {

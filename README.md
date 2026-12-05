@@ -120,6 +120,36 @@ DROP DATABASE [IF EXISTS] db;
 SHOW CREATE DATABASE db;
 ```
 
+### CDC（变更捕获）
+
+将源库变更持续写入 Kafka topic。定义保存在 `meta.db` 的 `cdcs` 表，服务重启后自动恢复 `running` 任务。
+
+```sql
+-- name：CDC 任务名；mysql / kafka 为逻辑库名（CREATE DATABASE 创建的连接）
+CREATE CDC name FROM mysql TO kafka topic;
+CREATE CDC name FROM mysql TO kafka topic WITH (key = '{table}_{.id}');
+
+SHOW CDC;
+SHOW CDC LIKE 'job%';
+SHOW CDCS LIKE 'job%';   -- 同 SHOW CDC
+
+PAUSE CDC name;
+RESUME CDC name;
+DROP CDC name;
+```
+
+- **始终由网关处理**（与 `CREATE DATABASE` 相同），不依赖会话 `USE`。`CREATE`/`DROP`/`PAUSE`/`RESUME` 需要 `ADMIN`；`SHOW CDC` 需要 `READ`。
+- **SHOW CDC|CDCS [LIKE 'pattern']**：列出 CDC（列：`Name`/`Source`/`Destination`/`Topic`/`Key`/`Status`/`Checkpoint`/`Active`）。`LIKE` 按任务名过滤（写法同 `SHOW DATABASES LIKE`）；`Active` 表示后台 worker 是否在跑（`yes`/`no`）。
+- **源库** `FROM`：逻辑库类型须为 `mysql`、`mongo` 或 `mongo_shared`。
+  - `mysql`：复制 ROW 格式 binlog（从当前位点起，不含历史全量）；**只同步该逻辑库 `database` 选项指定的库**，其它库变更忽略；账号需具备复制权限。
+  - `mongo` / `mongo_shared`：对该逻辑库 `database` 选项对应库开 change stream（从当前起订）；**只同步该库**，其它库变更忽略；跳过 `system.*` 集合。
+- **目标库** `TO`：逻辑库类型须为 `kafka`；`topic` 必须已存在，否则返回 1146（不自动建 topic）。
+- **key**（可选，`WITH (key = '...')`）：Kafka 消息 key 模板；省略则无 key。占位符：`{table}` 表/集合名，`{.field}` / `{.a.b}` 取行字段（优先 `a`，否则 `b`），例如 `'{table}_{.id}'` → `test_1`。
+- **消息**：JSON 短字段：`o`（`c`/`u`/`d`）、`t`（表/集合）、`s`（时间戳 ms）、`b`（before）、`a`（after）。
+- **PAUSE** 停止拉取并保留位点；**RESUME** 从位点继续；**DROP** 停任务并删定义。
+- **停机**：`PAUSE`/`DROP`/进程退出时先优雅排空——写完当前事件并 flush Kafka，再落位点（超时 30s 后硬取消）；位点不超前于已确认写入，避免丢消息（重启可能重复，at-least-once）。
+- 源或目标逻辑库被 CDC 引用时，禁止 `DROP DATABASE`（先 `DROP CDC`）。
+
 支持的类型（`type`）与选项，没列出的选项会被拒绝（返回 1105）：
 
 | type | 说明 | 必填 | 可选（默认值） | 业务代码获取 |
@@ -268,7 +298,7 @@ SET NAMES charset [COLLATE collation];
 
 语句是否转发由 **USE** 决定。处理流程如下：
 
-1. `CREATE DATABASE` / `DROP DATABASE`、全部 `SHOW …`、`KILL …`、`SELECT DATABASE()` / `SELECT SCHEMA()`**任何情况下**由网关处理。`CREATE`/`DROP DATABASE`、`KILL`、`SELECT DATABASE()`/`SCHEMA()` 忽略 `USE name` 前缀；`SHOW` 用 `USE name`（若有）或会话当前库作为目标库。元数据类 `SHOW` 本地执行；需查后端的 `SHOW`（如 `TABLES`/`INDEX`/`COLUMNS`）按该库**后端类型**由网关转调。`DATABASE()` 返回会话逻辑库名（未选库为 NULL）。
+1. `CREATE DATABASE` / `DROP DATABASE`、`CREATE`/`DROP`/`PAUSE`/`RESUME CDC`、全部 `SHOW …`、`KILL …`、`SELECT DATABASE()` / `SELECT SCHEMA()`**任何情况下**由网关处理。`CREATE`/`DROP DATABASE`、CDC 语句、`KILL`、`SELECT DATABASE()`/`SCHEMA()` 忽略 `USE name` 前缀；`SHOW` 用 `USE name`（若有）或会话当前库作为目标库。元数据类 `SHOW` 本地执行；需查后端的 `SHOW`（如 `TABLES`/`INDEX`/`COLUMNS`）按该库**后端类型**由网关转调。`DATABASE()` 返回会话逻辑库名（未选库为 NULL）。
 2. 以 `USE name ` 开头且后面还有其它语句：优先于会话 `USE`，一律转发给 `name`（库不存在返回 1049），转到第 5 步。任意 `USE name SET …`（变量形态或 redis `SET k v`）都走转发。
 3. 否则若会话已 `USE name`：非网关元数据语句（含无 `FROM` 的其它 `SELECT`、redis `SET k v`）**通通**转发给会话当前库；变量形态 `SET`（`SET NAMES` / `SET name = …` 等）仍由网关按形态留下。
 4. 否则（无语句 USE、也无会话 USE）：变量形态 `SET` 与其它网关语句由网关执行；`SET k v` 等鉴权后返回 1105（不再返回 1046）。

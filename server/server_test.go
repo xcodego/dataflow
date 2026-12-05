@@ -72,7 +72,7 @@ type reply struct {
 	rows     [][]string
 }
 
-func newTestConn(t *testing.T) (*conn, *bytes.Buffer) {
+func newTestConn(t testing.TB) (*conn, *bytes.Buffer) {
 	t.Helper()
 	dir := t.TempDir()
 	wd, err := os.Getwd()

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
 	"io"
 	"slices"
@@ -31,8 +30,9 @@ func parseJSON(s string) (any, bool) {
 
 // jsonQuote 返回 JSON 字符串字面量。
 func jsonQuote(s string) string {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
+	b := getBytesBuffer()
+	defer putBytesBuffer(b)
+	enc := json.NewEncoder(b)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(s); err != nil {
 		return `""`

@@ -33,7 +33,29 @@ func stripComments(s string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return stripCommentSpans(s, spans), nil
+}
+
+// stripCommentSpans 按已有 token 位置去掉注释；无注释且无首尾多余空白时直接返回原串切片。
+func stripCommentSpans(s string, spans []tokenSpan) string {
+	if len(spans) == 0 {
+		return ""
+	}
+	rebuild := spans[0].start > 0 || spans[len(spans)-1].end < len(s)
+	if !rebuild {
+		for i := 1; i < len(spans); i++ {
+			gap := s[spans[i-1].end:spans[i].start]
+			if strings.TrimSpace(gap) != "" {
+				rebuild = true
+				break
+			}
+		}
+	}
+	if !rebuild {
+		return s[spans[0].start:spans[len(spans)-1].end]
+	}
 	var b strings.Builder
+	b.Grow(spans[len(spans)-1].end - spans[0].start)
 	for i, sp := range spans {
 		if i > 0 {
 			gap := s[spans[i-1].end:sp.start]
@@ -45,13 +67,15 @@ func stripComments(s string) (string, error) {
 		}
 		b.WriteString(s[sp.start:sp.end])
 	}
-	return b.String(), nil
+	return b.String()
 }
 
 // tokenizeSpans 同 tokenize，并返回每个 token 在 s 中的位置，与返回的 token 一一对应。
 func tokenizeSpans(s string) ([]token, []tokenSpan, error) {
-	var toks []token
-	var spans []tokenSpan
+	// 粗估 token 数，减少 append 扩容；无转义字面量走原串切片，避免 Builder 分配
+	capHint := len(s)/4 + 8
+	toks := make([]token, 0, capHint)
+	spans := make([]tokenSpan, 0, capHint)
 	for i := 0; i < len(s); {
 		start, n := i, len(toks)
 		ch := s[i]
@@ -99,13 +123,13 @@ func tokenizeSpans(s string) ([]token, []tokenSpan, error) {
 			toks = append(toks, token{'w', s[i:j]})
 			i = j
 		case ch == '`':
-			var sb strings.Builder
 			j := i + 1
+			escaped := false
 			closed := false
 			for j < len(s) {
 				if s[j] == '`' {
 					if j+1 < len(s) && s[j+1] == '`' {
-						sb.WriteByte('`')
+						escaped = true
 						j += 2
 						continue
 					}
@@ -113,51 +137,36 @@ func tokenizeSpans(s string) ([]token, []tokenSpan, error) {
 					j++
 					break
 				}
-				sb.WriteByte(s[j])
 				j++
 			}
 			if !closed {
 				return nil, nil, syntaxErr(s[i:])
 			}
-			toks = append(toks, token{'i', sb.String()})
+			text := s[i+1 : j-1]
+			if escaped {
+				text = unquoteIdent(text)
+			}
+			toks = append(toks, token{'i', text})
 			i = j
 		case ch == '\'' || ch == '"':
-			var sb strings.Builder
 			j := i + 1
+			escaped := false
 			closed := false
 			for j < len(s) {
 				b := s[j]
 				switch {
 				case b == '\\' && j+1 < len(s):
-					j++
-					switch s[j] {
-					case 'n':
-						sb.WriteByte('\n')
-					case 't':
-						sb.WriteByte('\t')
-					case 'r':
-						sb.WriteByte('\r')
-					case 'b':
-						sb.WriteByte('\b')
-					case '0':
-						sb.WriteByte(0)
-					case 'Z':
-						sb.WriteByte(26)
-					default:
-						sb.WriteByte(s[j])
-					}
-					j++
-					continue
-				case b == ch && j+1 < len(s) && s[j+1] == ch:
-					sb.WriteByte(ch)
+					escaped = true
 					j += 2
-					continue
+				case b == ch && j+1 < len(s) && s[j+1] == ch:
+					escaped = true
+					j += 2
 				case b == ch:
 					closed = true
+					j++
 				default:
-					sb.WriteByte(b)
+					j++
 				}
-				j++
 				if closed {
 					break
 				}
@@ -165,7 +174,11 @@ func tokenizeSpans(s string) ([]token, []tokenSpan, error) {
 			if !closed {
 				return nil, nil, syntaxErr(s[i:])
 			}
-			toks = append(toks, token{'s', sb.String()})
+			text := s[i+1 : j-1]
+			if escaped {
+				text = unquoteString(text, ch)
+			}
+			toks = append(toks, token{'s', text})
 			i = j
 		case ch == '@':
 			j := i
@@ -189,6 +202,56 @@ func tokenizeSpans(s string) ([]token, []tokenSpan, error) {
 		}
 	}
 	return toks, spans, nil
+}
+
+// unquoteIdent 解开反引号标识符中的 “ → `。
+func unquoteIdent(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '`' && i+1 < len(s) && s[i+1] == '`' {
+			b.WriteByte('`')
+			i++
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// unquoteString 解开 SQL 字符串中的反斜杠转义与加倍引号（quote 为 ' 或 "）。
+func unquoteString(s string, quote byte) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		switch {
+		case ch == '\\' && i+1 < len(s):
+			i++
+			switch s[i] {
+			case 'n':
+				b.WriteByte('\n')
+			case 't':
+				b.WriteByte('\t')
+			case 'r':
+				b.WriteByte('\r')
+			case 'b':
+				b.WriteByte('\b')
+			case '0':
+				b.WriteByte(0)
+			case 'Z':
+				b.WriteByte(26)
+			default:
+				b.WriteByte(s[i])
+			}
+		case ch == quote && i+1 < len(s) && s[i+1] == quote:
+			b.WriteByte(quote)
+			i++
+		default:
+			b.WriteByte(ch)
+		}
+	}
+	return b.String()
 }
 
 // parser 是语句的递归下降解析器。src 与 spans 可选，有时用于取得表达式的原始文本（如列名）。

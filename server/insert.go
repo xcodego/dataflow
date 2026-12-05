@@ -49,8 +49,8 @@ func parseInsertBody(p *parser, table string) (*insertStmt, error) {
 		}
 		return nil, newErr(1105, "HY000", "INSERT must specify column names")
 	}
-	var cols []string
-	seen := map[string]bool{}
+	cols := make([]string, 0, 8)
+	seen := make(map[string]bool, 8)
 	for {
 		name, err := parseColumnName(p)
 		if err != nil {
@@ -71,12 +71,12 @@ func parseInsertBody(p *parser, table string) (*insertStmt, error) {
 	if !p.kw("VALUES", "VALUE") {
 		return nil, syntaxErr(p.peek().text)
 	}
-	st := &insertStmt{table: table, cols: cols}
+	st := &insertStmt{table: table, cols: cols, rows: make([][]any, 0, 8)}
 	for {
 		if !p.sym("(") {
 			return nil, syntaxErr(p.peek().text)
 		}
-		var row []any
+		row := make([]any, 0, len(cols))
 		for {
 			v, err := insertLiteral(p)
 			if err != nil {
@@ -157,19 +157,27 @@ func insertLiteral(p *parser) (any, error) {
 	case t.kind == 's' && !neg:
 		return t.text, nil
 	case t.kind == 'n':
-		s := t.text
-		if neg {
-			s = "-" + s
-		}
-		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		if n, err := strconv.ParseInt(t.text, 10, 64); err == nil {
+			if neg {
+				return -n, nil
+			}
 			return n, nil
 		}
-		f, err := strconv.ParseFloat(s, 64)
+		// MinInt64：无符号文本 9223372036854775808 无法 ParseInt，再带 '-' 解析一次
+		if neg {
+			if n, err := strconv.ParseInt("-"+t.text, 10, 64); err == nil {
+				return n, nil
+			}
+		}
+		f, err := strconv.ParseFloat(t.text, 64)
 		if errors.Is(err, strconv.ErrRange) {
 			return nil, newErr(1264, "22003", "Out of range value '%s'", t.text)
 		}
 		if err != nil {
 			return nil, syntaxErr(t.text)
+		}
+		if neg {
+			return -f, nil
 		}
 		return f, nil
 	case t.kind == 'w' && !neg:

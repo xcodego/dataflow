@@ -66,11 +66,16 @@ func (c *conn) dispatch(ctx context.Context, cmd byte, body []byte) error {
 // 每项为从语句开头起连续匹配的关键字（不区分大小写）。后续同类语句往这里追加即可。
 // SHOW 全部由网关入口处理（元数据本地执行；需后端的形式由网关按目标库转调）。
 // KILL 取消/断开目标连接，始终网关，不转发。
+// CREATE/DROP/PAUSE/RESUME CDC 管理跨库 CDC 任务，始终网关。
 // SELECT DATABASE()/SCHEMA() 另见 isSelectDatabaseStmt，同样始终网关。
 // SET 不进名单：无 USE name 前缀时按 isGatewaySetStmt 形态判断；USE name SET … 一律转发 name。
 var alwaysGatewayForms = [][]string{
 	{"CREATE", "DATABASE"},
+	{"CREATE", "CDC"},
 	{"DROP", "DATABASE"},
+	{"DROP", "CDC"},
+	{"PAUSE", "CDC"},
+	{"RESUME", "CDC"},
 	{"SHOW"},
 	{"KILL"},
 }
@@ -293,10 +298,10 @@ func isGatewayStmt(toks []token) bool {
 		return true
 	}
 	switch word(0) {
-	case "USE", "UNUSE", "GRANT", "REVOKE":
+	case "USE", "UNUSE", "GRANT", "REVOKE", "PAUSE", "RESUME":
 		return true
 	case "CREATE", "DROP":
-		return word(1) == "USER"
+		return word(1) == "USER" || word(1) == "CDC"
 	case "ALTER":
 		return word(1) == "USER"
 	case "SHOW":
@@ -337,12 +342,28 @@ func (c *conn) gatewayQuery(ctx context.Context, text string, toks []token, span
 		if p.kw("DATABASE") {
 			return c.createDatabase(ctx, p)
 		}
+		if p.kw("CDC") {
+			return c.createCDC(ctx, p)
+		}
 		return c.createUser(ctx, p)
 	case p.kw("DROP"):
 		if p.kw("DATABASE") {
 			return c.dropDatabase(ctx, p)
 		}
+		if p.kw("CDC") {
+			return c.dropCDC(ctx, p)
+		}
 		return c.dropUser(ctx, p)
+	case p.kw("PAUSE"):
+		if !p.kw("CDC") {
+			return newErr(1105, "HY000", "only PAUSE CDC is supported")
+		}
+		return c.pauseCDC(ctx, p)
+	case p.kw("RESUME"):
+		if !p.kw("CDC") {
+			return newErr(1105, "HY000", "only RESUME CDC is supported")
+		}
+		return c.resumeCDC(ctx, p)
 	case p.kw("GRANT"):
 		return c.grantStmt(ctx, p, false)
 	case p.kw("REVOKE"):

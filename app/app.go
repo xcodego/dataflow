@@ -114,6 +114,9 @@ func Init(ctx context.Context) error {
 	if err := loadKey(); err != nil {
 		return err
 	}
+	if err := initCDCTable(); err != nil {
+		return err
+	}
 
 	if needInit {
 		Logger.Info("initializing...")
@@ -198,12 +201,16 @@ func Init(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return loadDatabases(ctx)
+	if err := loadDatabases(ctx); err != nil {
+		return err
+	}
+	return initAntPool()
 }
 
 func Stop() {
 	Logger.Info("stopping...")
 	closeDatabases()
+	releaseAntPool()
 	// 关闭Meta
 	if Meta != nil {
 		Meta.Close()

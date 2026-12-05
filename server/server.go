@@ -104,6 +104,7 @@ func Run(ctx context.Context) error {
 	}
 	listener = ln
 	srvCancel = cancel
+	startCDCRuntime(ctx)
 
 	wg.Add(1)
 	go acceptLoop(ctx, ln)
@@ -116,6 +117,7 @@ func Stop() {
 	if srvCancel == nil {
 		return
 	}
+	stopCDCRuntime()
 	srvCancel()
 	if err := listener.Close(); err != nil {
 		app.Logger.Warn("close listener", zap.Error(err))
@@ -156,7 +158,19 @@ func acceptLoop(ctx context.Context, ln net.Listener) {
 		conns[nc] = struct{}{}
 		connsMu.Unlock()
 		wg.Add(1)
-		go serve(ctx, nc)
+		if app.AntPool == nil {
+			go serve(ctx, nc)
+			continue
+		}
+		err = app.AntPool.Submit(func() { serve(ctx, nc) })
+		if err != nil {
+			wg.Done()
+			connsMu.Lock()
+			delete(conns, nc)
+			connsMu.Unlock()
+			nc.Close()
+			app.Logger.Warn("ant pool full, reject connection", zap.Error(err))
+		}
 	}
 }
 
@@ -180,8 +194,10 @@ type conn struct {
 	nextStmtID   uint32
 	binaryResult bool // COM_STMT_EXECUTE 期间结果集改写二进制行
 	// 当前命令的取消函数，供 KILL 打断正在执行的查询。
-	cancelMu     sync.Mutex
-	queryCancel  context.CancelFunc
+	cancelMu    sync.Mutex
+	queryCancel context.CancelFunc
+	// 入站包缓冲：连接内复用，避免每条命令重新 Grow。
+	readBuf []byte
 }
 
 func serve(ctx context.Context, nc net.Conn) {
@@ -342,7 +358,7 @@ func (c *conn) commandLoop(ctx context.Context) error {
 // ---------- 数据包读写 ----------
 
 func (c *conn) readPacket() ([]byte, error) {
-	var payload []byte
+	payload := c.readBuf[:0]
 	for {
 		var hdr [4]byte
 		if _, err := io.ReadFull(c.r, hdr[:]); err != nil {
@@ -359,6 +375,14 @@ func (c *conn) readPacket() ([]byte, error) {
 			return nil, err
 		}
 		if n < 0xffffff {
+			// 偶发超大包不长期占用连接缓冲
+			if cap(payload) > maxPoolBufCap {
+				out := make([]byte, len(payload))
+				copy(out, payload)
+				c.readBuf = c.readBuf[:0]
+				return out, nil
+			}
+			c.readBuf = payload
 			return payload, nil
 		}
 	}
@@ -454,8 +478,10 @@ func (c *conn) writeResultCols(cols []resultCol, rows [][]sql.NullString) error 
 	if err := c.writePacket(appendLenenc(nil, uint64(len(cols)))); err != nil {
 		return err
 	}
+	bp := getByteBuf()
+	defer putByteBuf(bp)
 	for _, col := range cols {
-		p := make([]byte, 0, 64)
+		p := (*bp)[:0]
 		p = appendLenencStr(p, "def")
 		p = appendLenencStr(p, "")
 		p = appendLenencStr(p, "")
@@ -468,6 +494,7 @@ func (c *conn) writeResultCols(cols []resultCol, rows [][]sql.NullString) error 
 		p = append(p, col.typ)
 		p = binary.LittleEndian.AppendUint16(p, col.flags)
 		p = append(p, col.decimals, 0, 0)
+		*bp = p
 		if err := c.writePacket(p); err != nil {
 			return err
 		}
@@ -476,7 +503,7 @@ func (c *conn) writeResultCols(cols []resultCol, rows [][]sql.NullString) error 
 		return err
 	}
 	for _, row := range rows {
-		var p []byte
+		p := (*bp)[:0]
 		for i, v := range row {
 			if !v.Valid {
 				p = append(p, 0xfb)
@@ -484,6 +511,7 @@ func (c *conn) writeResultCols(cols []resultCol, rows [][]sql.NullString) error 
 			}
 			p = appendLenencStr(p, mysqlTextCell(cols[i], v.String))
 		}
+		*bp = p
 		if err := c.writePacket(p); err != nil {
 			return err
 		}

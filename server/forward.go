@@ -356,9 +356,9 @@ func (c *conn) forwardSQL(ctx context.Context, db *app.Database, text string, to
 		return forwardErr(err)
 	}
 	var out [][]sql.NullString
+	dest := make([]any, len(cols))
 	for rows.Next() {
 		row := make([]sql.NullString, len(cols))
-		dest := make([]any, len(cols))
 		for i := range row {
 			dest[i] = &row[i]
 		}

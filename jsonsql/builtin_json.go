@@ -559,8 +559,10 @@ func fnJSONValid(_ CallCtx, args []Value) (Value, error) {
 
 func fnJSONPretty(_ CallCtx, args []Value) (Value, error) {
 	v := asVal(args[0])
-	var buf bytes.Buffer
-	if err := encodeVal(v, &buf); err != nil {
+	buf := bufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer bufPool.Put(buf)
+	if err := encodeVal(v, buf); err != nil {
 		return Null(), nil
 	}
 	var anyJSON any

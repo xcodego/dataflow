@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -39,7 +38,8 @@ func (c *conn) insertES(ctx context.Context, db *app.Database, p *parser) error 
 		}
 	}
 
-	var body bytes.Buffer
+	body := getBytesBuffer()
+	defer putBytesBuffer(body)
 	for _, row := range st.rows {
 		for i, col := range st.cols {
 			if s, ok := row[i].(string); ok && (types[col] == "date" || types[col] == "date_nanos") {
@@ -77,7 +77,7 @@ func (c *conn) insertES(ctx context.Context, db *app.Database, p *parser) error 
 
 	qctx, cancel := context.WithTimeout(ctx, forwardTimeout)
 	defer cancel()
-	resp, err := db.ES.DoNDJSON(qctx, http.MethodPost, "/"+url.PathEscape(st.table)+"/_bulk", &body)
+	resp, err := db.ES.DoNDJSON(qctx, http.MethodPost, "/"+url.PathEscape(st.table)+"/_bulk", body)
 	if err != nil {
 		return newErr(1105, "HY000", "insert on database '%s': %s", db.Name, err.Error())
 	}

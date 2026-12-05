@@ -244,8 +244,10 @@ func valueToGoAny(v val) any {
 	case TypeString:
 		return v.s
 	case TypeArray, TypeObject:
-		var buf bytes.Buffer
-		if err := encodeVal(v, &buf); err != nil {
+		buf := bufPool.Get().(*bytes.Buffer)
+		buf.Reset()
+		defer bufPool.Put(buf)
+		if err := encodeVal(v, buf); err != nil {
 			return nil
 		}
 		return buf.String()
