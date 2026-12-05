@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -14,6 +15,7 @@ const (
 	comInitDB      = 0x02
 	comQuery       = 0x03
 	comFieldList   = 0x04
+	comProcessKill = 0x0c
 	comPing        = 0x0e
 	comStmtPrepare = 0x16
 	comResetConn   = 0x1f
@@ -36,6 +38,12 @@ func (c *conn) dispatch(ctx context.Context, cmd byte, body []byte) error {
 		clear(c.vars)
 		c.clearStmts()
 		return c.writeOK(0)
+	case comProcessKill:
+		if len(body) < 4 {
+			return newErr(1064, "42000", "malformed COM_PROCESS_KILL packet")
+		}
+		id := uint32(body[0]) | uint32(body[1])<<8 | uint32(body[2])<<16 | uint32(body[3])<<24
+		return c.killByID(id, false)
 	case comQuery:
 		return c.query(ctx, string(body))
 	case comFieldList:
@@ -57,12 +65,14 @@ func (c *conn) dispatch(ctx context.Context, cmd byte, body []byte) error {
 // alwaysGatewayForms 是无论是否已 USE、是否带 USE name 前缀都由网关处理的语句形式。
 // 每项为从语句开头起连续匹配的关键字（不区分大小写）。后续同类语句往这里追加即可。
 // SHOW 全部由网关入口处理（元数据本地执行；需后端的形式由网关按目标库转调）。
+// KILL 取消/断开目标连接，始终网关，不转发。
 // SELECT DATABASE()/SCHEMA() 另见 isSelectDatabaseStmt，同样始终网关。
 // SET 不进名单：无 USE name 前缀时按 isGatewaySetStmt 形态判断；USE name SET … 一律转发 name。
 var alwaysGatewayForms = [][]string{
 	{"CREATE", "DATABASE"},
 	{"DROP", "DATABASE"},
 	{"SHOW"},
+	{"KILL"},
 }
 
 // isAlwaysGatewayStmt 判断语句是否属于 alwaysGatewayForms 或 SELECT DATABASE()/SCHEMA()（始终由网关处理，绝不转发）。
@@ -161,8 +171,8 @@ func matchKeywordPrefix(toks []token, words []string) bool {
 }
 
 // query 按是否有 USE 决定执行方：
-//  1. alwaysGatewayForms（CREATE/DROP DATABASE、全部 SHOW）与 SELECT DATABASE()/SCHEMA()
-//     任何情况下由网关处理；CREATE/DROP DATABASE、SELECT DATABASE()/SCHEMA() 忽略 USE name 前缀；
+//  1. alwaysGatewayForms（CREATE/DROP DATABASE、全部 SHOW、KILL）与 SELECT DATABASE()/SCHEMA()
+//     任何情况下由网关处理；CREATE/DROP DATABASE、KILL、SELECT DATABASE()/SCHEMA() 忽略 USE name 前缀；
 //     SHOW 仍由网关执行，但 USE name SHOW … 用 name 作为目标库（按后端类型转调 TABLES/INDEX 等）；
 //  2. 语句自带 USE name <语句>：优先，一次性转发给 name（不改会话当前库）；
 //     任意 USE name SET …（含变量形态与 redis SET k v）均走此路径；
@@ -337,6 +347,8 @@ func (c *conn) gatewayQuery(ctx context.Context, text string, toks []token, span
 		return c.grantStmt(ctx, p, false)
 	case p.kw("REVOKE"):
 		return c.grantStmt(ctx, p, true)
+	case p.kw("KILL"):
+		return c.killStmt(ctx, p)
 	case p.kw("USE"):
 		t := p.next()
 		if (t.kind != 'w' && t.kind != 'i') || !p.done() {
@@ -359,6 +371,31 @@ func (c *conn) gatewayQuery(ctx context.Context, text string, toks []token, span
 		return c.writeOK(0)
 	}
 	return newErr(1105, "HY000", "unsupported statement")
+}
+
+// killStmt 处理 KILL [CONNECTION|QUERY] id：取消目标连接上的当前查询；CONNECTION（默认）还会断开连接。
+func (c *conn) killStmt(ctx context.Context, p *parser) error {
+	queryOnly := false
+	if p.kw("QUERY") {
+		queryOnly = true
+	} else {
+		p.kw("CONNECTION")
+	}
+	t := p.next()
+	if t.kind != 'n' {
+		return syntaxErr(t.text)
+	}
+	id64, err := strconv.ParseUint(t.text, 10, 32)
+	if err != nil {
+		return syntaxErr(t.text)
+	}
+	if !p.done() {
+		return syntaxErr(p.peek().text)
+	}
+	if err := c.require(ctx, permAdmin); err != nil {
+		return err
+	}
+	return c.killByID(uint32(id64), queryOnly)
 }
 
 // selectStmt 支持无 FROM 的 SELECT：每一列是一个表达式（见 expr.go），可带 AS 别名。

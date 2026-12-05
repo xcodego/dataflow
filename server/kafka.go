@@ -70,7 +70,52 @@ func checkKafka(args []string) (perm, error) {
 }
 
 // forwardKafka 把命令转发给 kafka 类型的外部库。
-func (c *conn) forwardKafka(ctx context.Context, db *app.Database, text string) error {
+// CREATE / DROP / ALTER / INSERT / SELECT 走 SQL；其余为原生命令（TOPICS / PRODUCE / CONSUME）。
+// KILL 由网关 alwaysGateway 处理，不会进入此路径。
+func (c *conn) forwardKafka(ctx context.Context, db *app.Database, text string, toks []token, lexErr error) error {
+	if len(toks) > 0 && toks[0].kind == 'w' {
+		switch strings.ToUpper(toks[0].text) {
+		case "CREATE", "DROP", "ALTER":
+			if lexErr != nil {
+				return lexErr
+			}
+			return c.forwardKafkaDDL(ctx, db, toks)
+		case "INSERT":
+			if lexErr != nil {
+				return lexErr
+			}
+			p := &parser{toks: toks}
+			if !p.kw("INSERT") {
+				return newErr(1064, "42000", "expected INSERT")
+			}
+			return c.insertKafka(ctx, db, p)
+		case "SELECT":
+			if lexErr != nil {
+				return lexErr
+			}
+			p := &parser{toks: toks}
+			if !p.kw("SELECT") {
+				return newErr(1064, "42000", "expected SELECT")
+			}
+			return c.selectKafka(ctx, db, p)
+		case "DESCRIBE", "DESC":
+			if lexErr != nil {
+				return lexErr
+			}
+			p := &parser{toks: toks}
+			p.next() // DESCRIBE|DESC
+			return c.describeKafka(ctx, db, p)
+		case "SHOW":
+			if lexErr != nil {
+				return lexErr
+			}
+			p := &parser{toks: toks}
+			if !p.kw("SHOW") {
+				return newErr(1064, "42000", "expected SHOW")
+			}
+			return c.forwardKafkaShow(ctx, db, p)
+		}
+	}
 	args, err := splitRedisArgs(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(text), ";")))
 	if err != nil {
 		return err
@@ -170,6 +215,24 @@ func (c *conn) kafkaProduce(ctx context.Context, db *app.Database, topic, key, v
 }
 
 func (c *conn) kafkaConsume(ctx context.Context, db *app.Database, topic string, partition, count int) error {
+	// 先看水位，只读存量，避免 count 大于消息数时 ReadMessage 阻塞等新消息。
+	conn, err := db.Kafka.Dialer.DialLeader(ctx, "tcp", db.Kafka.Brokers[0], topic, partition)
+	if err != nil {
+		return newErr(1105, "HY000", "%s", err.Error())
+	}
+	first, last, err := conn.ReadOffsets()
+	conn.Close()
+	if err != nil {
+		return newErr(1105, "HY000", "%s", err.Error())
+	}
+	if first >= last || count <= 0 {
+		return c.writeResultSet([]string{"topic", "partition", "offset", "key", "value"}, nil)
+	}
+	available := int(last - first)
+	if available < count {
+		count = available
+	}
+
 	r := kafka.NewReader(kafka.ReaderConfig{
 		Brokers:     db.Kafka.Brokers,
 		Topic:       topic,
@@ -178,7 +241,7 @@ func (c *conn) kafkaConsume(ctx context.Context, db *app.Database, topic string,
 		MaxBytes:    10e6,
 		Dialer:      db.Kafka.Dialer,
 		StartOffset: kafka.FirstOffset,
-		MaxWait:     time.Second,
+		MaxWait:     200 * time.Millisecond,
 	})
 	defer r.Close()
 
@@ -186,10 +249,6 @@ func (c *conn) kafkaConsume(ctx context.Context, db *app.Database, topic string,
 	for i := 0; i < count; i++ {
 		msg, err := r.ReadMessage(ctx)
 		if err != nil {
-			if len(rows) > 0 && (err == context.DeadlineExceeded || err == context.Canceled) {
-				break
-			}
-			// 分区无更多消息时 kafka-go 可能返回 EOF 类错误；已读到的仍然返回
 			if len(rows) > 0 {
 				break
 			}
@@ -203,12 +262,19 @@ func (c *conn) kafkaConsume(ctx context.Context, db *app.Database, topic string,
 			{String: string(msg.Value), Valid: true},
 		}
 		rows = append(rows, row)
+		if msg.Offset+1 >= last {
+			break
+		}
 	}
 	return c.writeResultSet([]string{"topic", "partition", "offset", "key", "value"}, rows)
 }
 
-// showKafkaTopics 处理 kafka 库的 SHOW [FULL] TABLES：topic 当作表。
-func (c *conn) showKafkaTopics(ctx context.Context, db *app.Database, full, status bool, like string, hasLike bool) error {
+// showKafkaTopics 处理 kafka 库的 SHOW [FULL] TABLES / SHOW TABLE STATUS：topic 当作表。
+// SHOW TABLE STATUS topic 等价于 SELECT consumer FROM topic（列出相关 consumer group）。
+func (c *conn) showKafkaTopics(ctx context.Context, db *app.Database, full, status bool, like string, hasLike bool, table string) error {
+	if status && table != "" {
+		return c.showKafkaTopicConsumers(ctx, db, table)
+	}
 	qctx, cancel := context.WithTimeout(ctx, forwardTimeout)
 	defer cancel()
 	conn, err := db.Kafka.Dialer.DialContext(qctx, "tcp", db.Kafka.Brokers[0])
@@ -223,6 +289,10 @@ func (c *conn) showKafkaTopics(ctx context.Context, db *app.Database, full, stat
 	seen := map[string]struct{}{}
 	var names []string
 	for _, p := range parts {
+		// 以 __ 开头的是 Kafka 内部 topic（如 __consumer_offsets），不当作表
+		if strings.HasPrefix(p.Topic, "__") {
+			continue
+		}
 		if _, ok := seen[p.Topic]; ok {
 			continue
 		}

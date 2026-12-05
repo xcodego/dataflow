@@ -209,6 +209,7 @@ var tableStatusCols = []string{"Name", "Engine", "Version", "Row_format", "Rows"
 var esStatusCols = []string{"Name", "Engine", "Rows", "Avg_row_length", "Data_length", "Create_time", "Comment"}
 
 // showTables 处理 SHOW [FULL] TABLES 和 SHOW TABLE STATUS，均可带 [FROM|IN name] [LIKE 'pattern']。
+// SHOW TABLE STATUS 在 kafka 上还可写表名：SHOW TABLE STATUS [FROM|IN db] topic，等价于 SELECT consumer FROM topic（见 showKafkaTopics）。
 // 默认返回空集合；name（缺省为当前库）是 mysql 类型的连接时，转发给该连接并原样返回结果；
 // 是 risingwave 类型时，查 information_schema 列出表（见 showPGTables）；
 // 是 elasticsearch 类型的连接时，把 index 当作表返回（见 showESIndices）；是 mongo、mongo_shared 类型的连接时，把集合当作表返回（见 showMongoCollections）。
@@ -228,12 +229,19 @@ func (c *conn) showTables(ctx context.Context, p *parser, full, status bool, def
 		name = t.text
 	}
 	like, hasLike := "", false
+	table := ""
 	if p.kw("LIKE") {
 		t := p.next()
 		if t.kind != 's' {
 			return syntaxErr(t.text)
 		}
 		like, hasLike = t.text, true
+	} else if status && !p.done() {
+		t := p.next()
+		if !isIdentToken(t) || t.text == "" {
+			return syntaxErr(t.text)
+		}
+		table = t.text
 	}
 	if !p.done() {
 		return syntaxErr(p.peek().text)
@@ -246,22 +254,40 @@ func (c *conn) showTables(ctx context.Context, p *parser, full, status bool, def
 		}
 	}
 	if db != nil && db.ES != nil {
+		if table != "" {
+			return newErr(1105, "HY000", "SHOW TABLE STATUS <name> is only supported on kafka")
+		}
 		return c.showESIndices(ctx, db, full, status, like, hasLike)
 	}
 	if db != nil && db.Mongo != nil {
+		if table != "" {
+			return newErr(1105, "HY000", "SHOW TABLE STATUS <name> is only supported on kafka")
+		}
 		return c.showMongoCollections(ctx, db, full, status, like, hasLike)
 	}
 	if db != nil && db.Kafka != nil {
-		return c.showKafkaTopics(ctx, db, full, status, like, hasLike)
+		return c.showKafkaTopics(ctx, db, full, status, like, hasLike, table)
 	}
 	if db != nil && db.Rabbit != nil {
+		if table != "" {
+			return newErr(1105, "HY000", "SHOW TABLE STATUS <name> is only supported on kafka")
+		}
 		return c.showRabbitQueues(ctx, db, full, status, like, hasLike)
 	}
 	if db != nil && db.S3 != nil {
+		if table != "" {
+			return newErr(1105, "HY000", "SHOW TABLE STATUS <name> is only supported on kafka")
+		}
 		return c.showS3Buckets(ctx, db, full, status, like, hasLike)
 	}
 	if db != nil && db.Type == "risingwave" {
+		if table != "" {
+			return newErr(1105, "HY000", "SHOW TABLE STATUS <name> is only supported on kafka")
+		}
 		return c.showPGTables(ctx, db, full, status, like, hasLike)
+	}
+	if table != "" {
+		return newErr(1105, "HY000", "SHOW TABLE STATUS <name> is only supported on kafka")
 	}
 	if db == nil || db.SQL == nil {
 		cols := tableStatusCols

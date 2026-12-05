@@ -74,6 +74,7 @@ var (
 	wg        sync.WaitGroup
 	connsMu   sync.Mutex
 	conns     = map[net.Conn]struct{}{}
+	byID      = map[uint32]*conn{}
 	nextID    atomic.Uint32
 )
 
@@ -178,6 +179,9 @@ type conn struct {
 	stmts        map[uint32]*prepStmt
 	nextStmtID   uint32
 	binaryResult bool // COM_STMT_EXECUTE 期间结果集改写二进制行
+	// 当前命令的取消函数，供 KILL 打断正在执行的查询。
+	cancelMu     sync.Mutex
+	queryCancel  context.CancelFunc
 }
 
 func serve(ctx context.Context, nc net.Conn) {
@@ -200,6 +204,14 @@ func serve(ctx context.Context, nc net.Conn) {
 		host: host,
 		vars: map[string]string{},
 	}
+	connsMu.Lock()
+	byID[c.id] = c
+	connsMu.Unlock()
+	defer func() {
+		connsMu.Lock()
+		delete(byID, c.id)
+		connsMu.Unlock()
+	}()
 	defer c.abortSQLConn()
 	defer c.clearStmts()
 	defer func() {
@@ -222,6 +234,53 @@ func serve(ctx context.Context, nc net.Conn) {
 	err := c.commandLoop(ctx)
 	app.Logger.Info("connection closed", zap.String("user", c.user), zap.String("host", c.host),
 		zap.Uint32("conn_id", c.id), zap.Error(err))
+}
+
+// setQueryCancel 登记当前命令的 cancel，供其它连接 KILL。
+func (c *conn) setQueryCancel(cancel context.CancelFunc) {
+	c.cancelMu.Lock()
+	c.queryCancel = cancel
+	c.cancelMu.Unlock()
+}
+
+// clearQueryCancel 清除当前命令 cancel 登记。
+func (c *conn) clearQueryCancel() {
+	c.cancelMu.Lock()
+	c.queryCancel = nil
+	c.cancelMu.Unlock()
+}
+
+// cancelCurrentQuery 取消该连接上正在执行的命令（若有）。
+func (c *conn) cancelCurrentQuery() {
+	c.cancelMu.Lock()
+	cancel := c.queryCancel
+	c.cancelMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// killByID 取消 id 对应连接的当前查询；queryOnly 为 false 时再关闭其网络连接。
+func (c *conn) killByID(id uint32, queryOnly bool) error {
+	connsMu.Lock()
+	target := byID[id]
+	connsMu.Unlock()
+	if target == nil {
+		return newErr(1094, "HY000", "Unknown thread id: %d", id)
+	}
+	target.cancelCurrentQuery()
+	if queryOnly {
+		return c.writeOK(0)
+	}
+	if target == c {
+		if err := c.writeOK(0); err != nil {
+			return err
+		}
+		_ = c.nc.Close()
+		return nil
+	}
+	_ = target.nc.Close()
+	return c.writeOK(0)
 }
 
 // commandLoop 循环处理客户端命令，返回连接断开的原因；客户端正常发送 QUIT 时返回 nil。
@@ -247,7 +306,11 @@ func (c *conn) commandLoop(ctx context.Context) error {
 		// 执行前读取开关，保证 SET GLOBAL audit_log = 0 这条语句本身也会被记录
 		auditing := (pkt[0] == comQuery || pkt[0] == comInitDB) && !auditOff.Load()
 		start := time.Now()
-		err = c.dispatch(ctx, pkt[0], pkt[1:])
+		cmdCtx, cancel := context.WithCancel(ctx)
+		c.setQueryCancel(cancel)
+		err = c.dispatch(cmdCtx, pkt[0], pkt[1:])
+		c.clearQueryCancel()
+		cancel()
 		if auditing {
 			text := string(pkt[1:])
 			if pkt[0] == comInitDB {
@@ -257,7 +320,13 @@ func (c *conn) commandLoop(ctx context.Context) error {
 		}
 		if err != nil {
 			var me *mysqlError
-			if !errors.As(err, &me) {
+			switch {
+			case errors.As(err, &me):
+			case errors.Is(err, context.Canceled):
+				me = newErr(1317, "70100", "Query execution was interrupted")
+			case errors.Is(err, context.DeadlineExceeded):
+				me = newErr(3024, "HY000", "Query execution was interrupted, maximum statement execution time exceeded")
+			default:
 				app.Logger.Error("command failed", zap.String("user", c.user), zap.Error(err))
 				me = newErr(1105, "HY000", "internal error")
 			}

@@ -158,7 +158,7 @@ TLS 选项（所有 type 共用，创建时选择是否开启；路径为服务�
 - `elasticsearch` 创建时请求 `GET /` 验证连通与认证（需返回 200），所以认证失败、TLS 与服务端不符都会创建失败。`user` 非空时使用 Basic 认证；`tls='on'` 时用 https（可用 `tls_ca` / `tls_insecure` 等），否则 http；不使用环境变量中的代理。`USE es` 之后可以用 SQL 查询，见 [转发](#转发)。业务代码用 `GetDatabase(name).ES.Do(ctx, method, path, body)` 发请求（`path` 以 `/` 开头，调用方关闭响应体）。
 - `doris` 创建时 ping 验证连通与认证（MySQL 协议；默认不使用 TLS，`tls='on'` 时启用），选项、驱动与转发行为与 `mysql` 相同（默认端口 9030）。`database` 是 Doris 中的库名，转发的语句都在这个库里执行。
 - `clickhouse` 创建时 ping 验证连通与认证（ClickHouse 原生协议，经 `clickhouse-go`；默认不使用 TLS，`tls='on'` 时启用），认证失败或节点不可达都会创建失败。`database` 是 ClickHouse 中的库名（默认常见为 `default`），转发的语句都在这个库里执行，网关库名与 CH 库名可以不同。`USE name` 之后用 ClickHouse SQL，网关检查权限后**原样转发**（不做 SQL 翻译）；不支持显式事务（返回 1064），见 [转发](#转发)。
-- `kafka` 创建时拨号首个 broker 并拉取元数据验证连通与认证（`segmentio/kafka-go`；默认不使用 TLS，`tls='on'` 时启用）。`host` 可写多个 broker，逗号分隔，每项可以是 `host` 或 `host:port`（无端口时用 `port`，默认 9092）。指定 `user` 时启用 SASL PLAIN（`password` 可为空；有 `password` 时必须同时指定 `user`）。`USE name` 之后用原生命令（`TOPICS` / `PRODUCE` / `CONSUME`），见 [转发](#转发)。业务代码用 `GetDatabase(name).Kafka`（`*app.KafkaClient`）。
+- `kafka` 创建时拨号首个 broker 并拉取元数据验证连通与认证（`segmentio/kafka-go`；默认不使用 TLS，`tls='on'` 时启用）。`host` 可写多个 broker，逗号分隔，每项可以是 `host` 或 `host:port`（无端口时用 `port`，默认 9092）。指定 `user` 时启用 SASL PLAIN（`password` 可为空；有 `password` 时必须同时指定 `user`）。`USE name` 之后可用原生命令（`TOPICS` / `PRODUCE` / `CONSUME`）或 SQL（`CREATE` / `DROP` / `ALTER TOPIC|TABLE`、`INSERT`、`SELECT`），见 [转发](#转发)。业务代码用 `GetDatabase(name).Kafka`（`*app.KafkaClient`）。
 - `rabbitmq` 创建时建立 AMQP 连接并打开 channel 验证连通与认证（`amqp091-go`；默认不使用 TLS，`tls='on'` 时用 `amqps` / Management `https`）。`host` 可写多个节点（逗号分隔，每项可带 `:port`；无端口时用 `port` 选项，默认 5672），每次拨号随机打乱顺序再依次尝试直至成功。`database` 是 vhost（默认 `/`）。`QUEUES` / `SHOW TABLES` 经 Management HTTP API（`management_port` 默认 15672，主机取 `host` 第一项，需启用 management 插件；集群内任一节点的 Management 均可看到全部队列）。`USE name` 之后用原生命令（`QUEUES` / `PUBLISH` / `CONSUME`），见 [转发](#转发)。业务代码用 `GetDatabase(name).Rabbit`（`*app.RabbitClient`）。
 - `s3` 创建时用静态凭证列出 bucket 验证连通与认证（`aws-sdk-go-v2`；默认不使用 TLS，`tls='on'` 时用 https）。`region` 必填。不填 `host` 时走 AWS 默认端点；填写 `host`（及可选 `port`）时连 S3 兼容服务（如 MinIO），默认 path-style（可用 `path_style` 覆盖）。`USE name` 之后用原生命令（`BUCKETS` / `LS` / `GET` / `PUT` / `RM`），见 [转发](#转发)。业务代码用 `GetDatabase(name).S3`（`*app.S3Client`）。
 - `risingwave` 创建时 ping 验证连通与认证（PostgreSQL 协议；默认不使用 TLS，`tls='on'` 时启用），认证失败或节点不可达都会创建失败。`database` 是 RisingWave 中的库名（默认常见为 `dev`），转发的语句都在这个库里执行，网关库名与 RW 库名可以不同。`USE name` 之后用 PostgreSQL 语法的 SQL，网关检查权限后**原样转发**（不做 SQL 翻译），见 [转发](#转发)。
@@ -230,6 +230,7 @@ SET NAMES charset [COLLATE collation];
 | `USE name` | 修改会话的当前库名，`DATABASE()` 会返回它。不校验是否存在，转发时若库不存在返回 1049 |
 | `USE name <语句>` | 只对这一条语句生效：优先于会话 `USE`，语句转发给 `name` 指定的库，不改变会话的当前库，见 [转发](#转发)。`CREATE`/`DROP DATABASE`、`SELECT DATABASE()`/`SCHEMA()` 忽略 `name` 由网关执行；全部 `SHOW …` 仍由网关执行，但用 `name` 作为目标库（按后端类型处理 `SHOW TABLES`/`SHOW INDEX` 等）；任意 `SET …`（含 `SET NAMES` 与 `SET k v`）都转发给 `name` |
 | `UNUSE` | 清除会话的当前库名（撤销 `USE name` 对会话的作用），`DATABASE()` 变为 NULL；之后未再选库时仅网关语句可执行，其它返回 1105。不删除外部库连接。事务进行中拒绝（与跨库 `USE` 相同，1105） |
+| `KILL [CONNECTION\|QUERY] id` | 一律由网关执行（不转发）。`KILL` / `KILL CONNECTION id` 取消目标连接当前查询并断开该连接；`KILL QUERY id` 只取消当前查询不断开。需要 `ADMIN`。未知 `id` 返回 1094。亦支持 `COM_PROCESS_KILL`。被打断的查询返回 1317 |
 
 #### 无 FROM 的 SELECT 表达式
 
@@ -256,7 +257,7 @@ SET NAMES charset [COLLATE collation];
 
 语句是否转发由 **USE** 决定。处理流程如下：
 
-1. `CREATE DATABASE` / `DROP DATABASE`、全部 `SHOW …`、`SELECT DATABASE()` / `SELECT SCHEMA()`**任何情况下**由网关处理。`CREATE`/`DROP DATABASE`、`SELECT DATABASE()`/`SCHEMA()` 忽略 `USE name` 前缀；`SHOW` 用 `USE name`（若有）或会话当前库作为目标库。元数据类 `SHOW` 本地执行；需查后端的 `SHOW`（如 `TABLES`/`INDEX`/`COLUMNS`）按该库**后端类型**由网关转调。`DATABASE()` 返回会话逻辑库名（未选库为 NULL）。
+1. `CREATE DATABASE` / `DROP DATABASE`、全部 `SHOW …`、`KILL …`、`SELECT DATABASE()` / `SELECT SCHEMA()`**任何情况下**由网关处理。`CREATE`/`DROP DATABASE`、`KILL`、`SELECT DATABASE()`/`SCHEMA()` 忽略 `USE name` 前缀；`SHOW` 用 `USE name`（若有）或会话当前库作为目标库。元数据类 `SHOW` 本地执行；需查后端的 `SHOW`（如 `TABLES`/`INDEX`/`COLUMNS`）按该库**后端类型**由网关转调。`DATABASE()` 返回会话逻辑库名（未选库为 NULL）。
 2. 以 `USE name ` 开头且后面还有其它语句：优先于会话 `USE`，一律转发给 `name`（库不存在返回 1049），转到第 5 步。任意 `USE name SET …`（变量形态或 redis `SET k v`）都走转发。
 3. 否则若会话已 `USE name`：非网关元数据语句（含无 `FROM` 的其它 `SELECT`、redis `SET k v`）**通通**转发给会话当前库；变量形态 `SET`（`SET NAMES` / `SET name = …` 等）仍由网关按形态留下。
 4. 否则（无语句 USE、也无会话 USE）：变量形态 `SET` 与其它网关语句由网关执行；`SET k v` 等鉴权后返回 1105（不再返回 1046）。
@@ -322,13 +323,22 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
   - `SET` 有两种形式：`SET NAMES ...`、`SET PASSWORD ...`、`SET [GLOBAL | SESSION | LOCAL] name = ...`、`SET @@var = ...` 由网关处理（即使已选库）；其余（如 `SET key value`）转发。已选库时 `SELECT index` 按 redis 选库命令转发；初始库序号也可在 `CREATE DATABASE` 的 `database` 选项指定。
   - `HSCAN key cursor [MATCH pattern] [COUNT count]`、`ZSCAN key cursor [MATCH pattern] [COUNT count]`：列名为 `cursor`、`key`、`value`，每个字段（ZSCAN 为成员）占一行，`key` 为字段名或成员，`value` 为值（ZSCAN 为分数）。每行都带本次应答的下一游标 `cursor`，客户端取任意一行的 `cursor` 即可继续翻页，`cursor` 为 `0` 时遍历结束；本页没有元素时仍返回一行，`key`、`value` 为 `NULL`，保证游标不丢失；
   - `SCAN cursor [MATCH pattern] [COUNT count]`、`SSCAN key cursor [MATCH pattern] [COUNT count]`：列名为 `cursor`、`value`，每个元素占一行，`value` 为键名或集合成员。与 `HSCAN` 相同，每行都带下一游标 `cursor`，本页没有元素时仍返回一行，`value` 为 `NULL`；
-- **kafka**：按空白切分命令，支持 `"..."` 与 `'...'` 引号（与 redis 相同，不去除注释）。转发前检查：
-  - 首个词是 SQL 关键字时返回 1064（SQL 不能发给 kafka）；
-  - 支持的命令：
+- **kafka**：`CREATE` / `DROP` / `ALTER TOPIC|TABLE` 为 SQL DDL（见下）；其余按空白切分原生命令，支持 `"..."` 与 `'...'` 引号（与 redis 相同，不去除注释）。转发前检查：
+  - `KILL` 由网关处理（见上），不会转发到 kafka；
+  - 除 DDL / `INSERT` / `SELECT` 外，首个词是 SQL 关键字时返回 1064（不能发给 kafka）；
+  - 支持的原生命令：
     - `TOPICS`：列出 topic（`READ`），结果单列 `topic`；
     - `PRODUCE topic value` / `PRODUCE topic key value`：写入一条消息（`WRITE`），结果列为 `topic`、`partition`、`offset`；
     - `CONSUME topic count` / `CONSUME topic partition count`：从指定分区（默认 0）的起始 offset 顺序读取至多 `count` 条（`READ`），`count` 必须是正整数且不超过 `max_query_limit`；结果列为 `topic`、`partition`、`offset`、`key`、`value`。不阻塞等待新消息；超时或无更多消息时返回已读到的行；
-  - `SHOW TABLES` / `SHOW TABLE STATUS` 把 topic 当作表（`LIKE` 在网关侧过滤）。
+  - `SHOW TABLES` / `SHOW TABLE STATUS` 把 topic 当作表（不含 `__` 开头的内部 topic；`LIKE` 在网关侧过滤）。`SHOW TABLE STATUS topic`（可带 `FROM|IN db`）等价于 `SELECT consumer FROM topic`：列出相关 consumer group，结果列 `consumer`。
+  - **DDL**（需要 `ADMIN`；`TOPIC` 与 `TABLE` 等价，主推 `TOPIC`；名称不能以 `__` 开头）：
+    - `CREATE TOPIC|TABLE [IF NOT EXISTS] name WITH (partitions = n, replicas = n, retention_ms = n, retention_bytes = n [, cleanup_policy = 'delete'|'compact'|'compact,delete'])`：创建 topic。`WITH` 以及 `partitions`、`replicas`、`retention_ms`、`retention_bytes` 必填；`cleanup_policy` 可选。已存在返回 1050，`IF NOT EXISTS` 视为成功。
+    - `DROP TOPIC|TABLE [IF EXISTS] name`：删除 topic；不存在返回 1146，`IF EXISTS` 视为成功。
+    - `ALTER TOPIC|TABLE name SET (retention_ms = n, retention_bytes = n, cleanup_policy = '...')`：只改常用配置；不能改 `partitions` / `replicas`（返回 1105）；topic 不存在返回 1146。
+    - `INSERT [INTO] [db.]topic (value) VALUES (...)[, (...)]` / `INSERT ... (key, value) VALUES (...)`：每行一条消息（对齐 `PRODUCE`），需要 `WRITE`。只允许列 `key`、`value`，必须有 `value`；`key` 可省略或为 `NULL`；`value` 不能为 `NULL`。字面量规则同 es/mongo INSERT（字符串原样，数字 / 布尔写成文本）。最多 1000 行。不支持 `INSERT ... SELECT`、`ON DUPLICATE KEY UPDATE`。内部 topic（`__` 前缀）不允许写入。
+    - `SELECT * | col [AS alias], ... FROM [db.]topic [WHERE partition = n] LIMIT n | LIMIT m, n | LIMIT n OFFSET m`：按分区从起始 offset 顺序读消息（对齐 `CONSUME`），需要 `READ`。列仅为 `topic`、`partition`、`offset`、`key`、`value`（`*` 按此顺序展开）。必须带 `LIMIT`（受 `max_query_limit` / `max_query_offset` 约束）。默认读全部非空分区（支持 Navicat 的 `SELECT * FROM \`db\`.\`topic\` LIMIT 0,1000`）；`WHERE partition = n` 只读该分区。空分区用水位快速跳过。不支持 `ORDER BY`、`JOIN`、`GROUP BY`、`DISTINCT`、表达式与聚合。不阻塞等待新消息；消息不足时返回已读到的行。内部 topic（`__` 前缀）不允许。
+    - `SHOW COLUMNS` / `SHOW FULL COLUMNS` / `DESCRIBE` / `SHOW CREATE TABLE` / `SHOW INDEX`：按固定消息列（`topic`/`partition`/`offset`/`key`/`value`）返回表结构，便于 Navicat 等客户端打开表；topic 不存在返回 1146。
+    - `SELECT consumer [AS alias] FROM [db.]topic LIMIT ...`：列出与该 topic 相关的 consumer group（组成员订阅/分配了该 topic，或对其有已提交 offset），结果列名为 `consumer`（或别名），值为 group id，按名称排序后分页。不可与消息列混用；不支持 `WHERE`。topic 不存在返回 1146。
 - **rabbitmq**：按空白切分命令，支持 `"..."` 与 `'...'` 引号（与 redis / kafka 相同，不去除注释）。转发前检查：
   - 首个词是 SQL 关键字时返回 1064（SQL 不能发给 rabbitmq）；
   - 支持的命令：

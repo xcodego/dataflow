@@ -91,7 +91,8 @@ func (c *conn) forward(ctx context.Context, text string, toks []token, lexErr er
 
 // forwardTo 把语句转发给 db（语句处理流程第三、四步）：按库的类型先判断是否是该类型的原生语句，
 // 原生语句检查权限后原样转发；否则必须是 SQL 语句，解析 SQL、检查权限、翻译成该类型的原生语句后转发。
-//   - redis / kafka / rabbitmq / s3：语句全部是原生命令（SQL 关键字开头的语句被拒绝）；
+//   - redis / rabbitmq / s3：语句全部是原生命令（SQL 关键字开头的语句被拒绝）；
+//   - kafka：CREATE / DROP / ALTER TOPIC|TABLE、INSERT、SELECT、SHOW COLUMNS/CREATE/INDEX、DESCRIBE 为 SQL；其余为原生命令（其它 SQL 关键字被拒绝）；KILL 由网关 alwaysGateway 处理；
 //   - mongo / mongo_shared：db.<...> 形式的 shell 语句是原生语句，其余是 SQL，转为 mongo 查询；
 //   - es：没有原生语句，SQL 转为 _search 等请求；
 //   - mysql / doris / clickhouse / risingwave：SQL 即原生语句，检查后原样转发
@@ -103,7 +104,7 @@ func (c *conn) forwardTo(ctx context.Context, db *app.Database, text string, tok
 		return c.forwardRedis(ctx, db, text)
 	}
 	if db.Kafka != nil {
-		return c.forwardKafka(ctx, db, text)
+		return c.forwardKafka(ctx, db, text, toks, lexErr)
 	}
 	if db.Rabbit != nil {
 		return c.forwardRabbit(ctx, db, text)
