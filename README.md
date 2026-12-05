@@ -56,12 +56,23 @@ CREATE DATABASE kafka WITH (
     type = 'kafka', host = '203.0.113.10:9092,203.0.113.10:9094', user = 'root', password = 'your-kafka-password'
 );
 
+-- Kafka broker 通告内网主机名时，用 host_from -> host_to 换成可达地址（与 redis_cluster 相同）
+CREATE DATABASE kafka_ext WITH (
+    type = 'kafka', host = '203.0.113.10:9092', host_from = 'kafka', host_to = '203.0.113.10'
+);
+
 -- RabbitMQ（AMQP）；host 可写多个节点（逗号分隔，可带 :port），每次拨号随机顺序 failover；database 为 vhost，默认 /
--- QUEUES / SHOW TABLES 走 Management API（management_port 默认 15672，取 host 第一项的主机）
+-- QUEUES / EXCHANGES / SHOW TABLES / SHOW EXCHANGES 走 Management API（management_port 默认 15672，取 host 第一项的主机）
 CREATE DATABASE rmq WITH (
     type = 'rabbitmq',
     host = '127.0.0.1:5672,127.0.0.1:5673,127.0.0.1:5674',
     user = 'root', password = 'your-rabbitmq-password'
+);
+
+-- RabbitMQ 节点通告内网主机名时，用 host_from -> host_to 换成可达地址（AMQP 与 Management HTTP 均替换）
+CREATE DATABASE rmq_ext WITH (
+    type = 'rabbitmq', host = 'rabbitmq:5672', user = 'root', password = 'your-rabbitmq-password',
+    host_from = 'rabbitmq', host_to = '203.0.113.10'
 );
 
 -- AWS S3（默认端点）；user/password 为 Access Key / Secret Key
@@ -117,8 +128,8 @@ SHOW CREATE DATABASE db;
 | `doris` | Apache Doris（MySQL 协议） | `host`、`user`、`database` | `port`（9030）、`password`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).SQL`（`*sql.DB`，与 mysql 相同驱动） |
 | `clickhouse` | ClickHouse（原生协议） | `host`、`user`、`database` | `port`（9000）、`password`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).SQL`（`*sql.DB`，经 `clickhouse-go`） |
 | `risingwave` | RisingWave（PostgreSQL 协议） | `host`、`user`、`database` | `port`（4566）、`password`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).SQL`（`*sql.DB`，经 `pgx`） |
-| `kafka` | Kafka | `host` | `port`（9092；`host` 项已带端口时忽略）、`user`、`password`（有 `password` 时必须同时指定 `user`；指定 `user` 时启用 SASL PLAIN），以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Kafka`（`*app.KafkaClient`） |
-| `rabbitmq` | RabbitMQ | `host`、`user` | `port`（5672；`host` 项已带端口时忽略）、`password`、`database`（vhost，默认 `/`），以及下表的数值选项与 TLS 选项（`tls='on'` 时 AMQP 用 `amqps`，Management 用 `https`）。`host` 可逗号分隔多个节点（可带 `:port`），每次拨号随机顺序尝试直至成功 | `GetDatabase(name).Rabbit`（`*app.RabbitClient`） |
+| `kafka` | Kafka | `host` | `port`（9092；`host` 项已带端口时忽略）、`user`、`password`（有 `password` 时必须同时指定 `user`；指定 `user` 时启用 SASL PLAIN）、`host_from`、`host_to`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Kafka`（`*app.KafkaClient`） |
+| `rabbitmq` | RabbitMQ | `host`、`user` | `port`（5672；`host` 项已带端口时忽略）、`password`、`database`（vhost，默认 `/`）、`host_from`、`host_to`，以及下表的数值选项与 TLS 选项（`tls='on'` 时 AMQP 用 `amqps`，Management 用 `https`）。`host` 可逗号分隔多个节点（可带 `:port`），每次拨号随机顺序尝试直至成功 | `GetDatabase(name).Rabbit`（`*app.RabbitClient`） |
 | `s3` | AWS S3 / S3 兼容（MinIO 等） | `user`、`password`、`region` | `host`、`port`（有 `host` 时默认 443；无 `host` 时用 AWS 默认端点）、`path_style`（`on`/`off`；有 `host` 时默认 `on`，否则默认 `off`），以及下表的数值选项与 TLS 选项（`tls='on'` 时用 https） | `GetDatabase(name).S3`（`*app.S3Client`） |
 | `redis` | Redis 单机 | `host` | `port`（6379）、`user`、`password`、`database`（库序号，非负整数，默认 0），以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Redis`（`redis.UniversalClient`，`redis` 实际是 `*redis.Client`） |
 | `redis_cluster` | Redis Cluster | `host` | `port`（6379）、`user`、`password`、`host_from`、`host_to`，以及下表的数值选项与 TLS 选项 | `GetDatabase(name).Redis`（`redis.UniversalClient`，`redis_cluster` 实际是 `*redis.ClusterClient`） |
@@ -152,19 +163,19 @@ TLS 选项（所有 type 共用，创建时选择是否开启；路径为服务�
 | `pool_size` | — | — | — | — | — | — | 100（1–1000） | — | 100（1–1000） | 连接池大小。redis_cluster 下每个主节点各有这么多连接，mongo 下每个节点各有这么多连接 |
 | `min_idle_conns` | — | — | — | — | — | — | 10（0–1000） | — | 0（0–1000） | 连接池保持的最少空闲连接数 |
 | `max_retries` | — | — | — | — | — | — | 3（0–10） | — | — | 网络错误时的重试次数，0 表示不重试 |
-| `management_port` | — | — | — | — | 15672（1–65535） | — | — | — | — | RabbitMQ Management HTTP 端口，供 `QUEUES` / `SHOW TABLES` 使用 |
+| `management_port` | — | — | — | — | 15672（1–65535） | — | — | — | — | RabbitMQ Management HTTP 端口，供 `QUEUES` / `EXCHANGES` / `SHOW TABLES` / `SHOW EXCHANGES` 使用 |
 
 - 数值选项未指定时不保存，也不出现在 `create_sql` 中，而是在连接时取当前版本的默认值。因此升级后，未指定这些选项的已有连接会在下次启动时使用新默认值（如 mysql 的 `max_open_conns` 从不限变为 100）。需要固定某个值时，建连时显式指定即可。
 - `elasticsearch` 创建时请求 `GET /` 验证连通与认证（需返回 200），所以认证失败、TLS 与服务端不符都会创建失败。`user` 非空时使用 Basic 认证；`tls='on'` 时用 https（可用 `tls_ca` / `tls_insecure` 等），否则 http；不使用环境变量中的代理。`USE es` 之后可以用 SQL 查询，见 [转发](#转发)。业务代码用 `GetDatabase(name).ES.Do(ctx, method, path, body)` 发请求（`path` 以 `/` 开头，调用方关闭响应体）。
 - `doris` 创建时 ping 验证连通与认证（MySQL 协议；默认不使用 TLS，`tls='on'` 时启用），选项、驱动与转发行为与 `mysql` 相同（默认端口 9030）。`database` 是 Doris 中的库名，转发的语句都在这个库里执行。
 - `clickhouse` 创建时 ping 验证连通与认证（ClickHouse 原生协议，经 `clickhouse-go`；默认不使用 TLS，`tls='on'` 时启用），认证失败或节点不可达都会创建失败。`database` 是 ClickHouse 中的库名（默认常见为 `default`），转发的语句都在这个库里执行，网关库名与 CH 库名可以不同。`USE name` 之后用 ClickHouse SQL，网关检查权限后**原样转发**（不做 SQL 翻译）；不支持显式事务（返回 1064），见 [转发](#转发)。
-- `kafka` 创建时拨号首个 broker 并拉取元数据验证连通与认证（`segmentio/kafka-go`；默认不使用 TLS，`tls='on'` 时启用）。`host` 可写多个 broker，逗号分隔，每项可以是 `host` 或 `host:port`（无端口时用 `port`，默认 9092）。指定 `user` 时启用 SASL PLAIN（`password` 可为空；有 `password` 时必须同时指定 `user`）。`USE name` 之后可用原生命令（`TOPICS` / `PRODUCE` / `CONSUME`）或 SQL（`CREATE` / `DROP` / `ALTER TOPIC|TABLE`、`INSERT`、`SELECT`），见 [转发](#转发)。业务代码用 `GetDatabase(name).Kafka`（`*app.KafkaClient`）。
-- `rabbitmq` 创建时建立 AMQP 连接并打开 channel 验证连通与认证（`amqp091-go`；默认不使用 TLS，`tls='on'` 时用 `amqps` / Management `https`）。`host` 可写多个节点（逗号分隔，每项可带 `:port`；无端口时用 `port` 选项，默认 5672），每次拨号随机打乱顺序再依次尝试直至成功。`database` 是 vhost（默认 `/`）。`QUEUES` / `SHOW TABLES` 经 Management HTTP API（`management_port` 默认 15672，主机取 `host` 第一项，需启用 management 插件；集群内任一节点的 Management 均可看到全部队列）。`USE name` 之后用原生命令（`QUEUES` / `PUBLISH` / `CONSUME`），见 [转发](#转发)。业务代码用 `GetDatabase(name).Rabbit`（`*app.RabbitClient`）。
+- `kafka` 创建时拨号首个 broker 并拉取元数据验证连通与认证（`segmentio/kafka-go`；默认不使用 TLS，`tls='on'` 时启用）。`host` 可写多个 broker，逗号分隔，每项可以是 `host` 或 `host:port`（无端口时用 `port`，默认 9092）。指定 `user` 时启用 SASL PLAIN（`password` 可为空；有 `password` 时必须同时指定 `user`）。broker 通告的地址（集群元数据中的主机名）外网解析不了时，用 `host_from` / `host_to` 在拨号时替换主机（精确匹配，端口不变，两者必须成对出现；与 `redis_cluster` 相同，元数据、消费与生产的连接都会替换，种子地址同样生效）。`USE name` 之后可用原生命令（`TOPICS` / `PRODUCE` / `PEEK`）或 SQL（`CREATE` / `DROP` / `ALTER TOPIC|TABLE`、`INSERT`、`SELECT`、`CONSUME n FROM topic.group [COMMIT]`），见 [转发](#转发)。业务代码用 `GetDatabase(name).Kafka`（`*app.KafkaClient`）。
+- `rabbitmq` 创建时建立 AMQP 连接并打开 channel 验证连通与认证（`amqp091-go`；默认不使用 TLS，`tls='on'` 时用 `amqps` / Management `https`）。`host` 可写多个节点（逗号分隔，每项可带 `:port`；无端口时用 `port` 选项，默认 5672），每次拨号随机打乱顺序再依次尝试直至成功。`database` 是 vhost（默认 `/`）。节点地址（含 Docker 内网主机名）外网解析不了时，用 `host_from` / `host_to` 在拨号时替换主机（精确匹配，端口不变，两者必须成对出现；AMQP 与 Management HTTP 均替换）。`QUEUES` / `EXCHANGES` / `SHOW TABLES` / `SHOW EXCHANGES` 经 Management HTTP API（`management_port` 默认 15672，主机取 `host` 第一项，需启用 management 插件；集群内任一节点的 Management 均可看到全部队列与交换机）。`USE name` 之后可用原生命令（`QUEUES` / `EXCHANGES` / `PUBLISH` / `CONSUME` / `DELETE`）或 SQL（`CREATE` / `DROP EXCHANGE`、`CREATE` / `DROP` / `ALTER QUEUE|TABLE`、`INSERT`、`SELECT`），见 [转发](#转发)。业务代码用 `GetDatabase(name).Rabbit`（`*app.RabbitClient`）。
 - `s3` 创建时用静态凭证列出 bucket 验证连通与认证（`aws-sdk-go-v2`；默认不使用 TLS，`tls='on'` 时用 https）。`region` 必填。不填 `host` 时走 AWS 默认端点；填写 `host`（及可选 `port`）时连 S3 兼容服务（如 MinIO），默认 path-style（可用 `path_style` 覆盖）。`USE name` 之后用原生命令（`BUCKETS` / `LS` / `GET` / `PUT` / `RM`），见 [转发](#转发)。业务代码用 `GetDatabase(name).S3`（`*app.S3Client`）。
 - `risingwave` 创建时 ping 验证连通与认证（PostgreSQL 协议；默认不使用 TLS，`tls='on'` 时启用），认证失败或节点不可达都会创建失败。`database` 是 RisingWave 中的库名（默认常见为 `dev`），转发的语句都在这个库里执行，网关库名与 RW 库名可以不同。`USE name` 之后用 PostgreSQL 语法的 SQL，网关检查权限后**原样转发**（不做 SQL 翻译），见 [转发](#转发)。
 - `mongo`、`mongo_shared` 创建时 ping 验证连通与认证（`user` 非空时用 SCRAM 认证，认证库为 `auth_source`），所以认证失败、节点不可达都会创建失败。`host` 自带端口（如 `'10.0.0.1:27017'`），可以写多个节点，逗号分隔；没有写端口的节点默认 `27017`（IPv6 写作 `[::1]:27017`）。不支持单独的 `port` 选项。`mongo` 填副本集的成员（驱动会发现其余成员，`replica_set` 指定副本集名称，建议填写），`mongo_shared` 填 mongos 路由节点。`read_preference` 决定读取的节点，默认 `primary`。`database` 是 mongo 中的库名，转发的语句都在这个库里执行，网关库名与 mongo 的库名可以不同。默认不使用 TLS（`tls='on'` 时启用），连接池大小是每个节点各自的。副本集/分片通告的节点地址可能是 Docker 内网主机名（如 `mongodb`），外网解析不了，此时与 `redis_cluster` 一样用 `host_from` / `host_to` 在拨号时替换主机名（精确匹配，端口不变）。`USE name` 之后可以用 SQL 查询，也可以发 `db.adminCommand` / `db.runCommand` / `db.<collection>.find` 等 shell 原生命令，见 [转发](#转发)。业务代码用 `GetDatabase(name).Mongo.Database(GetDatabase(name).Schema)` 取得 `*mongo.Database`。
 - `host` 是主机名或 IP（mongo / kafka / rabbitmq 可为 `host:port`；kafka / rabbitmq 还可逗号分隔多个节点），`database` 是外部数据库中的库名（kafka / s3 不使用；rabbitmq 为 vhost，默认 `/`）；`type` 对所有类型必填，不区分大小写。
-- `redis_cluster` 的 `host:port` 是种子节点，其余节点由集群返回。集群返回的节点地址可能是内网 IP，外网连不上，此时用 `host_from` / `host_to` 把节点地址里的主机部分（精确匹配，端口不变）换成外网地址。两者**必须成对出现**，都不填就不替换；只填一个返回 1105。创建时会 ping 所有主节点，所以替换后的地址不可达会直接报错。`mongo` / `mongo_shared` 的 `host_from` / `host_to` 语义相同。
+- `redis_cluster` 的 `host:port` 是种子节点，其余节点由集群返回。集群返回的节点地址可能是内网 IP，外网连不上，此时用 `host_from` / `host_to` 把节点地址里的主机部分（精确匹配，端口不变）换成外网地址。两者**必须成对出现**，都不填就不替换；只填一个返回 1105。创建时会 ping 所有主节点，所以替换后的地址不可达会直接报错。`mongo` / `mongo_shared` / `kafka` / `rabbitmq` 的 `host_from` / `host_to` 语义相同。
 - 业务代码通过 `app.GetDatabase(name)` 取得 `*app.Database`（不存在返回 `nil`），用它的 `Type` 判断类型，再用对应字段：`mysql` / `doris` / `clickhouse` / `risingwave` 用 `SQL`，`kafka` 用 `Kafka`，`rabbitmq` 用 `Rabbit`，`s3` 用 `S3`，`redis` / `redis_cluster` 用 `Redis`，`elasticsearch` 用 `ES`，`mongo` / `mongo_shared` 用 `Mongo`，其余字段为 `nil`。
 
 - `db` 是连接的名称，不区分大小写，保存时统一转为小写，不能重复。
@@ -329,24 +340,47 @@ USE sredis set test 1 1;                 -- 发给 sredis，等价于在 redis-c
   - 支持的原生命令：
     - `TOPICS`：列出 topic（`READ`），结果单列 `topic`；
     - `PRODUCE topic value` / `PRODUCE topic key value`：写入一条消息（`WRITE`），结果列为 `topic`、`partition`、`offset`；
-    - `CONSUME topic count` / `CONSUME topic partition count`：从指定分区（默认 0）的起始 offset 顺序读取至多 `count` 条（`READ`），`count` 必须是正整数且不超过 `max_query_limit`；结果列为 `topic`、`partition`、`offset`、`key`、`value`。不阻塞等待新消息；超时或无更多消息时返回已读到的行；
-  - `SHOW TABLES` / `SHOW TABLE STATUS` 把 topic 当作表（不含 `__` 开头的内部 topic；`LIKE` 在网关侧过滤）。`SHOW TABLE STATUS topic`（可带 `FROM|IN db`）等价于 `SELECT consumer FROM topic`：列出相关 consumer group，结果列 `consumer`。
+    - `PEEK topic offset count` / `PEEK topic FROM partition offset count`：按分区直接 peek 存量消息（不使用 consumer group、不提交 offset；`READ`）。无 `FROM` 时 partition 为 0；`offset` / `partition` 为非负整数，从该绝对 offset 起读（小于日志头则钳到 earliest）。`count` 必须是正整数且不超过 `max_query_limit`。结果列为 `topic`、`partition`、`offset`、`key`、`value`。不阻塞等待新消息；超时或无更多消息时返回已读到的行；
+    - `CONSUME n FROM topic.group`：按 consumer group 在该 topic 上的已提交 offset 起读至多 `n` 条（`READ`），**不**提交 offset；无提交时从 earliest 开始。group 与 topic 无关返回 1105；topic 不存在返回 1146。结果列同 `PEEK`。不阻塞等待新消息；
+    - `CONSUME n FROM topic.group COMMIT`：同上，读完后把各已读分区的提交 offset 推进到下一条（admin OffsetCommit）。组内仍有在线成员时可能失败；
+  - `SHOW TABLES` / `SHOW TABLE STATUS` 把 topic 当作表（不含 `__` 开头的内部 topic；`LIKE` 在网关侧过滤）：
+    - `SHOW TABLES` / `SHOW FULL TABLES` / `SHOW TABLE STATUS`（不带表名，可带 `LIKE`）：每个 topic 一行详情，列为 `topic`、`partitions`、`replicas`、`messages`（各分区 `last-first` offset 之和）、`retention_ms`（如 `7d`、`1h30m`）、`retention_bytes`（如 `1GiB`、`512MiB`）、`cleanup_policy`；`-1` 显示为 `unlimited`；
+    - `SHOW TABLE STATUS topic`（可带 `FROM|IN db`）：该 topic 相关 consumer group 详情，按 group × partition 展开，列为 `consumer`、`state`、`members`、`partition`、`committed_offset`、`log_end_offset`、`lag`、`member_id`、`client_id`、`client_host`（无提交 offset 的分区 `committed_offset`/`lag` 为 `NULL`；无在线 member 时后三列为 `NULL`）。仅列 group id 用 `SELECT consumer FROM topic`。
   - **DDL**（需要 `ADMIN`；`TOPIC` 与 `TABLE` 等价，主推 `TOPIC`；名称不能以 `__` 开头）：
     - `CREATE TOPIC|TABLE [IF NOT EXISTS] name WITH (partitions = n, replicas = n, retention_ms = n, retention_bytes = n [, cleanup_policy = 'delete'|'compact'|'compact,delete'])`：创建 topic。`WITH` 以及 `partitions`、`replicas`、`retention_ms`、`retention_bytes` 必填；`cleanup_policy` 可选。已存在返回 1050，`IF NOT EXISTS` 视为成功。
     - `DROP TOPIC|TABLE [IF EXISTS] name`：删除 topic；不存在返回 1146，`IF EXISTS` 视为成功。
-    - `ALTER TOPIC|TABLE name SET (retention_ms = n, retention_bytes = n, cleanup_policy = '...')`：只改常用配置；不能改 `partitions` / `replicas`（返回 1105）；topic 不存在返回 1146。
+    - `CREATE CONSUMER [IF NOT EXISTS] name FROM [db.]topic [WITH (offset = 'earliest'|'latest'|n)]`：创建与该 topic 关联的 consumer group（对各分区提交 offset；`ADMIN`）。默认 `offset=earliest`；也可用 `latest` 或非负整数。已存在返回 1050，`IF NOT EXISTS` 视为成功；topic 不存在返回 1146。
+    - `ALTER CONSUMER name FROM [db.]topic SET (offset = 'earliest'|'latest'|n)`：重置该 consumer group 在 topic 上的提交 offset（`ADMIN`）。group 与 topic 无关时返回 1105；topic 不存在返回 1146。组内仍有在线成员时可能失败（Kafka 拒绝 admin offset commit）。
+    - `DROP CONSUMER [IF EXISTS] name FROM [db.]topic`：删除与该 topic 相关的 consumer group（`ADMIN`）。group 与 topic 无关或不存在时返回 1105，`IF EXISTS` 视为成功；组内仍有在线成员时返回 1105（`NonEmptyGroup`）。
+    - `ALTER TOPIC|TABLE name SET (retention_ms = n, retention_bytes = n, cleanup_policy = '...')`：只改常用配置；不能改 `partitions` / `replicas`（返回 1105）；topic 不存在返回 1146。`retention_ms` / `retention_bytes` 除整数外还接受易读值（与 `SHOW TABLES` 展示一致），如 `'7d'`、`'1h30m'`、`'1GiB'`、`unlimited`。
     - `INSERT [INTO] [db.]topic (value) VALUES (...)[, (...)]` / `INSERT ... (key, value) VALUES (...)`：每行一条消息（对齐 `PRODUCE`），需要 `WRITE`。只允许列 `key`、`value`，必须有 `value`；`key` 可省略或为 `NULL`；`value` 不能为 `NULL`。字面量规则同 es/mongo INSERT（字符串原样，数字 / 布尔写成文本）。最多 1000 行。不支持 `INSERT ... SELECT`、`ON DUPLICATE KEY UPDATE`。内部 topic（`__` 前缀）不允许写入。
-    - `SELECT * | col [AS alias], ... FROM [db.]topic [WHERE partition = n] LIMIT n | LIMIT m, n | LIMIT n OFFSET m`：按分区从起始 offset 顺序读消息（对齐 `CONSUME`），需要 `READ`。列仅为 `topic`、`partition`、`offset`、`key`、`value`（`*` 按此顺序展开）。必须带 `LIMIT`（受 `max_query_limit` / `max_query_offset` 约束）。默认读全部非空分区（支持 Navicat 的 `SELECT * FROM \`db\`.\`topic\` LIMIT 0,1000`）；`WHERE partition = n` 只读该分区。空分区用水位快速跳过。不支持 `ORDER BY`、`JOIN`、`GROUP BY`、`DISTINCT`、表达式与聚合。不阻塞等待新消息；消息不足时返回已读到的行。内部 topic（`__` 前缀）不允许。
+    - `SELECT * | col [AS alias], ... FROM [db.]topic [WHERE partition = n] LIMIT n | LIMIT m, n | LIMIT n OFFSET m`：按分区从起始 offset 顺序读消息（对齐 `PEEK`），需要 `READ`。列仅为 `topic`、`partition`、`offset`、`key`、`value`（`*` 按此顺序展开）。必须带 `LIMIT`（受 `max_query_limit` / `max_query_offset` 约束）。默认读全部非空分区（支持 Navicat 的 `SELECT * FROM \`db\`.\`topic\` LIMIT 0,1000`）；`WHERE partition = n` 只读该分区。空分区用水位快速跳过。不支持 `ORDER BY`、`JOIN`、`GROUP BY`、`DISTINCT`、表达式与聚合。不阻塞等待新消息；消息不足时返回已读到的行。内部 topic（`__` 前缀）不允许。
     - `SHOW COLUMNS` / `SHOW FULL COLUMNS` / `DESCRIBE` / `SHOW CREATE TABLE` / `SHOW INDEX`：按固定消息列（`topic`/`partition`/`offset`/`key`/`value`）返回表结构，便于 Navicat 等客户端打开表；topic 不存在返回 1146。
     - `SELECT consumer [AS alias] FROM [db.]topic LIMIT ...`：列出与该 topic 相关的 consumer group（组成员订阅/分配了该 topic，或对其有已提交 offset），结果列名为 `consumer`（或别名），值为 group id，按名称排序后分页。不可与消息列混用；不支持 `WHERE`。topic 不存在返回 1146。
 - **rabbitmq**：按空白切分命令，支持 `"..."` 与 `'...'` 引号（与 redis / kafka 相同，不去除注释）。转发前检查：
-  - 首个词是 SQL 关键字时返回 1064（SQL 不能发给 rabbitmq）；
-  - 支持的命令：
+  - `CREATE` / `DROP EXCHANGE`、`CREATE` / `DROP QUEUE|TABLE`、`ALTER QUEUE|TABLE BIND|UNBIND EXCHANGE`、`INSERT`、`SELECT` 为 SQL（见下）；其它 SQL 关键字开头的语句返回 1064（例外：`DELETE queue count` 为原生命令，见下）；
+  - 支持的原生命令：
     - `QUEUES`：经 Management API 列出当前 vhost 的队列（`READ`），结果单列 `queue`；
+    - `EXCHANGES`：经 Management API 列出当前 vhost 的交换机（`READ`；不含默认交换机与 `amq.*`），列为 `exchange`、`type`、`durable`、`auto_delete`、`internal`；
     - `PUBLISH queue value`：经默认交换机（exchange 为空、routing key = queue）写入一条消息（`WRITE`）；
     - `PUBLISH exchange routing_key value`：写入指定交换机（`WRITE`）；结果列为 `exchange`、`routing_key`；
-    - `CONSUME queue count`：用 `basic.get` 非阻塞取至多 `count` 条并自动 ack（`READ`），`count` 必须是正整数且不超过 `max_query_limit`；结果列为 `queue`、`exchange`、`routing_key`、`delivery_tag`、`body`。队列为空时返回已读到的行（可能为空）；
-  - `SHOW TABLES` / `SHOW TABLE STATUS` 把 queue 当作表（`LIKE` 在网关侧过滤；依赖 Management API）。
+    - `CONSUME queue count`：用 `basic.get` 非阻塞取至多 `count` 条（`READ`），**不** ack，读完后 requeue（与 `SELECT` peek 相同，消息仍在队列）；`count` 必须是正整数且不超过 `max_query_limit`；结果列为 `queue`、`exchange`、`routing_key`、`delivery_tag`、`body`。队列为空时返回已读到的行（可能为空）；
+    - `CONSUME queue count ACK`：同上，但读完后 ack，消息真正消费（对齐 kafka `CONSUME … COMMIT`）；
+    - `DELETE queue count`：从队头消费并 ack 至多 `count` 条（`WRITE`），只返回影响行数（实际删除条数；队列消息不足时返回已删条数，可为 0）。`count` 必须是正整数且不超过 `max_query_limit`；队列不存在返回 1146。不返回消息内容（与 `CONSUME … ACK` 不同）；
+  - **DDL**（需要 `ADMIN`；禁止操作预置交换机：默认交换机与 `amq.*`；`QUEUE` 与 `TABLE` 等价）：
+    - `CREATE EXCHANGE [IF NOT EXISTS] name WITH (type = 'direct'|'topic'|'fanout'|'headers' [, durable = true|false] [, auto_delete = true|false] [, internal = true|false])`：经 AMQP 声明交换机。`WITH` 与 `type` 必填；`durable` 默认 `true`，其余默认 `false`。名称可含 `.`（如 `orders.events`）。已存在返回 1050，`IF NOT EXISTS` 视为成功。
+    - `DROP EXCHANGE [IF EXISTS] name`：删除前经 Management API 解绑所有以该交换机为 source、destination 为 queue 的绑定，再删除交换机；不存在返回 1146，`IF EXISTS` 视为成功；预置交换机返回 1105。
+    - `CREATE QUEUE|TABLE [IF NOT EXISTS] name [WITH (durable = true|false, auto_delete = true|false, exchange = '...', routing_key = '...')]`：经 AMQP 声明队列。`WITH` 可选；`durable` 默认 `true`，`auto_delete` 默认 `false`。指定 `exchange` 时创建后绑定到该交换机（允许 `amq.*`；`routing_key` 缺省 `''`，单独写 `routing_key` 而无 `exchange` 返回 1105）；交换机不存在返回 1146，绑定失败会回滚删除刚建的队列。已存在返回 1050，`IF NOT EXISTS` 视为成功（不补绑）。
+    - `DROP QUEUE|TABLE [IF EXISTS] name`：经 Management API 删除队列（绑定一并移除）；不存在返回 1146，`IF EXISTS` 视为成功。
+    - `ALTER QUEUE|TABLE name BIND EXCHANGE exchange [WITH (routing_key = '...')]`：把队列绑定到交换机（`ADMIN`）。`routing_key` 缺省为 `''`；允许 `amq.*` 预置交换机；队列或交换机不存在返回 1146。
+    - `ALTER QUEUE|TABLE name UNBIND EXCHANGE exchange [WITH (routing_key = '...')]`：解除绑定。指定 `routing_key` 时只解该键；省略时解绑该交换机上的全部绑定。
+    - `INSERT [INTO] exchange (body) VALUES (...)[, (...)]` / `INSERT ... (routing_key, body) VALUES (...)`：每行向该交换机 publish 一条消息（对齐 `PUBLISH exchange routing_key value`），需要 `WRITE`。目标名是交换机（点是名字一部分，如 `orders.events`）。只允许列 `routing_key`、`body`，必须有 `body`；`routing_key` 可省略或为 `NULL`（视为空串）。`body` 不能为 `NULL`。字面量规则同 kafka INSERT。最多 1000 行。交换机不存在返回 1146（允许写入 `amq.*`）。不支持 `INSERT ... SELECT`、`ON DUPLICATE KEY UPDATE`。直连队列仍用 `PUBLISH queue value`。
+    - `SELECT * | col [AS alias], ... FROM [db.]queue LIMIT n | LIMIT m, n | LIMIT n OFFSET m`：从队列头非阻塞 peek 至多 count 条（`READ`；读完后 requeue，不真正消费，与 `CONSUME … ACK` 不同）。列仅为 `queue`、`exchange`、`routing_key`、`delivery_tag`、`body`（`*` 按此顺序展开）。必须带 `LIMIT`（受 `max_query_limit` / `max_query_offset` 约束）；**offset / `LIMIT m,n` 的起始位移语法接受但不生效**，只按 count 从队头取。不支持 `WHERE`、`ORDER BY`、`JOIN`、`GROUP BY`、`DISTINCT`、表达式。消息不足时返回已读到的行；队列不存在返回 1146。
+  - `SHOW TABLES` / `SHOW TABLE STATUS` 把 queue 当作表（`LIKE` 在网关侧过滤；依赖 Management API）：
+    - `SHOW TABLES` / `SHOW FULL TABLES`（可带 `LIKE`）：列出队列名；
+    - `SHOW TABLE STATUS`（不带表名，可带 `LIKE`）：每个队列一行详情，列为 `queue`、`messages`、`messages_ready`、`messages_unacked`、`consumers`、`state`、`durable`、`auto_delete`、`exclusive`、`memory`；
+    - `SHOW TABLE STATUS queue`（可带 `FROM|IN db`）：该队列状态 + 绑定的交换机（按绑定展开；无绑定仍返回一行，`exchange`/`routing_key` 为 `NULL`），列为 `exchange`、`routing_key`、`messages`、`messages_ready`、`messages_unacked`、`consumers`、`state`、`durable`、`auto_delete`、`exclusive`、`memory`（不含默认空名交换机上的隐式绑定）；队列不存在返回 1146。
+  - `SHOW EXCHANGES`（可带 `FROM|IN db`、`LIKE`）：列出交换机，结果列同 `EXCHANGES`（不含预置交换机；仅 rabbitmq；依赖 Management API）。
 - **s3**：按空白切分命令，支持 `"..."` 与 `'...'` 引号（与 redis / kafka 相同，不去除注释）。转发前检查：
   - 首个词是 SQL 关键字时返回 1064（SQL 不能发给 s3；删除对象用 `RM` 而不是 `DELETE`）；
   - 支持的命令：

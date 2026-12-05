@@ -13,7 +13,7 @@ import (
 	"github.com/segmentio/kafka-go"
 )
 
-// kafkaSelectColumns 是 SELECT * 展开顺序，与 CONSUME 结果列一致。
+// kafkaSelectColumns 是 SELECT * 展开顺序，与 PEEK / CONSUME 结果列一致。
 var kafkaSelectColumns = []string{"topic", "partition", "offset", "key", "value"}
 
 type kafkaSelectItem struct {
@@ -23,7 +23,7 @@ type kafkaSelectItem struct {
 
 // selectKafka 支持两类 SELECT：
 //
-// 读消息（对齐 CONSUME）：
+// 读消息（对齐 PEEK）：
 //
 //	SELECT * | col [AS alias], ...
 //	FROM [db.]topic
@@ -199,10 +199,15 @@ func (c *conn) selectKafkaMessages(ctx context.Context, db *app.Database, topic 
 	return c.writeResultSet(names, rows)
 }
 
-// kafkaReadPartition 从某分区起始 offset 顺序读取至多 limit 条；空分区快速返回。
-// 先读水位 [first, last)，只拉存量消息，避免 ReadMessage 在日志末尾阻塞等待新消息
-// （Navicat 的 SELECT * … LIMIT 0,1000 在消息数 < 1000 时会因此卡住直到 forwardTimeout）。
+// kafkaReadPartition 从某分区起始 offset（earliest）顺序读取至多 limit 条；空分区快速返回。
 func kafkaReadPartition(ctx context.Context, db *app.Database, topic string, partition int, limit uint64) ([]kafka.Message, error) {
+	return kafkaReadPartitionFrom(ctx, db, topic, partition, kafka.FirstOffset, limit)
+}
+
+// kafkaReadPartitionFrom 从 startOffset 起顺序读至多 limit 条存量消息。
+// startOffset 为 kafka.FirstOffset 时从日志头开始；为绝对 offset 时从该位置开始（若小于 first 则钳到 first）。
+// 先读水位 [first, last)，只拉存量，避免 ReadMessage 在日志末尾阻塞等待新消息。
+func kafkaReadPartitionFrom(ctx context.Context, db *app.Database, topic string, partition int, startOffset int64, limit uint64) ([]kafka.Message, error) {
 	if limit == 0 {
 		return nil, nil
 	}
@@ -218,21 +223,34 @@ func kafkaReadPartition(ctx context.Context, db *app.Database, topic string, par
 	if first >= last {
 		return nil, nil
 	}
-	available := uint64(last - first)
+	from := first
+	if startOffset != kafka.FirstOffset {
+		from = startOffset
+		if from < first {
+			from = first
+		}
+	}
+	if from >= last {
+		return nil, nil
+	}
+	available := uint64(last - from)
 	if available < limit {
 		limit = available
 	}
+	// 无 GroupID 时 ReaderConfig.StartOffset 会被忽略，NewReader 固定从 FirstOffset 起步，必须 SetOffset。
 	r := kafka.NewReader(kafka.ReaderConfig{
-		Brokers:     db.Kafka.Brokers,
-		Topic:       topic,
-		Partition:   partition,
-		MinBytes:    1,
-		MaxBytes:    10e6,
-		Dialer:      db.Kafka.Dialer,
-		StartOffset: kafka.FirstOffset,
-		MaxWait:     200 * time.Millisecond,
+		Brokers:   db.Kafka.Brokers,
+		Topic:     topic,
+		Partition: partition,
+		MinBytes:  1,
+		MaxBytes:  10e6,
+		Dialer:    db.Kafka.Dialer,
+		MaxWait:   200 * time.Millisecond,
 	})
 	defer r.Close()
+	if err := r.SetOffset(from); err != nil {
+		return nil, err
+	}
 	out := make([]kafka.Message, 0, limit)
 	for uint64(len(out)) < limit {
 		msg, err := r.ReadMessage(ctx)

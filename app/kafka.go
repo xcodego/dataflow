@@ -67,14 +67,23 @@ func openKafka(c DBConfig, tlsCfg *tls.Config) (*KafkaClient, error) {
 	}
 	dialTimeout := c.durOpt("connect_timeout")
 	idle := c.durOpt("conn_max_idle_time")
+	netDialer := net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
 	dialer := &kafka.Dialer{
 		Timeout:   dialTimeout,
 		DualStack: true,
 	}
 	transport := &kafka.Transport{
-		Dial:        (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext,
+		Dial:        netDialer.DialContext,
 		DialTimeout: dialTimeout,
 		IdleTimeout: idle,
+	}
+	// broker 通告的地址可能是内网主机名/IP，外网连不上：拨号时把 host_from 换成 host_to（与 redis_cluster / mongo 相同）。
+	// 元数据、消费（Dialer）与生产（Transport）的连接都经过这里，种子地址同样替换。
+	from, to := c.Options["host_from"], c.Options["host_to"]
+	if from != "" && to != "" {
+		hm := hostMapDialer{from: from, to: to, d: netDialer}
+		dialer.DialFunc = hm.DialContext
+		transport.Dial = hm.DialContext
 	}
 	if c.User != "" {
 		mech := plain.Mechanism{Username: c.User, Password: c.Password}

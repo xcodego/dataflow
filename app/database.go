@@ -93,7 +93,7 @@ var DBIntOptions = map[string]map[string]DBIntOption{
 		"connect_timeout":    {5, 1, 300},
 		"conn_max_idle_time": {300, 0, 86400},
 	},
-	// rabbitmq：AMQP 建连；management_port 供 QUEUES / SHOW TABLES 走 Management HTTP API。
+	// rabbitmq：AMQP 建连；management_port 供 QUEUES / EXCHANGES / SHOW TABLES / SHOW EXCHANGES 走 Management HTTP API。
 	"rabbitmq": {
 		"connect_timeout":    {5, 1, 300},
 		"conn_max_idle_time": {300, 0, 86400},

@@ -8,7 +8,7 @@ import (
 	"dataflow/app"
 )
 
-// kafkaColumnMeta 是消息表的固定列（与 SELECT * / CONSUME 一致），供 Navicat 等客户端打开表。
+// kafkaColumnMeta 是消息表的固定列（与 SELECT * / PEEK / CONSUME 一致），供 Navicat 等客户端打开表。
 var kafkaColumnMeta = []struct {
 	name string
 	typ  string

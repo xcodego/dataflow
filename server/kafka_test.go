@@ -22,14 +22,24 @@ func TestCheckKafka(t *testing.T) {
 		{"PRODUCE t k v", permWrite, 0},
 		{"PRODUCE t", perm{}, 1064},
 		{"PRODUCE", perm{}, 1064},
-		{"CONSUME t 1", permRead, 0},
-		{"CONSUME t 0 5", permRead, 0},
-		{"CONSUME t 0", perm{}, 1064},
-		{"CONSUME t -1", perm{}, 1064},
-		{"CONSUME t x", perm{}, 1064},
-		{"CONSUME t -1 5", perm{}, 1064},
-		{"CONSUME t 101", perm{}, 1105},
-		{"CONSUME", perm{}, 1064},
+		{"PEEK t 0 5", permRead, 0},
+		{"PEEK t FROM 1 10 5", permRead, 0},
+		{"peek t from 0 0 1", permRead, 0},
+		{"PEEK t 5", perm{}, 1064},
+		{"PEEK t 0", perm{}, 1064},
+		{"PEEK t -1 5", perm{}, 1064},
+		{"PEEK t x 5", perm{}, 1064},
+		{"PEEK t FROM 1 10", perm{}, 1064},
+		{"PEEK t FROM -1 10 5", perm{}, 1064},
+		{"PEEK t FROM 1 -1 5", perm{}, 1064},
+		{"PEEK t FROM 1 x 5", perm{}, 1064},
+		{"PEEK t FROM 1 10 0", perm{}, 1064},
+		{"PEEK t 0 101", perm{}, 1105},
+		{"PEEK t FROM 0 0 101", perm{}, 1105},
+		{"PEEK", perm{}, 1064},
+		{"PEEK t 0 1 2", perm{}, 1064},
+		{"PEEK t 0 1 2 3", perm{}, 1064},
+		{"CONSUME t 1", perm{}, 1064},
 		{"SELECT * FROM t", perm{}, 1064},
 		{"INSERT INTO t VALUES (1)", perm{}, 1064},
 		{"GET k", perm{}, 1064},
@@ -49,7 +59,7 @@ func TestCheckKafka(t *testing.T) {
 	if _, err := checkKafka([]string{"PRODUCE", "", "v"}); errCode(err) != 1064 {
 		t.Errorf("empty topic: %v", err)
 	}
-	if _, err := checkKafka([]string{"CONSUME", "", "1"}); errCode(err) != 1064 {
-		t.Errorf("empty consume topic: %v", err)
+	if _, err := checkKafka([]string{"PEEK", "", "0", "1"}); errCode(err) != 1064 {
+		t.Errorf("empty peek topic: %v", err)
 	}
 }

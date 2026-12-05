@@ -28,6 +28,21 @@ func parseInsert(p *parser) (*insertStmt, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseInsertBody(p, table)
+}
+
+// parseRabbitInsert 解析 rabbitmq 的 INSERT：目标名为交换机，点是名字一部分（如 orders.events）。
+func parseRabbitInsert(p *parser) (*insertStmt, error) {
+	p.kw("INTO")
+	table, err := rabbitObjectName(p)
+	if err != nil {
+		return nil, err
+	}
+	return parseInsertBody(p, table)
+}
+
+// parseInsertBody 解析 INSERT 的列名与 VALUES（表名已读完）。
+func parseInsertBody(p *parser, table string) (*insertStmt, error) {
 	if !p.sym("(") {
 		if p.kw("SELECT") {
 			return nil, newErr(1105, "HY000", "INSERT ... SELECT is not supported")
