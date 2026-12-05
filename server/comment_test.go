@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -167,6 +168,40 @@ func TestShellCommentsAndSpans(t *testing.T) {
 	p := &parser{toks: toks, src: text, spans: spans}
 	if got := p.text(1, len(toks)); got != "1 + 1" {
 		t.Errorf("column text = %q, want %q", got, "1 + 1")
+	}
+}
+
+func TestSplitUseRest(t *testing.T) {
+	text := "USE `mydb` SELECT /* c */ a FROM t;"
+	toks, spans, err := tokenizeSpans(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restText, rest, restSpans := splitUseRest(text, toks, spans)
+	if !strings.HasPrefix(strings.TrimSpace(restText), "SELECT") {
+		t.Fatalf("restText=%q", restText)
+	}
+	if len(rest) == 0 || !isWord(rest[0], "SELECT") {
+		t.Fatalf("rest=%v", rest)
+	}
+	if len(restSpans) != len(rest) {
+		t.Fatalf("spans len %d != toks %d", len(restSpans), len(rest))
+	}
+	for i, sp := range restSpans {
+		got := restText[sp.start:sp.end]
+		// 无转义 token 的 text 应与 restText 切片一致
+		if rest[i].kind != 's' && rest[i].kind != 'i' && rest[i].text != got && !(rest[i].kind == 'y' && rest[i].text == got) {
+			if rest[i].text != got {
+				// 关键字/符号零拷贝应相等
+				if rest[i].kind == 'w' || rest[i].kind == 'n' || rest[i].kind == 'y' {
+					t.Errorf("token %d text=%q span=%q", i, rest[i].text, got)
+				}
+			}
+		}
+	}
+	stripped := stripCommentSpans(restText, restSpans)
+	if !strings.Contains(stripped, "SELECT") || strings.Contains(stripped, "/*") {
+		t.Fatalf("stripCommentSpans=%q", stripped)
 	}
 }
 

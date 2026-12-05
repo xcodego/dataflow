@@ -37,6 +37,16 @@ func useIdentName(ident string) string {
 }
 
 func (c *conn) forwardOnce(ctx context.Context, ident, text string) error {
+	toks, spans, lexErr := tokenizeSpans(text)
+	for len(toks) > 0 && toks[len(toks)-1].kind == 'y' && toks[len(toks)-1].text == ";" {
+		toks = toks[:len(toks)-1]
+		spans = spans[:len(spans)-1]
+	}
+	return c.forwardOnceParsed(ctx, ident, text, toks, spans, lexErr)
+}
+
+// forwardOnceParsed 同 forwardOnce，但复用调用方已有的词法结果，避免 USE name 路径二次分词。
+func (c *conn) forwardOnceParsed(ctx context.Context, ident, text string, toks []token, spans []tokenSpan, lexErr error) error {
 	name := useIdentName(ident)
 	if err := c.ensureTxDB(name); err != nil {
 		return err
@@ -45,22 +55,18 @@ func (c *conn) forwardOnce(ctx context.Context, ident, text string) error {
 	if db == nil {
 		return newErr(1049, "42000", "Unknown database '%s'", name)
 	}
-	toks, lexErr := tokenize(text)
-	for len(toks) > 0 && toks[len(toks)-1].kind == 'y' && toks[len(toks)-1].text == ";" {
-		toks = toks[:len(toks)-1]
-	}
 	// redis / kafka / rabbitmq / s3 不使用 SQL 词法，词法错误交给 forwardTo 按类型处理；其余类型下空语句在这里拒绝
 	if lexErr == nil && len(toks) == 0 && db.Redis == nil && db.Kafka == nil && db.Rabbit == nil && db.S3 == nil {
 		return newErr(1065, "42000", "Query was empty")
 	}
-	return c.forwardTo(ctx, db, text, toks, lexErr)
+	return c.forwardTo(ctx, db, text, toks, spans, lexErr)
 }
 
 // forward 转发没有 USE name 前缀、但会话已选库的语句：目标是会话的当前库，库不存在返回 1049。
 // 调用方保证 c.db 非空（无 USE 时由 query 在网关侧处理或拒绝，不再走到这里返回 1046）。
 // 语句中的库名限定只能是当前库，转发前改写为外部库的真实库名（databases 表中的 database），
-// 网关库名与真实库名可以不同。lexErr 是 SQL 词法分析的错误，toks 已去掉结尾的 ;。
-func (c *conn) forward(ctx context.Context, text string, toks []token, lexErr error) error {
+// 网关库名与真实库名可以不同。lexErr 是 SQL 词法分析的错误，toks/spans 已去掉结尾的 ;。
+func (c *conn) forward(ctx context.Context, text string, toks []token, spans []tokenSpan, lexErr error) error {
 	if c.db == "" {
 		return newErr(1046, "3D000", "No database selected")
 	}
@@ -75,18 +81,14 @@ func (c *conn) forward(ctx context.Context, text string, toks []token, lexErr er
 				return newErr(1105, "HY000", "cross-database statement is not supported: '%s' is not the current database '%s'", t.text, c.db)
 			}
 		}
-		if len(qual) > 0 && db.Schema != "" && db.SQL != nil {
-			// 词法分析在 query 中已成功，这里对同一文本重新分析只为取得位置，不会失败
-			_, spans, err := tokenizeSpans(text)
-			if err != nil {
-				return err
-			}
+		if len(qual) > 0 && db.Schema != "" && db.SQL != nil && len(spans) == len(toks) {
 			// mysql / doris / clickhouse 用反引号；risingwave 用双引号
 			pgProto := db.Type == "risingwave"
 			text = rewriteDBQualifiers(text, spans, qual, db.Schema, pgProto)
+			spans = nil // 改写后位置失效，下游 strip 需重新分词
 		}
 	}
-	return c.forwardTo(ctx, db, text, toks, lexErr)
+	return c.forwardTo(ctx, db, text, toks, spans, lexErr)
 }
 
 // forwardTo 把语句转发给 db（语句处理流程第三、四步）：按库的类型先判断是否是该类型的原生语句，
@@ -99,8 +101,9 @@ func (c *conn) forward(ctx context.Context, text string, toks []token, lexErr er
 //   - mysql / doris / clickhouse / risingwave：SQL 即原生语句，检查后原样转发
 //     （rw 为 PostgreSQL 语法；clickhouse 为 ClickHouse SQL，均不做翻译）。
 //
-// toks 非空且已去掉结尾的 ;，lexErr 是 SQL 词法分析的错误；redis / kafka / rabbitmq / s3 不使用 SQL 词法，所以只在其它类型时返回。
-func (c *conn) forwardTo(ctx context.Context, db *app.Database, text string, toks []token, lexErr error) error {
+// toks 非空且已去掉结尾的 ;，spans 与 toks 对齐（改写库名后可为 nil）；lexErr 是 SQL 词法分析的错误；
+// redis / kafka / rabbitmq / s3 不使用 SQL 词法，所以只在其它类型时返回。
+func (c *conn) forwardTo(ctx context.Context, db *app.Database, text string, toks []token, spans []tokenSpan, lexErr error) error {
 	if db.Redis != nil {
 		return c.forwardRedis(ctx, db, text)
 	}
@@ -117,12 +120,12 @@ func (c *conn) forwardTo(ctx context.Context, db *app.Database, text string, tok
 		return lexErr
 	}
 	if db.ES != nil {
-		return c.forwardES(ctx, db, text, toks)
+		return c.forwardES(ctx, db, text, toks, spans)
 	}
 	if db.Mongo != nil {
-		return c.forwardMongo(ctx, db, text, toks)
+		return c.forwardMongo(ctx, db, text, toks, spans)
 	}
-	return c.forwardSQL(ctx, db, text, toks)
+	return c.forwardSQL(ctx, db, text, toks, spans)
 }
 
 // errESForward 是转发给 elasticsearch 库时的错误：目前只支持 SELECT、INSERT、UPDATE、DELETE、DROP/CREATE/ALTER TABLE 与 SHOW（见 forwardES），其余语句还没有转发。
@@ -273,7 +276,7 @@ func (c *conn) endSQL(ctx context.Context, db *app.Database, text string) error 
 // 语法只做本地预检（单条语句、语句类型、括号配对），其余由远端服务端判断。
 // mysql / doris 错误码与 SQLSTATE 原样返回；rw / clickhouse 用远端信息，错误号统一为 1105。
 // mysql / doris 显式事务期间语句走会话钉住的 *sql.Conn；risingwave / clickhouse 不支持事务语句。
-func (c *conn) forwardSQL(ctx context.Context, db *app.Database, text string, toks []token) error {
+func (c *conn) forwardSQL(ctx context.Context, db *app.Database, text string, toks []token, spans []tokenSpan) error {
 	stmt, err := checkSQL(toks)
 	if err != nil {
 		return err
@@ -292,9 +295,13 @@ func (c *conn) forwardSQL(ctx context.Context, db *app.Database, text string, to
 	}
 	// 注释在网关侧已被忽略，发送前去掉：MySQL / PostgreSQL 都不认识 // 注释，去掉后各种注释写法发给远端的语句一致，
 	// 也不会执行 /*! ... */ 中的内容（网关没有把它当作 SQL 检查过）
-	text, err = stripComments(text)
-	if err != nil {
-		return err
+	if len(spans) == len(toks) {
+		text = stripCommentSpans(text, spans)
+	} else {
+		text, err = stripComments(text)
+		if err != nil {
+			return err
+		}
 	}
 	if supportsTx {
 		switch txKind {

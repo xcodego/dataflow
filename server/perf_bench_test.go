@@ -76,7 +76,7 @@ func BenchmarkCheckSQL_Pipeline(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		toks, err := tokenize(sqlSelectWithLimit)
+		toks, spans, err := tokenizeSpans(sqlSelectWithLimit)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -86,6 +86,8 @@ func BenchmarkCheckSQL_Pipeline(b *testing.B) {
 		if err := checkSQLRules(sqlSelectWithLimit, toks); err != nil {
 			b.Fatal(err)
 		}
+		// 对齐 forwardSQL：复用 spans 去注释，不再二次分词
+		_ = stripCommentSpans(sqlSelectWithLimit, spans)
 	}
 }
 
@@ -358,7 +360,7 @@ func TestWriteServerPerfReport(t *testing.T) {
 	}
 
 	b.WriteString("\n## 优化前后对比\n\n")
-	b.WriteString("优化内容：无转义字符串/反引号零拷贝；tokenize 预估容量；INSERT 行列预分配；负数 literal 避免临时拼接；stripComments 无注释快路径 + Grow。\n\n")
+	b.WriteString("优化内容：无转义字符串/反引号零拷贝；tokenize 预估容量；INSERT 行列预分配；负数 literal 避免临时拼接；stripComments 无注释快路径 + Grow；转发链复用 spans（少重复分词）。\n\n")
 	b.WriteString("| 场景 | 优化前 ops/s | 优化后 ops/s | 倍率 | 优化前 allocs/op | 优化后 allocs/op | allocs 倍率 |\n")
 	b.WriteString("|---|---:|---:|---:|---:|---:|---:|\n")
 	for _, r := range rows {

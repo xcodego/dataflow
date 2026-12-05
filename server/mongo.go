@@ -41,7 +41,7 @@ import (
 //
 // 其余返回 errMongoForward。text 为语句原文，toks 为其词法分析结果，非空且已去掉结尾的 ;。
 // SQL 转换路径与 shell 原生命令互不影响：以 db. 开头的走 shell，其余仍按 SQL 关键字分发。
-func (c *conn) forwardMongo(ctx context.Context, db *app.Database, text string, toks []token) error {
+func (c *conn) forwardMongo(ctx context.Context, db *app.Database, text string, toks []token, spans []tokenSpan) error {
 	if st, ok, err := parseMongoShell(toks); ok {
 		if err != nil {
 			return err
@@ -51,9 +51,12 @@ func (c *conn) forwardMongo(ctx context.Context, db *app.Database, text string, 
 	p := &parser{toks: toks}
 	if p.kw("SELECT") {
 		// SELECT 的列名取表达式原文，需要 token 在 text 中的位置；toks 是其前缀，下标一致
-		_, spans, err := tokenizeSpans(text)
-		if err != nil {
-			return err
+		if len(spans) != len(toks) {
+			var err error
+			_, spans, err = tokenizeSpans(text)
+			if err != nil {
+				return err
+			}
 		}
 		p.src, p.spans = text, spans
 		return c.selectMongo(ctx, db, p)

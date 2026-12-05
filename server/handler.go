@@ -193,29 +193,21 @@ func (c *conn) query(ctx context.Context, text string) error {
 	// name 之后只有注释或 ; 时不算语句，按 USE name 处理（设置会话的当前库）。
 	if err == nil && len(toks) > 2 && isWord(toks[0], "USE") && (toks[1].kind == 'w' || toks[1].kind == 'i') {
 		ident := text[spans[1].start:spans[1].end]
-		restText := text[spans[1].end:]
-		rest, restSpans, restErr := tokenizeSpans(restText)
-		if restErr != nil {
-			// 后缀无法按 SQL 词法解析：非空则一次性转发（redis 等）
-			if strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(restText), ";")) != "" {
-				return c.forwardOnce(ctx, ident, restText)
-			}
-		} else {
-			for len(rest) > 0 && rest[len(rest)-1].kind == 'y' && rest[len(rest)-1].text == ";" {
-				rest = rest[:len(rest)-1]
-				restSpans = restSpans[:len(restSpans)-1]
-			}
-			if len(rest) > 0 {
-				// 始终网关：SHOW 用 name 作目标库；CREATE/DROP DATABASE、SELECT DATABASE 忽略 name。
-				// 其余（含任意 SET）转发 name。
-				if isAlwaysGatewayStmt(rest) {
-					if matchKeywordPrefix(rest, []string{"SHOW"}) {
-						return c.gatewayShow(ctx, restText, rest, restSpans, useIdentName(ident))
-					}
-					return c.gatewayQuery(ctx, restText, rest, restSpans)
+		restText, rest, restSpans := splitUseRest(text, toks, spans)
+		for len(rest) > 0 && rest[len(rest)-1].kind == 'y' && rest[len(rest)-1].text == ";" {
+			rest = rest[:len(rest)-1]
+			restSpans = restSpans[:len(restSpans)-1]
+		}
+		if len(rest) > 0 {
+			// 始终网关：SHOW 用 name 作目标库；CREATE/DROP DATABASE、SELECT DATABASE 忽略 name。
+			// 其余（含任意 SET）转发 name。
+			if isAlwaysGatewayStmt(rest) {
+				if matchKeywordPrefix(rest, []string{"SHOW"}) {
+					return c.gatewayShow(ctx, restText, rest, restSpans, useIdentName(ident))
 				}
-				return c.forwardOnce(ctx, ident, restText)
+				return c.gatewayQuery(ctx, restText, rest, restSpans)
 			}
+			return c.forwardOnceParsed(ctx, ident, restText, rest, restSpans, nil)
 		}
 	}
 	if err == nil {
@@ -238,7 +230,7 @@ func (c *conn) query(ctx context.Context, text string) error {
 			if isGatewayStmt(toks) && !isSelectWithoutFrom(toks) {
 				return c.gatewayQuery(ctx, text, toks, spans)
 			}
-			return c.forward(ctx, text, toks, err)
+			return c.forward(ctx, text, toks, spans, err)
 		}
 		if isGatewayStmt(toks) {
 			return c.gatewayQuery(ctx, text, toks, spans)
@@ -248,13 +240,80 @@ func (c *conn) query(ctx context.Context, text string) error {
 		}
 		return newErr(1105, "HY000", "unsupported statement")
 	}
+	// 全句词法失败：优先识别 USE name <非 SQL 后缀>（如 redis 参数含怪异引号），再退回会话库转发。
+	if ident, restText, ok := peekUsePrefix(text); ok {
+		return c.forwardOnce(ctx, ident, restText)
+	}
 	if c.db != "" {
-		return c.forward(ctx, text, toks, err)
+		return c.forward(ctx, text, toks, spans, err)
 	}
 	if e := c.require(ctx, permRead); e != nil {
 		return e
 	}
 	return err
+}
+
+// splitUseRest 从已分词的 USE name ... 取出后缀语句及其相对 spans，避免对 restText 二次分词。
+func splitUseRest(text string, toks []token, spans []tokenSpan) (string, []token, []tokenSpan) {
+	off := spans[1].end
+	restText := text[off:]
+	rest := toks[2:]
+	if len(spans) <= 2 {
+		return restText, rest, nil
+	}
+	restSpans := make([]tokenSpan, len(spans)-2)
+	for i, sp := range spans[2:] {
+		restSpans[i] = tokenSpan{sp.start - off, sp.end - off}
+	}
+	return restText, rest, restSpans
+}
+
+// peekUsePrefix 在全句词法失败时粗解析 USE name 前缀，供非 SQL 后缀走 forwardOnce。
+func peekUsePrefix(text string) (ident, rest string, ok bool) {
+	s := strings.TrimSpace(text)
+	if len(s) < 4 || !strings.EqualFold(s[:3], "USE") || (s[3] != ' ' && s[3] != '\t' && s[3] != '\n' && s[3] != '\r') {
+		return "", "", false
+	}
+	s = strings.TrimSpace(s[3:])
+	if s == "" {
+		return "", "", false
+	}
+	ident, rest = splitIdentPrefix(s)
+	if ident == "" {
+		return "", "", false
+	}
+	rest = strings.TrimSpace(rest)
+	if rest == "" || rest == ";" {
+		return "", "", false
+	}
+	return ident, rest, true
+}
+
+// splitIdentPrefix 从 s 开头切出裸标识符或反引号标识符，以及剩余文本。
+func splitIdentPrefix(s string) (ident, rest string) {
+	if s[0] == '`' {
+		j := 1
+		for j < len(s) {
+			if s[j] == '`' {
+				if j+1 < len(s) && s[j+1] == '`' {
+					j += 2
+					continue
+				}
+				j++
+				return s[:j], s[j:]
+			}
+			j++
+		}
+		return "", s
+	}
+	j := 0
+	for j < len(s) && isWordByte(s[j]) {
+		j++
+	}
+	if j == 0 {
+		return "", s
+	}
+	return s[:j], s[j:]
 }
 
 // isSelectWithoutFrom 判断是否是不带 FROM 的 SELECT（有 USE 时应转发给后端；

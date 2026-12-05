@@ -203,7 +203,7 @@ func (c *conn) showForward(ctx context.Context, text string, toks []token, defau
 	if db == nil {
 		return newErr(1049, "42000", "Unknown database '%s'", name)
 	}
-	return c.forwardTo(ctx, db, text, toks, nil)
+	return c.forwardTo(ctx, db, text, toks, nil, nil)
 }
 
 // tableStatusCols 是 SHOW TABLE STATUS 的列，用于不转发时返回空集合。

@@ -49,13 +49,16 @@ func esIndexName(p *parser) (string, error) {
 //	SHOW INDEX|INDEXES|KEYS FROM|IN [db.]index [FROM|IN db]（空结果集）
 //
 // 其余返回 errESForward。text 为语句原文，toks 为其词法分析结果，非空且已去掉结尾的 ;。
-func (c *conn) forwardES(ctx context.Context, db *app.Database, text string, toks []token) error {
+func (c *conn) forwardES(ctx context.Context, db *app.Database, text string, toks []token, spans []tokenSpan) error {
 	p := &parser{toks: toks}
 	if p.kw("SELECT") {
 		// SELECT 的列名取表达式原文，需要 token 在 text 中的位置；toks 是其前缀，下标一致
-		_, spans, err := tokenizeSpans(text)
-		if err != nil {
-			return err
+		if len(spans) != len(toks) {
+			var err error
+			_, spans, err = tokenizeSpans(text)
+			if err != nil {
+				return err
+			}
 		}
 		p.src, p.spans = text, spans
 		return c.selectES(ctx, db, p)
